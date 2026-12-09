@@ -56,6 +56,11 @@ async def test_b6_marketplace_portal_and_order_token_isolation() -> None:
             assert 'data-surface="marketplace"' in marketplace.text
             assert 'id="marketplaceTenantFilter"' in marketplace.text
 
+            for path in ("/store", "/store/", "/portal", "/portal/"):
+                picker = await client.get(path, follow_redirects=False)
+                assert picker.status_code == 302
+                assert picker.headers["location"] == "/marketplace"
+
             tenant_created = await client.post(
                 "/api/v1/tenants",
                 headers=admin_headers,
@@ -73,7 +78,10 @@ async def test_b6_marketplace_portal_and_order_token_isolation() -> None:
             assert 'data-surface="portal"' in portal.text
             assert f'data-initial-tenant="{slug}"' in portal.text
             assert "بوابة العملاء" in portal.text
-            assert (await client.get("/portal/not-a-real-store")).status_code == 404
+            missing_portal = await client.get("/portal/not-a-real-store")
+            assert missing_portal.status_code == 404
+            assert missing_portal.headers["content-type"].startswith("text/html")
+            assert 'href="/marketplace"' in missing_portal.text
 
             part_response = await client.post(
                 "/api/v1/parts",

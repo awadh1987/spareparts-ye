@@ -351,13 +351,52 @@ async def _fetch_active_tenant_branding(
     return dict(row) if row else None
 
 
+def _tenant_unavailable_response(surface: str) -> HTMLResponse:
+    if surface == "portal":
+        title = "بوابة العميل غير متاحة — SPMP Yemen"
+        heading = "بوابة العميل غير متاحة"
+        message = "لم نتمكن من العثور على هذه البوابة أو أنها غير نشطة."
+    else:
+        title = "المتجر غير متاح — SPMP Yemen"
+        heading = "المتجر غير متاح"
+        message = "لم نتمكن من العثور على هذا المتجر أو أنه غير نشط."
+
+    content = f"""<!doctype html>
+<html lang="ar" dir="rtl" data-surface="marketplace">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <style>
+    body {{ margin: 0; min-height: 100vh; display: grid; place-items: center;
+      padding: 1.5rem; box-sizing: border-box; background: #f3f7f5;
+      color: #17352b; font-family: system-ui, sans-serif; }}
+    main {{ max-width: 34rem; padding: 2rem; border: 1px solid #d5e2dc;
+      border-radius: 1rem; background: #fff; text-align: center; }}
+    a {{ display: inline-block; margin-top: 1rem; padding: .75rem 1rem;
+      border-radius: .6rem; background: #087f5b; color: #fff;
+      text-decoration: none; }}
+  </style>
+</head>
+<body data-surface="marketplace">
+  <main>
+    <h1>{heading}</h1>
+    <p>{message}</p>
+    <p lang="en" dir="ltr">This store or portal is unavailable or inactive.</p>
+    <a href="/marketplace">العودة إلى السوق المفتوح / Browse Marketplace</a>
+  </main>
+</body>
+</html>"""
+    return HTMLResponse(content=content, status_code=status.HTTP_404_NOT_FOUND)
+
+
 async def _render_surface(
     request: Request,
     db: AsyncSession,
     *,
     surface: str,
     tenant_slug: str | None = None,
-) -> HTMLResponse:
+) -> Response:
     template_html = STATIC_INDEX.read_text(encoding="utf-8")
     canonical_path = request.url.path
     if surface in {"storefront", "portal"} and tenant_slug:
@@ -372,10 +411,7 @@ async def _render_surface(
         else None
     )
     if surface in {"storefront", "portal"} and not tenant_row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Tenant storefront not found",
-        )
+        return _tenant_unavailable_response(surface)
     if surface == "workspace" and tenant_slug and not tenant_row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -493,6 +529,12 @@ async def marketplace_ui(
     return await _render_surface(request, db, surface="marketplace")
 
 
+@app.get("/store", include_in_schema=False)
+@app.get("/store/", include_in_schema=False)
+async def store_picker_ui() -> RedirectResponse:
+    return RedirectResponse(url="/marketplace", status_code=status.HTTP_302_FOUND)
+
+
 @app.get("/store/{tenant_slug}", include_in_schema=False)
 async def tenant_storefront_ui(
     tenant_slug: str,
@@ -505,6 +547,12 @@ async def tenant_storefront_ui(
         surface="storefront",
         tenant_slug=tenant_slug.strip().lower(),
     )
+
+
+@app.get("/portal", include_in_schema=False)
+@app.get("/portal/", include_in_schema=False)
+async def portal_picker_ui() -> RedirectResponse:
+    return RedirectResponse(url="/marketplace", status_code=status.HTTP_302_FOUND)
 
 
 @app.get("/portal/{tenant_slug}", include_in_schema=False)

@@ -89,6 +89,8 @@ async def test_b3_storefront_and_robots_routes_render_tenant_branding() -> None:
 
             missing = await client.get("/store/tenant-that-does-not-exist")
             assert missing.status_code == 404
+            assert missing.headers["content-type"].startswith("text/html")
+            assert 'href="/marketplace"' in missing.text
 
             robots = await client.get(
                 "/robots.txt",
