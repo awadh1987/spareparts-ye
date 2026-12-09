@@ -232,6 +232,22 @@ async def _apply_part(
                 "is_published": payload.is_published,
             },
         )
+        await db.execute(
+            text(
+                """
+                INSERT INTO part_unit_tiers
+                    (id, tenant_id, part_id, unit_label, base_unit_label, pack_multiplier, is_default)
+                VALUES
+                    (:id, :tenant_id, :part_id, :unit_label, 'piece', 1.000, TRUE)
+                """
+            ),
+            {
+                "id": uuid.uuid4(),
+                "tenant_id": tenant_id,
+                "part_id": part_id,
+                "unit_label": payload.unit_label.strip(),
+            },
+        )
         return {"part_id": str(part_id), "sku": sku, "unit_price": str(payload.unit_price)}
 
     if action != "update":
@@ -357,7 +373,7 @@ async def _apply_stock_adjustment(
             await db.execute(
                 text(
                     """
-                    SELECT id, sku FROM spare_parts
+                    SELECT id, sku, reorder_qty FROM spare_parts
                     WHERE id = :part_id AND tenant_id = :tenant_id
                     FOR UPDATE
                     """
@@ -376,7 +392,7 @@ async def _apply_stock_adjustment(
             await db.execute(
                 text(
                     """
-                    SELECT id, qty_on_hand, qty_reserved FROM warehouse_stock
+                    SELECT id, qty_on_hand, qty_reserved, qty_staged FROM warehouse_stock
                     WHERE warehouse_id = :warehouse_id AND part_id = :part_id
                     FOR UPDATE
                     """
@@ -389,9 +405,16 @@ async def _apply_stock_adjustment(
     )
     old_qty = Decimal(str(current["qty_on_hand"])) if current else Decimal("0.000")
     reserved_qty = Decimal(str(current["qty_reserved"])) if current else Decimal("0.000")
+    staged_qty = Decimal(str(current["qty_staged"])) if current else Decimal("0.000")
+    previous_available = old_qty - reserved_qty - staged_qty if current is not None else None
     new_qty = (old_qty + delta).quantize(Decimal("0.001"))
     if new_qty < 0:
         raise HTTPException(status_code=409, detail="Adjustment would result in negative stock")
+    if reserved_qty + staged_qty > new_qty:
+        raise HTTPException(
+            status_code=409,
+            detail="Adjustment would make stock lower than reserved and staged quantities",
+        )
     if new_qty > MAX_STOCK_QTY:
         raise HTTPException(status_code=400, detail="Resulting stock exceeds supported maximum")
     if current:
@@ -406,8 +429,8 @@ async def _apply_stock_adjustment(
             text(
                 """
                 INSERT INTO warehouse_stock
-                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved)
-                VALUES (:id, :tenant_id, :warehouse_id, :part_id, :qty, :reserved)
+                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved, qty_staged)
+                VALUES (:id, :tenant_id, :warehouse_id, :part_id, :qty, :reserved, :staged)
                 """
             ),
             {
@@ -417,6 +440,7 @@ async def _apply_stock_adjustment(
                 "part_id": part_id,
                 "qty": new_qty,
                 "reserved": reserved_qty,
+                "staged": staged_qty,
             },
         )
     reason = payload.reason.strip()
@@ -425,11 +449,13 @@ async def _apply_stock_adjustment(
             """
             INSERT INTO stock_movements (
                 id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
+                delta_staged, qty_staged_after, reference, actor, reason
             )
             VALUES (
                 :id, :tenant_id, :warehouse_id, :part_id, NULL, 'adjustment',
-                :delta, 0.000, :qty_after, :reserved_after, :reason
+                :delta, 0.000, :qty_after, :reserved_after,
+                0.000, :staged_after, :reference, :actor, :reason
             )
             """
         ),
@@ -441,6 +467,9 @@ async def _apply_stock_adjustment(
             "delta": delta,
             "qty_after": new_qty,
             "reserved_after": reserved_qty,
+            "staged_after": staged_qty,
+            "reference": reason,
+            "actor": actor,
             "reason": reason,
         },
     )
@@ -464,7 +493,9 @@ async def _apply_stock_adjustment(
         tenant_id=tenant_id,
         part_id=part_id,
         sku=str(part["sku"]),
-        available_qty=new_qty - reserved_qty,
+        available_qty=new_qty - reserved_qty - staged_qty,
+        reorder_qty=Decimal(str(part["reorder_qty"])),
+        previous_available_qty=previous_available,
     )
     return {
         "warehouse_id": str(warehouse_id),

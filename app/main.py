@@ -740,6 +740,7 @@ async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
 from app.routers import (  # noqa: E402
     erp_and_marketplace,
     governance,
+    inventory_payments,
     notifications,
     orders_and_threads,
     parts_and_media,
@@ -756,3 +757,4 @@ app.include_router(erp_and_marketplace.router)
 app.include_router(saas_admin.router)
 app.include_router(governance.router)
 app.include_router(notifications.router)
+app.include_router(inventory_payments.router)

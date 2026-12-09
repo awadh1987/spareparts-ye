@@ -323,6 +323,22 @@ async def create_part(
         .mappings()
         .one()
     )
+    await db.execute(
+        text(
+            """
+            INSERT INTO part_unit_tiers
+                (id, tenant_id, part_id, unit_label, base_unit_label, pack_multiplier, is_default)
+            VALUES
+                (:id, :tenant_id, :part_id, :unit_label, 'piece', 1.000, TRUE)
+            """
+        ),
+        {
+            "id": uuid.uuid4(),
+            "tenant_id": tenant["id"],
+            "part_id": part_id,
+            "unit_label": payload.unit_label.strip(),
+        },
+    )
     await db.commit()
     return PartDetailOut(tenant_slug=safe_tenant, **row)
 
@@ -444,6 +460,16 @@ async def update_part(
         .mappings()
         .one()
     )
+    await db.execute(
+        text(
+            """
+            UPDATE part_unit_tiers
+            SET unit_label = :unit_label
+            WHERE part_id = :part_id AND is_default = TRUE
+            """
+        ),
+        {"unit_label": next_unit, "part_id": existing["id"]},
+    )
     await db.commit()
     return PartDetailOut(tenant_slug=safe_tenant, **row)
 
@@ -539,10 +565,11 @@ async def _transition_order_status(
                              AND s.tenant_id = :tid
                             WHERE w.tenant_id = :tid
                               AND w.is_active = TRUE
-                              AND (s.qty_on_hand - s.qty_reserved) >= oi.quantity
+                              AND (s.qty_on_hand - s.qty_reserved - s.qty_staged) >= oi.quantity
                             GROUP BY w.id, w.code
                             HAVING COUNT(DISTINCT oi.part_id) = :distinct_parts
-                            ORDER BY SUM(s.qty_on_hand - s.qty_reserved) DESC, w.code ASC, w.id ASC
+                            ORDER BY SUM(s.qty_on_hand - s.qty_reserved - s.qty_staged) DESC,
+                                     w.code ASC, w.id ASC
                             LIMIT 1
                             """
                         ),
@@ -567,7 +594,7 @@ async def _transition_order_status(
                         await db.execute(
                             text(
                                 """
-                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved, s.qty_staged
                                 FROM warehouse_stock s
                                 JOIN warehouses w ON w.id = s.warehouse_id
                                 WHERE s.tenant_id = :tid
@@ -593,7 +620,7 @@ async def _transition_order_status(
                         await db.execute(
                             text(
                                 """
-                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved, s.qty_staged
                                 FROM warehouse_stock s
                                 JOIN warehouses w ON w.id = s.warehouse_id
                                 WHERE s.tenant_id = :tid
@@ -619,14 +646,14 @@ async def _transition_order_status(
                         await db.execute(
                             text(
                                 """
-                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved, s.qty_staged
                                 FROM warehouse_stock s
                                 JOIN warehouses w ON w.id = s.warehouse_id
                                 WHERE s.tenant_id = :tid
                                   AND s.part_id = :pid
                                   AND w.is_active = TRUE
                                 ORDER BY
-                                    (s.qty_on_hand - s.qty_reserved) DESC,
+                                    (s.qty_on_hand - s.qty_reserved - s.qty_staged) DESC,
                                     w.code ASC,
                                     w.id ASC
                                 LIMIT 1
@@ -642,7 +669,12 @@ async def _transition_order_status(
 
             if (
                 not stock
-                or (Decimal(str(stock["qty_on_hand"])) - Decimal(str(stock["qty_reserved"]))) < qty
+                or (
+                    Decimal(str(stock["qty_on_hand"]))
+                    - Decimal(str(stock["qty_reserved"]))
+                    - Decimal(str(stock["qty_staged"]))
+                )
+                < qty
             ):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -665,11 +697,13 @@ async def _transition_order_status(
                     """
                     INSERT INTO stock_movements (
                         id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                        delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                        delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
+                        delta_staged, qty_staged_after, reference, actor, reason
                     )
                     VALUES (
                         :id, :tid, :wid, :pid, :oid, 'reserve',
-                        0.000, :d_res, :oh_after, :res_after, :reason
+                        0.000, :d_res, :oh_after, :res_after,
+                        0.000, :staged_after, :reference, :actor, :reason
                     )
                     """
                 ),
@@ -682,6 +716,9 @@ async def _transition_order_status(
                     "d_res": qty,
                     "oh_after": cur_on_hand,
                     "res_after": new_res,
+                    "staged_after": stock["qty_staged"],
+                    "reference": f"order:{order_row['order_number']}",
+                    "actor": auth.role,
                     "reason": f"order_confirm:{order_row['order_number']}",
                 },
             )
@@ -689,6 +726,49 @@ async def _transition_order_status(
     elif next_status == "fulfilled" and prev_status == "confirmed":
         for item in items:
             qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
+            dispatched = Decimal(
+                str(
+                    await db.scalar(
+                        text(
+                            """
+                            SELECT COALESCE(-SUM(delta_on_hand), 0)
+                            FROM stock_movements
+                            WHERE order_id = :oid AND part_id = :pid
+                              AND movement_type = 'dispatch'
+                            """
+                        ),
+                        {"oid": order_row["id"], "pid": item["part_id"]},
+                    )
+                    or 0
+                )
+            )
+            staged_for_order = Decimal(
+                str(
+                    await db.scalar(
+                        text(
+                            """
+                            SELECT COALESCE(SUM(delta_staged), 0)
+                            FROM stock_movements
+                            WHERE order_id = :oid AND part_id = :pid
+                            """
+                        ),
+                        {"oid": order_row["id"], "pid": item["part_id"]},
+                    )
+                    or 0
+                )
+            )
+            if dispatched > 0:
+                if dispatched < qty:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Dispatch the full order quantity before marking it fulfilled",
+                    )
+                continue
+            if staged_for_order > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Dispatch staged stock before marking the order fulfilled",
+                )
             res_mv = (
                 (
                     await db.execute(
@@ -715,7 +795,7 @@ async def _transition_order_status(
                     await db.execute(
                         text(
                             """
-                            SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                            SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved, s.qty_staged
                             FROM warehouse_stock s
                             JOIN warehouses w ON w.id = s.warehouse_id
                             WHERE s.tenant_id = :tid
@@ -767,11 +847,13 @@ async def _transition_order_status(
                     """
                     INSERT INTO stock_movements (
                         id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                        delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                        delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
+                        delta_staged, qty_staged_after, reference, actor, reason
                     )
                     VALUES (
                         :id, :tid, :wid, :pid, :oid, 'fulfill',
-                        :d_oh, :d_res, :oh_after, :res_after, :reason
+                        :d_oh, :d_res, :oh_after, :res_after,
+                        0.000, :staged_after, :reference, :actor, :reason
                     )
                     """
                 ),
@@ -785,6 +867,9 @@ async def _transition_order_status(
                     "d_res": -released,
                     "oh_after": new_on_hand,
                     "res_after": new_res,
+                    "staged_after": stock["qty_staged"],
+                    "reference": f"order:{order_row['order_number']}",
+                    "actor": auth.role,
                     "reason": f"order_fulfill:{order_row['order_number']}",
                 },
             )
@@ -792,6 +877,42 @@ async def _transition_order_status(
     elif next_status == "cancelled" and prev_status == "confirmed":
         for item in items:
             qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
+            dispatched = Decimal(
+                str(
+                    await db.scalar(
+                        text(
+                            """
+                            SELECT COALESCE(-SUM(delta_on_hand), 0)
+                            FROM stock_movements
+                            WHERE order_id = :oid AND part_id = :pid
+                              AND movement_type = 'dispatch'
+                            """
+                        ),
+                        {"oid": order_row["id"], "pid": item["part_id"]},
+                    )
+                    or 0
+                )
+            )
+            if dispatched > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="An order with dispatched stock cannot be cancelled",
+                )
+            staged_for_order = Decimal(
+                str(
+                    await db.scalar(
+                        text(
+                            """
+                            SELECT COALESCE(SUM(delta_staged), 0)
+                            FROM stock_movements
+                            WHERE order_id = :oid AND part_id = :pid
+                            """
+                        ),
+                        {"oid": order_row["id"], "pid": item["part_id"]},
+                    )
+                    or 0
+                )
+            )
             res_mv = (
                 (
                     await db.execute(
@@ -818,7 +939,7 @@ async def _transition_order_status(
                     await db.execute(
                         text(
                             """
-                            SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                            SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved, s.qty_staged
                             FROM warehouse_stock s
                             JOIN warehouses w ON w.id = s.warehouse_id
                             WHERE s.tenant_id = :tid
@@ -846,23 +967,34 @@ async def _transition_order_status(
                 cur_on_hand = Decimal(str(stock["qty_on_hand"])).quantize(Decimal("0.001"))
                 cur_res = Decimal(str(stock["qty_reserved"])).quantize(Decimal("0.001"))
                 released = min(cur_res, qty)
+                cur_staged = Decimal(str(stock["qty_staged"])).quantize(Decimal("0.001"))
+                released_staged = min(cur_staged, staged_for_order)
                 new_res = max(Decimal("0.000"), cur_res - released).quantize(Decimal("0.001"))
+                new_staged = max(Decimal("0.000"), cur_staged - released_staged).quantize(
+                    Decimal("0.001")
+                )
                 await db.execute(
                     text(
-                        "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
+                        """
+                        UPDATE warehouse_stock
+                        SET qty_reserved = :res, qty_staged = :staged, updated_at = now()
+                        WHERE id = :id
+                        """
                     ),
-                    {"id": stock["id"], "res": new_res},
+                    {"id": stock["id"], "res": new_res, "staged": new_staged},
                 )
                 await db.execute(
                     text(
                         """
                         INSERT INTO stock_movements (
                             id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
+                            delta_staged, qty_staged_after, reference, actor, reason
                         )
                         VALUES (
                             :id, :tid, :wid, :pid, :oid, 'release',
-                            0.000, :d_res, :oh_after, :res_after, :reason
+                            0.000, :d_res, :oh_after, :res_after,
+                            :d_staged, :staged_after, :reference, :actor, :reason
                         )
                         """
                     ),
@@ -875,6 +1007,10 @@ async def _transition_order_status(
                         "d_res": -released,
                         "oh_after": cur_on_hand,
                         "res_after": new_res,
+                        "d_staged": -released_staged,
+                        "staged_after": new_staged,
+                        "reference": f"order:{order_row['order_number']}",
+                        "actor": auth.role,
                         "reason": f"order_cancel:{order_row['order_number']}",
                     },
                 )
@@ -915,14 +1051,34 @@ async def _transition_order_status(
         order_number=str(order_row["order_number"]),
         status_value=next_status,
     )
-    if reserved_wh_id is not None and next_status in {"confirmed", "fulfilled", "cancelled"}:
+    if reserved_wh_id is not None and next_status in {"confirmed", "fulfilled"}:
         for item in items:
+            if next_status == "fulfilled":
+                dispatched_qty = Decimal(
+                    str(
+                        await db.scalar(
+                            text(
+                                """
+                                SELECT COALESCE(-SUM(delta_on_hand), 0)
+                                FROM stock_movements
+                                WHERE order_id = :order_id AND part_id = :part_id
+                                  AND movement_type = 'dispatch'
+                                """
+                            ),
+                            {"order_id": order_row["id"], "part_id": item["part_id"]},
+                        )
+                        or 0
+                    )
+                )
+                if dispatched_qty > 0:
+                    continue
             stock_row = (
                 (
                     await db.execute(
                         text(
                             """
-                            SELECT p.sku, s.qty_on_hand - s.qty_reserved AS available_qty
+                            SELECT p.sku, p.reorder_qty,
+                                   s.qty_on_hand - s.qty_reserved - s.qty_staged AS available_qty
                             FROM warehouse_stock s
                             JOIN spare_parts p ON p.id = s.part_id
                             WHERE s.tenant_id = :tenant_id
@@ -947,6 +1103,10 @@ async def _transition_order_status(
                     part_id=item["part_id"],
                     sku=str(stock_row["sku"]),
                     available_qty=Decimal(str(stock_row["available_qty"])),
+                    reorder_qty=Decimal(str(stock_row["reorder_qty"])),
+                    previous_available_qty=(
+                        Decimal(str(stock_row["available_qty"])) + Decimal(str(item["quantity"]))
+                    ),
                 )
     if commit:
         await db.commit()

@@ -1021,6 +1021,28 @@
           </div>
           <input id="portalAccessTokenInput" type="password" autocomplete="off" placeholder="رمز الوصول الآمن للطلب" data-i18n-attr="placeholder" data-i18n-placeholder="portal.token" />
           <div id="verifyOrderResult" class="meta"></div>
+          <div id="portalPaymentForm" class="panel hidden">
+            <strong data-i18n="payments.portal.title">Submit an order payment</strong>
+            <input id="portalPaymentAmount" type="number" min="0.01" step="0.01" placeholder="Amount" data-i18n-attr="placeholder" data-i18n-placeholder="payments.amount" />
+            <select id="portalPaymentMethod" aria-label="Payment method">
+              <option value="kuraimi">الكريمي · Kuraimi</option>
+              <option value="jawali">جوالي · Jawali</option>
+              <option value="onecash">ون كاش · OneCash</option>
+              <option value="jeeb">جيب · Jeeb</option>
+              <option value="bank_transfer">Bank transfer · تحويل بنكي</option>
+              <option value="cash">Cash · نقداً</option>
+              <option value="wallet_other">Other wallet · محفظة أخرى</option>
+            </select>
+            <select id="portalPaymentCurrency" aria-label="Currency">
+              <option value="YER">YER</option><option value="USD">USD</option><option value="SAR">SAR</option>
+            </select>
+            <input id="portalPaymentRef" dir="ltr" type="text" maxlength="120" placeholder="Transfer reference" data-i18n-attr="placeholder" data-i18n-placeholder="payments.reference" />
+            <input id="portalPaymentProof" dir="ltr" type="url" maxlength="500" placeholder="HTTPS proof URL (optional)" data-i18n-attr="placeholder" data-i18n-placeholder="payments.proof" />
+            <button type="button" class="primary" id="submitPortalPaymentBtn" data-i18n="payments.portal.submit">Submit payment for review</button>
+            <div id="portalPaymentFeedback" class="meta" role="status"></div>
+            <strong data-i18n="payments.portal.history">Order payment history</strong>
+            <div id="portalPaymentHistory" class="thread-box"></div>
+          </div>
         </div>
 
         <div id="publicPortalThreads" class="panel">
@@ -1112,6 +1134,53 @@
         <input id="stockReasonInput" dir="auto" type="text" value="تسوية_مباشرة" placeholder="سبب التسوية" />
         <button class="primary" id="adjustStockBtn" type="button">تنفيذ تسوية المخزون</button>
         <div id="stockStatus" class="meta"></div>
+      </div>
+      <div class="panel">
+        <strong data-i18n="inventory.buckets.title">Warehouse inventory buckets</strong>
+        <button type="button" id="refreshInventoryBtn" data-i18n="inventory.refresh">Refresh inventory</button>
+        <div id="inventoryBucketList" class="thread-box"></div>
+        <strong data-i18n="inventory.ledger.title">Recent stock movement ledger</strong>
+        <div id="inventoryMovementList" class="thread-box"></div>
+        <div class="meta" data-i18n="inventory.bucket.explain">Available = on hand − reserved − staged.</div>
+      </div>
+      <div class="panel">
+        <strong data-i18n="inventory.transfer.title">Transfer stock between warehouses</strong>
+        <select id="transferSourceWarehouse" aria-label="Source warehouse"></select>
+        <select id="transferDestinationWarehouse" aria-label="Destination warehouse"></select>
+        <select id="transferPart" aria-label="Part"></select>
+        <input id="transferQuantity" type="number" min="0.001" step="0.001" placeholder="Quantity in base units" data-i18n-attr="placeholder" data-i18n-placeholder="inventory.quantity" />
+        <input id="transferReference" dir="ltr" type="text" maxlength="128" placeholder="Reference (optional)" data-i18n-attr="placeholder" data-i18n-placeholder="inventory.reference" />
+        <button type="button" class="primary" id="transferStockBtn" data-i18n="inventory.transfer.submit">Transfer stock</button>
+        <div id="inventoryFeedback" class="meta" role="status"></div>
+      </div>
+      <div class="panel">
+        <strong data-i18n="inventory.fulfillment.title">Pick, stage & dispatch an order</strong>
+        <select id="orderStockWarehouse" aria-label="Warehouse"></select>
+        <select id="orderStockPart" aria-label="Part"></select>
+        <input id="orderStockQuantity" type="number" min="0.001" step="0.001" placeholder="Quantity in base units" data-i18n-attr="placeholder" data-i18n-placeholder="inventory.quantity" />
+        <div class="row-actions">
+          <button type="button" id="stageOrderStockBtn" data-i18n="inventory.stage">Move reserved stock to staged</button>
+          <button type="button" class="primary" id="dispatchOrderStockBtn" data-i18n="inventory.dispatch">Dispatch staged stock</button>
+        </div>
+        <div id="orderStockFeedback" class="meta" role="status"></div>
+      </div>
+      <div class="panel">
+        <strong data-i18n="payments.order.title">Order payments & settlement</strong>
+        <select id="paymentOrderSelect" aria-label="Order"></select>
+        <input id="paymentAmount" type="number" min="0.01" step="0.01" placeholder="Amount" data-i18n-attr="placeholder" data-i18n-placeholder="payments.amount" />
+        <select id="paymentMethod" aria-label="Payment method">
+          <option value="kuraimi">الكريمي · Kuraimi</option><option value="jawali">جوالي · Jawali</option>
+          <option value="onecash">ون كاش · OneCash</option><option value="jeeb">جيب · Jeeb</option>
+          <option value="bank_transfer">Bank transfer · تحويل بنكي</option><option value="cash">Cash · نقداً</option>
+          <option value="wallet_other">Other wallet · محفظة أخرى</option>
+        </select>
+        <select id="paymentCurrency" aria-label="Currency">
+          <option value="YER">YER</option><option value="USD">USD</option><option value="SAR">SAR</option>
+        </select>
+        <input id="paymentReference" dir="ltr" type="text" maxlength="120" placeholder="Transaction reference" data-i18n-attr="placeholder" data-i18n-placeholder="payments.reference" />
+        <input id="paymentProof" dir="ltr" type="url" maxlength="500" placeholder="HTTPS proof URL (optional)" data-i18n-attr="placeholder" data-i18n-placeholder="payments.proof" />
+        <button type="button" class="primary" id="recordOrderPaymentBtn" data-i18n="payments.record">Record payment</button>
+        <div id="orderPaymentList" class="thread-box"></div>
       </div>
       <div class="panel">
         <strong data-i18n="governance.tenant.title">مراجعات المستأجر وسجل الحوكمة</strong>
@@ -1400,6 +1469,25 @@
     let surfaceIsAdmin = false;
 
     const I18N_EN = {
+      "inventory.buckets.title": "Warehouse inventory buckets",
+      "inventory.refresh": "Refresh inventory",
+      "inventory.ledger.title": "Recent stock movement ledger",
+      "inventory.bucket.explain": "Available = on hand − reserved − staged.",
+      "inventory.transfer.title": "Transfer stock between warehouses",
+      "inventory.transfer.submit": "Transfer stock",
+      "inventory.fulfillment.title": "Pick, stage & dispatch an order",
+      "inventory.stage": "Move reserved stock to staged",
+      "inventory.dispatch": "Dispatch staged stock",
+      "inventory.quantity": "Quantity in base units",
+      "inventory.reference": "Reference (optional)",
+      "payments.order.title": "Order payments & settlement",
+      "payments.amount": "Amount",
+      "payments.reference": "Transaction reference",
+      "payments.proof": "HTTPS proof URL (optional)",
+      "payments.record": "Record payment",
+      "payments.portal.title": "Submit an order payment",
+      "payments.portal.submit": "Submit payment for review",
+      "payments.portal.history": "Order payment history",
       "surface.platform.subtitle": "Spare Parts Marketplace Platform",
       "surface.badge.landing": "MARKETPLACE",
       "surface.badge.marketplace": "SPMP MARKETPLACE",
@@ -3240,11 +3328,68 @@
       if (!res.ok) return;
       const whs = await res.json();
       const prev = stockWhSelect.value;
-      stockWhSelect.innerHTML = `<option value="">اختر المستودع...</option>` + whs.map(
+      const options = `<option value="">اختر المستودع...</option>` + whs.map(
         (w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.code)} — ${escapeHtml(w.name)}</option>`
       ).join("");
+      stockWhSelect.innerHTML = options;
       if (prev && whs.some((w) => w.id === prev)) stockWhSelect.value = prev;
       else if (whs[0]) stockWhSelect.value = whs[0].id;
+      const transferSource = document.getElementById("transferSourceWarehouse");
+      const transferDestination = document.getElementById("transferDestinationWarehouse");
+      const orderStockWarehouse = document.getElementById("orderStockWarehouse");
+      if (transferSource && transferDestination) {
+        transferSource.innerHTML = options;
+        transferDestination.innerHTML = options;
+        if (whs[0]) transferSource.value = whs[0].id;
+        if (whs[1]) transferDestination.value = whs[1].id;
+        else if (whs[0]) transferDestination.value = whs[0].id;
+      }
+      if (orderStockWarehouse) {
+        orderStockWarehouse.innerHTML = options;
+        if (whs[0]) orderStockWarehouse.value = whs[0].id;
+      }
+    }
+
+    async function loadInventoryBuckets() {
+      const list = document.getElementById("inventoryBucketList");
+      if (!surfaceAuthenticated || !list) return;
+      const response = await fetch("/api/v1/inventory", { headers: authHeaders() });
+      if (!response.ok) {
+        list.textContent = currentLang === "ar" ? "تعذر تحميل أرصدة المخزون." : "Could not load inventory balances.";
+        return;
+      }
+      const buckets = await response.json();
+      const labels = currentLang === "ar"
+        ? ["المتاح", "على اليد", "محجوز", "مجهز"]
+        : ["Available", "On hand", "Reserved", "Staged"];
+      list.innerHTML = buckets.map((bucket) => `
+        <div class="msg">
+          <strong><bdi dir="ltr">${escapeHtml(bucket.sku)}</bdi> · ${escapeHtml(bucket.warehouse_code)}</strong>
+          <div class="meta">${escapeHtml(bucket.part_name)} · ${escapeHtml(bucket.base_unit_label)}</div>
+          <div class="meta">${labels[0]}: <bdi dir="ltr">${escapeHtml(bucket.available_qty)}</bdi> · ${labels[1]}: <bdi dir="ltr">${escapeHtml(bucket.on_hand_qty)}</bdi> · ${labels[2]}: <bdi dir="ltr">${escapeHtml(bucket.reserved_qty)}</bdi> · ${labels[3]}: <bdi dir="ltr">${escapeHtml(bucket.staged_qty)}</bdi></div>
+        </div>
+      `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد أرصدة مسجلة." : "No inventory buckets yet."}</div>`;
+      const movementList = document.getElementById("inventoryMovementList");
+      const movementResponse = await fetch("/api/v1/stock/movements?limit=50", { headers: authHeaders() });
+      if (!movementResponse.ok) {
+        movementList.textContent = currentLang === "ar" ? "تعذر تحميل سجل الحركات." : "Could not load movement history.";
+      } else {
+        const movements = await movementResponse.json();
+        movementList.innerHTML = movements.map((movement) => `
+          <div class="msg">
+            <div><strong>${escapeHtml(movement.movement_type)}</strong> · <bdi dir="ltr">${escapeHtml(movement.sku)}</bdi> · ${escapeHtml(movement.warehouse_code)}</div>
+            <div class="meta">Δ on hand <bdi dir="ltr">${escapeHtml(movement.delta_on_hand)}</bdi> · reserved <bdi dir="ltr">${escapeHtml(movement.delta_reserved)}</bdi> · staged <bdi dir="ltr">${escapeHtml(movement.delta_staged)}</bdi></div>
+            <div class="meta"><bdi dir="ltr">${escapeHtml(movement.created_at)}</bdi> · ${escapeHtml(movement.actor || "")} · ${escapeHtml(movement.reference || movement.reason || "")}</div>
+          </div>
+        `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد حركات مسجلة." : "No stock movements yet."}</div>`;
+      }
+      const partOptions = `<option value="">${currentLang === "ar" ? "اختر قطعة..." : "Choose a part…"}</option>` + tenantParts.map(
+        (part) => `<option value="${escapeHtml(part.id)}">${escapeHtml(part.sku)} — ${escapeHtml(part.name)}</option>`
+      ).join("");
+      const transferPart = document.getElementById("transferPart");
+      if (transferPart) transferPart.innerHTML = partOptions;
+      const orderStockPart = document.getElementById("orderStockPart");
+      if (orderStockPart) orderStockPart.innerHTML = partOptions;
     }
 
     function imagePlaceholderMarkup() {
@@ -3580,6 +3725,7 @@
         stockDeltaInput.value = "";
         showToast("تم تحديث رصيد المخزون");
         await loadParts();
+        await loadInventoryBuckets();
       } else {
         stockStatus.textContent = data.detail || `فشلت التسوية (رمز ${res.status})`;
       }
@@ -3640,11 +3786,196 @@
       orderSelect.innerHTML = `<option value="">${currentLang === "ar" ? "اختر طلباً..." : "Choose an order…"}</option>` + ordersCache.map(
         (o) => `<option value="${escapeHtml(o.id)}" dir="ltr">${escapeHtml(o.order_number)} — ${escapeHtml(formatOrderStatus(o.status))} (${escapeHtml(formatMoney(o.total_amount, o.currency))})</option>`
       ).join("");
+      const paymentOrderSelect = document.getElementById("paymentOrderSelect");
+      if (paymentOrderSelect) {
+        paymentOrderSelect.innerHTML = orderSelect.innerHTML;
+        paymentOrderSelect.value = orderSelect.value;
+      }
       if (prev && ordersCache.some((o) => o.id === prev)) orderSelect.value = prev;
       else if (ordersCache[0]) orderSelect.value = ordersCache[0].id;
+      if (paymentOrderSelect) paymentOrderSelect.value = orderSelect.value;
       await loadOrderDetail(orderSelect.value);
       await loadThreads();
+      await loadOrderPayments();
     }
+
+    async function loadOrderPayments() {
+      const list = document.getElementById("orderPaymentList");
+      const orderId = document.getElementById("paymentOrderSelect")?.value;
+      if (!list || !surfaceAuthenticated || !orderId) {
+        if (list) list.textContent = "";
+        return;
+      }
+      const response = await fetch(`/api/v1/payments?order_id=${encodeURIComponent(orderId)}`, {
+        headers: authHeaders(),
+      });
+      if (!response.ok) {
+        list.textContent = currentLang === "ar" ? "تعذر تحميل دفعات الطلب." : "Could not load order payments.";
+        return;
+      }
+      const payments = await response.json();
+      list.innerHTML = payments.map((payment) => `
+        <div class="msg">
+          <div><bdi dir="ltr">${escapeHtml(payment.transaction_ref)}</bdi> · ${escapeHtml(payment.kind)} · ${escapeHtml(payment.status)}</div>
+          <div class="meta"><bdi dir="ltr">${escapeHtml(payment.amount)} ${escapeHtml(payment.currency)}</bdi> · ${escapeHtml(payment.payment_method)}</div>
+          ${payment.status === "pending" && payment.kind === "payment" ? `<button type="button" data-settle-payment="${escapeHtml(payment.id)}">${currentLang === "ar" ? "تأكيد التسوية" : "Settle payment"}</button>` : ""}
+          ${payment.status === "settled" && payment.kind === "payment" ? `<button type="button" data-refund-payment="${escapeHtml(payment.id)}">${currentLang === "ar" ? "تسجيل استرداد" : "Record refund"}</button>` : ""}
+        </div>
+      `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد دفعات لهذا الطلب." : "No payments for this order yet."}</div>`;
+    }
+
+    document.getElementById("refreshInventoryBtn").addEventListener("click", () => {
+      void loadInventoryBuckets();
+    });
+
+    document.getElementById("transferStockBtn").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const feedback = document.getElementById("inventoryFeedback");
+      const payload = {
+        source_warehouse_id: document.getElementById("transferSourceWarehouse").value,
+        destination_warehouse_id: document.getElementById("transferDestinationWarehouse").value,
+        part_id: document.getElementById("transferPart").value,
+        quantity: document.getElementById("transferQuantity").value,
+        reference: document.getElementById("transferReference").value.trim() || null,
+      };
+      button.disabled = true;
+      try {
+        const response = await fetch("/api/v1/stock/transfers", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        feedback.innerHTML = currentLang === "ar"
+          ? `تم النقل ${escapeHtml(data.quantity)} ${escapeHtml(data.base_unit_label)} · المرجع <bdi dir="ltr">${escapeHtml(data.reference)}</bdi>`
+          : `Transferred ${escapeHtml(data.quantity)} ${escapeHtml(data.base_unit_label)} · reference ${escapeHtml(data.reference)}`;
+        document.getElementById("transferQuantity").value = "";
+        await loadInventoryBuckets();
+        showToast(currentLang === "ar" ? "اكتمل نقل المخزون." : "Stock transfer completed.", "success");
+      } catch (error) {
+        feedback.textContent = error.message || (currentLang === "ar" ? "تعذر نقل المخزون." : "Could not transfer stock.");
+        showToast(feedback.textContent, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    async function updateOrderStock(action, button) {
+      const feedback = document.getElementById("orderStockFeedback");
+      const payload = {
+        order_id: orderSelect.value,
+        part_id: document.getElementById("orderStockPart").value,
+        warehouse_id: document.getElementById("orderStockWarehouse").value,
+        quantity: document.getElementById("orderStockQuantity").value,
+      };
+      if (!payload.order_id || !payload.part_id || !payload.warehouse_id || !payload.quantity) {
+        feedback.textContent = currentLang === "ar" ? "اختر الطلب والقطعة والمستودع وأدخل الكمية." : "Choose an order, part and warehouse, then enter a quantity.";
+        return;
+      }
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/v1/stock/${action}`, {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        feedback.innerHTML = currentLang === "ar"
+          ? `تم ${action === "stage" ? "تجهيز" : "صرف"} ${escapeHtml(data.quantity)} ${escapeHtml(data.base_unit_label)} للطلب <bdi dir="ltr">${escapeHtml(data.order_id)}</bdi>`
+          : `${action === "stage" ? "Staged" : "Dispatched"} ${escapeHtml(data.quantity)} ${escapeHtml(data.base_unit_label)} for order ${escapeHtml(data.order_id)}`;
+        document.getElementById("orderStockQuantity").value = "";
+        await loadInventoryBuckets();
+        showToast(currentLang === "ar" ? "تم تحديث حركة تجهيز الطلب." : "Order stock movement recorded.", "success");
+      } catch (error) {
+        feedback.textContent = error.message || (currentLang === "ar" ? "تعذر تحديث المخزون." : "Could not update order stock.");
+        showToast(feedback.textContent, "error");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    document.getElementById("stageOrderStockBtn").addEventListener("click", (event) => {
+      void updateOrderStock("stage", event.currentTarget);
+    });
+    document.getElementById("dispatchOrderStockBtn").addEventListener("click", (event) => {
+      void updateOrderStock("dispatch", event.currentTarget);
+    });
+
+    document.getElementById("recordOrderPaymentBtn").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const orderId = document.getElementById("paymentOrderSelect").value;
+      const amount = document.getElementById("paymentAmount").value;
+      const transactionRef = document.getElementById("paymentReference").value.trim();
+      if (!orderId || !amount || !transactionRef) {
+        showToast(currentLang === "ar" ? "اختر طلباً وأدخل المبلغ والمرجع." : "Choose an order and enter amount and reference.", "warning");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const response = await fetch("/api/v1/payments", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            order_id: orderId,
+            amount,
+            currency: document.getElementById("paymentCurrency").value,
+            payment_method: document.getElementById("paymentMethod").value,
+            transaction_ref: transactionRef,
+            proof_url: document.getElementById("paymentProof").value.trim() || null,
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        document.getElementById("paymentAmount").value = "";
+        document.getElementById("paymentReference").value = "";
+        await loadOrderPayments();
+        showToast(currentLang === "ar" ? "تم تسجيل الدفعة للمراجعة." : "Payment recorded for review.", "success");
+      } catch (error) {
+        showToast(error.message || (currentLang === "ar" ? "تعذر تسجيل الدفعة." : "Could not record payment."), "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("paymentOrderSelect").addEventListener("change", () => {
+      void loadOrderPayments();
+    });
+
+    document.getElementById("orderPaymentList").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-settle-payment], [data-refund-payment]");
+      if (!button) return;
+      button.disabled = true;
+      try {
+        let response;
+        if (button.dataset.settlePayment) {
+          response = await fetch(`/api/v1/payments/${encodeURIComponent(button.dataset.settlePayment)}/settle`, {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ notes: "Settled by tenant staff" }),
+          });
+        } else {
+          const amount = window.prompt(currentLang === "ar" ? "مبلغ الاسترداد" : "Refund amount");
+          if (!amount) return;
+          const transactionRef = window.prompt(currentLang === "ar" ? "مرجع الاسترداد" : "Refund transaction reference");
+          if (!transactionRef) return;
+          response = await fetch(`/api/v1/payments/${encodeURIComponent(button.dataset.refundPayment)}/refund`, {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ amount, transaction_ref: transactionRef, notes: "Refund recorded by tenant staff" }),
+          });
+        }
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        await loadOrderPayments();
+        showToast(currentLang === "ar" ? "تم تحديث سجل الدفعة." : "Payment record updated.", "success");
+      } catch (error) {
+        showToast(error.message || (currentLang === "ar" ? "تعذر تحديث الدفعة." : "Could not update payment."), "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     document.getElementById("updateOrderStatusBtn").addEventListener("click", async () => {
       const oid = orderSelect.value;
@@ -3738,6 +4069,26 @@
       `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد رسائل بعد." : "No messages yet."}</div>`;
     }
 
+    async function loadPortalPaymentHistory() {
+      if (!publicOrderId || !document.getElementById("portalAccessTokenInput").value.trim()) return;
+      const history = document.getElementById("portalPaymentHistory");
+      const response = await fetch(
+        `/api/v1/public/portal/orders/${encodeURIComponent(publicOrderId)}/payments`,
+        { headers: portalHeaders() },
+      );
+      if (!response.ok) {
+        history.textContent = currentLang === "ar" ? "تعذر تحميل سجل الدفعات." : "Could not load payment history.";
+        return;
+      }
+      const payments = await response.json();
+      history.innerHTML = payments.map((payment) => `
+        <div class="msg">
+          <div><bdi dir="ltr">${escapeHtml(payment.transaction_ref)}</bdi> · ${escapeHtml(payment.status)}</div>
+          <div class="meta"><bdi dir="ltr">${escapeHtml(payment.amount)} ${escapeHtml(payment.currency)}</bdi> · ${escapeHtml(payment.payment_method)}</div>
+        </div>
+      `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد دفعات مسجلة." : "No payments recorded."}</div>`;
+    }
+
     document.getElementById("clearCartBtn").addEventListener("click", clearCart);
 
     document.getElementById("submitCartOrderBtn").addEventListener("click", async () => {
@@ -3773,7 +4124,9 @@
         document.getElementById("verifyOrderRefInput").value = data.order_number;
         document.getElementById("portalAccessTokenInput").value = data.buyer_access_token || "";
         publicOrderId = data.id;
+        document.getElementById("portalPaymentForm").classList.remove("hidden");
         showToast(`تم إرسال الطلب ${data.order_number}`);
+        await loadPortalPaymentHistory();
         if (surfaceAuthenticated) {
           await loadOrders();
           orderSelect.value = data.id;
@@ -3805,10 +4158,49 @@
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         publicOrderId = data.order_id;
+        document.getElementById("portalPaymentForm").classList.remove("hidden");
         resBox.innerHTML = `✅ ${currentLang === "ar" ? "موثق" : "Verified"}: <strong><bdi dir="ltr">${escapeHtml(data.order_number)}</bdi></strong> · ${currentLang === "ar" ? "المتجر" : "Store"}: ${escapeHtml(data.tenant_name)} · ${currentLang === "ar" ? "الحالة" : "Status"}: <strong>${escapeHtml(formatOrderStatus(data.status))}</strong> · ${currentLang === "ar" ? "الأصناف" : "Items"}: ${data.item_count} · ${currentLang === "ar" ? "الإجمالي" : "Total"}: ${escapeHtml(formatMoney(data.total_amount, data.currency))}`;
         await loadPublicPortalThreads();
+        await loadPortalPaymentHistory();
       } else {
         resBox.textContent = data.detail || "لم يتم العثور على الطلب.";
+      }
+    });
+
+    document.getElementById("submitPortalPaymentBtn").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const feedback = document.getElementById("portalPaymentFeedback");
+      if (!publicOrderId) {
+        feedback.textContent = currentLang === "ar" ? "تحقق من الطلب أولاً." : "Verify the order first.";
+        return;
+      }
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/v1/public/portal/orders/${encodeURIComponent(publicOrderId)}/payments`, {
+          method: "POST",
+          headers: { ...portalHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            amount: document.getElementById("portalPaymentAmount").value,
+            currency: document.getElementById("portalPaymentCurrency").value,
+            payment_method: document.getElementById("portalPaymentMethod").value,
+            transaction_ref: document.getElementById("portalPaymentRef").value.trim(),
+            proof_url: document.getElementById("portalPaymentProof").value.trim() || null,
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        feedback.innerHTML = currentLang === "ar"
+          ? `تم إرسال الدفعة للمراجعة · <bdi dir="ltr">${escapeHtml(data.transaction_ref)}</bdi>`
+          : `Payment submitted for review · <bdi dir="ltr">${escapeHtml(data.transaction_ref)}</bdi>`;
+        document.getElementById("portalPaymentAmount").value = "";
+        document.getElementById("portalPaymentRef").value = "";
+        await loadPortalPaymentHistory();
+        showToast(currentLang === "ar" ? "تم إرسال الدفعة." : "Payment submitted.", "success");
+      } catch (error) {
+        feedback.textContent = error.message || (currentLang === "ar" ? "تعذر إرسال الدفعة." : "Could not submit payment.");
+        showToast(feedback.textContent, "error");
+      } finally {
+        button.disabled = false;
       }
     });
 
@@ -3967,6 +4359,7 @@
       fillBrandingForm();
       applyPrefs();
       loadParts(); loadWarehouses(); loadOrders();
+      if (surfaceAuthenticated) void loadInventoryBuckets();
       if (surfaceAuthenticated) void loadNotifications();
     });
     marketplaceToggle.addEventListener("change", loadParts);
@@ -4085,6 +4478,7 @@
         await loadParts();
         await loadWarehouses();
         await loadOrders();
+        await loadInventoryBuckets();
         await loadTenantGovernance();
       } else {
         await loadPlatformSummary();

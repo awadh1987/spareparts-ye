@@ -115,10 +115,15 @@ async def notify_low_stock(
     part_id: object,
     sku: str,
     available_qty: Decimal,
+    reorder_qty: Decimal = LOW_STOCK_THRESHOLD,
+    previous_available_qty: Decimal | None = None,
 ) -> None:
-    if available_qty > LOW_STOCK_THRESHOLD:
+    if available_qty > reorder_qty or (
+        previous_available_qty is not None and previous_available_qty <= reorder_qty
+    ):
         return
     available = f"{available_qty:.3f}"
+    threshold = f"{reorder_qty:.3f}"
     await emit_notification(
         db,
         tenant_id=tenant_id,
@@ -126,14 +131,44 @@ async def notify_low_stock(
         category="stock",
         title_en="Low stock alert",
         title_ar="تنبيه انخفاض المخزون",
-        body_en=(
-            f"SKU {sku} has {available} available; the alert threshold is "
-            f"{LOW_STOCK_THRESHOLD:.0f}."
-        ),
-        body_ar=(f"الصنف {sku} متاح منه {available}؛ حد التنبيه {LOW_STOCK_THRESHOLD:.0f}."),
+        body_en=(f"SKU {sku} has {available} available; the alert threshold is {threshold}."),
+        body_ar=(f"الصنف {sku} متاح منه {available}؛ حد التنبيه {threshold}."),
         entity_type="part",
         entity_id=str(part_id),
     )
+
+
+async def notify_payment_event(
+    db: AsyncSession,
+    *,
+    tenant_id: object,
+    payment_id: object,
+    order_id: object | None,
+    event: str,
+    amount: str,
+    currency: str,
+    transaction_ref: str,
+) -> None:
+    events = {
+        "recorded": ("Payment recorded", "تم تسجيل دفعة"),
+        "settled": ("Payment settled", "تمت تسوية الدفعة"),
+        "refund": ("Payment refunded", "تم رد الدفعة"),
+    }
+    title_en, title_ar = events[event]
+    scopes = ("staff", "portal") if order_id is not None else ("staff",)
+    for scope in scopes:
+        await emit_notification(
+            db,
+            tenant_id=tenant_id,
+            recipient_scope=scope,
+            category="payments",
+            title_en=title_en,
+            title_ar=title_ar,
+            body_en=f"{amount} {currency} · reference {transaction_ref}",
+            body_ar=f"{amount} {currency} · المرجع {transaction_ref}",
+            entity_type="order" if order_id is not None else "payment",
+            entity_id=str(order_id if order_id is not None else payment_id),
+        )
 
 
 async def notify_governance_submitted(

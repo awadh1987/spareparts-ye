@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.governance_audit import write_governance_audit
+from app.inventory import quantity_in_base_units
 from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id
 from app.media import validate_tenant_slug
 from app.notifications import notify_low_stock
@@ -29,6 +30,7 @@ class StockAdjustmentIn(BaseModel):
         description="Positive to receive/add stock, negative to issue/deduct",
     )
     reason: str = Field(default="manual_adjustment", min_length=2, max_length=120)
+    unit_label: str | None = Field(default=None, max_length=32)
 
 
 class StockLevelOut(BaseModel):
@@ -39,6 +41,9 @@ class StockLevelOut(BaseModel):
     sku: str
     qty_on_hand: str
     qty_reserved: str
+    qty_staged: str = "0.000"
+    available_qty: str = "0.000"
+    base_unit_label: str = "piece"
 
 
 class CrossReferenceIn(BaseModel):
@@ -141,7 +146,7 @@ async def adjust_warehouse_stock(
             await db.execute(
                 text(
                     """
-                SELECT id, sku
+                SELECT id, sku, reorder_qty
                 FROM spare_parts
                 WHERE id::text = :part_id AND tenant_id = :tenant_id
                 """
@@ -157,13 +162,20 @@ async def adjust_warehouse_stock(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Part not found in tenant"
         )
+    delta, base_unit_label = await quantity_in_base_units(
+        db,
+        tenant_id=wh["tenant_id"],
+        part_id=part["id"],
+        quantity=delta,
+        unit_label=payload.unit_label,
+    )
 
     current = (
         (
             await db.execute(
                 text(
                     """
-                SELECT id, qty_on_hand, qty_reserved
+                SELECT id, qty_on_hand, qty_reserved, qty_staged
                 FROM warehouse_stock
                 WHERE warehouse_id = :warehouse_id AND part_id = :part_id
                 FOR UPDATE
@@ -178,11 +190,19 @@ async def adjust_warehouse_stock(
 
     current_qty = Decimal(str(current["qty_on_hand"])) if current else Decimal("0.000")
     new_qty = (current_qty + delta).quantize(Decimal("0.001"))
+    reserved_qty = Decimal(str(current["qty_reserved"])) if current else Decimal("0.000")
+    staged_qty = Decimal(str(current["qty_staged"])) if current else Decimal("0.000")
+    previous_available = current_qty - reserved_qty - staged_qty if current is not None else None
 
     if new_qty < Decimal("0.000"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Adjustment would result in negative stock on hand",
+        )
+    if reserved_qty + staged_qty > new_qty:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Adjustment would make on-hand stock lower than reserved and staged stock",
         )
     if new_qty > MAX_STOCK_QTY:
         raise HTTPException(
@@ -201,16 +221,16 @@ async def adjust_warehouse_stock(
             ),
             {"id": current["id"], "qty_on_hand": new_qty},
         )
-        reserved_qty = Decimal(str(current["qty_reserved"])).quantize(Decimal("0.001"))
     else:
         reserved_qty = Decimal("0.000")
+        staged_qty = Decimal("0.000")
         await db.execute(
             text(
                 """
                 INSERT INTO warehouse_stock
-                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved)
+                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved, qty_staged)
                 VALUES
-                    (:id, :tenant_id, :warehouse_id, :part_id, :qty_on_hand, :qty_reserved)
+                    (:id, :tenant_id, :warehouse_id, :part_id, :qty_on_hand, :qty_reserved, :qty_staged)
                 """
             ),
             {
@@ -220,6 +240,7 @@ async def adjust_warehouse_stock(
                 "part_id": part["id"],
                 "qty_on_hand": new_qty,
                 "qty_reserved": reserved_qty,
+                "qty_staged": staged_qty,
             },
         )
 
@@ -228,11 +249,13 @@ async def adjust_warehouse_stock(
             """
             INSERT INTO stock_movements (
                 id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
+                delta_staged, qty_staged_after, reference, actor, reason
             )
             VALUES (
                 :id, :tenant_id, :warehouse_id, :part_id, NULL, 'adjustment',
-                :delta_on_hand, 0.000, :qty_on_hand_after, :qty_reserved_after, :reason
+                :delta_on_hand, 0.000, :qty_on_hand_after, :qty_reserved_after,
+                0.000, :qty_staged_after, :reference, :actor, :reason
             )
             """
         ),
@@ -244,6 +267,9 @@ async def adjust_warehouse_stock(
             "delta_on_hand": delta,
             "qty_on_hand_after": new_qty,
             "qty_reserved_after": reserved_qty,
+            "qty_staged_after": staged_qty,
+            "reference": payload.reason.strip(),
+            "actor": auth.role,
             "reason": payload.reason.strip(),
         },
     )
@@ -253,7 +279,9 @@ async def adjust_warehouse_stock(
         tenant_id=wh["tenant_id"],
         part_id=part["id"],
         sku=str(part["sku"]),
-        available_qty=new_qty - reserved_qty,
+        available_qty=new_qty - reserved_qty - staged_qty,
+        reorder_qty=Decimal(str(part["reorder_qty"])),
+        previous_available_qty=previous_available,
     )
     await write_governance_audit(
         db,
@@ -267,6 +295,7 @@ async def adjust_warehouse_stock(
             "warehouse_id": str(wh["id"]),
             "part_id": str(part["id"]),
             "delta_qty": str(delta),
+            "base_unit_label": base_unit_label,
         },
     )
     await db.commit()
@@ -278,6 +307,9 @@ async def adjust_warehouse_stock(
         sku=part["sku"],
         qty_on_hand=f"{new_qty}",
         qty_reserved=f"{reserved_qty}",
+        qty_staged=f"{staged_qty}",
+        available_qty=f"{new_qty - reserved_qty - staged_qty}",
+        base_unit_label=base_unit_label,
     )
 
 

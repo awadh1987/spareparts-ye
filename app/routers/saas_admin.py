@@ -55,7 +55,16 @@ ALLOWED_ACCENTS = {
 ALLOWED_TIERS = {"starter", "pro", "enterprise"}
 ALLOWED_BILLING_CYCLES = {"monthly", "quarterly", "annual", "yearly"}
 ALLOWED_BILLING_STATUSES = {"active", "trial", "past_due", "suspended", "cancelled"}
-ALLOWED_PAY_METHODS = {"kuraimi", "jawali", "onecash", "bank_transfer", "card_usd", "cash"}
+ALLOWED_PAY_METHODS = {
+    "kuraimi",
+    "jawali",
+    "onecash",
+    "jeeb",
+    "bank_transfer",
+    "cash",
+    "wallet_other",
+    "card_usd",
+}
 
 
 def _parse_optional_timestamptz(raw: str | None) -> datetime | None:
