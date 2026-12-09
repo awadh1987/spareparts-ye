@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -189,7 +190,17 @@ class PaymentRecordIn(BaseModel):
         if value is None or not value.strip():
             return None
         cleaned = value.strip()
-        if cleaned.startswith("https://"):
+        try:
+            parsed_url = urlsplit(cleaned)
+        except ValueError as exc:
+            raise ValueError("proof_url must be an HTTPS URL or a tenant media URL") from exc
+        if (
+            parsed_url.scheme == "https"
+            and parsed_url.hostname
+            and not parsed_url.username
+            and not parsed_url.password
+            and not any(char.isspace() for char in cleaned)
+        ):
             return cleaned
         if cleaned.startswith("/api/v1/media/"):
             parts = cleaned.removeprefix("/api/v1/media/").split("/")

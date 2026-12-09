@@ -678,6 +678,18 @@ async def test_saas_plans_quotas_and_payment_review_workflow(monkeypatch) -> Non
                 },
             )
             assert bad_proof.status_code == 422
+            malformed_proof = await client.post(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                json={
+                    "tenant_slug": temp_slug,
+                    "plan_tier": "pro",
+                    "billing_cycle": "annual",
+                    "reference_no": "B4-MALFORMED-PROOF",
+                    "proof_url": "https://",
+                },
+            )
+            assert malformed_proof.status_code == 422
 
             payment_payload = {
                 "tenant_slug": temp_slug,
