@@ -447,17 +447,14 @@ async def update_part(
     return PartDetailOut(tenant_slug=safe_tenant, **row)
 
 
-@router.patch(
-    "/orders/{order_id}/status",
-    response_model=OrderStatusOut,
-    dependencies=[Depends(require_staff_token)],
-)
-async def transition_order_status(
+async def _transition_order_status(
     order_id: str,
     payload: OrderStatusIn,
-    tenant_slug: Annotated[str, Depends(require_tenant_id)],
-    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
-    db: Annotated[AsyncSession, Depends(get_db)],
+    tenant_slug: str,
+    auth: AuthVerifyOut,
+    db: AsyncSession,
+    *,
+    commit: bool,
 ) -> OrderStatusOut:
     next_status = payload.status.strip().lower()
     if next_status not in ALLOWED_ORDER_STATUSES:
@@ -910,7 +907,8 @@ async def transition_order_status(
             "next_status": next_status,
         },
     )
-    await db.commit()
+    if commit:
+        await db.commit()
 
     return OrderStatusOut(
         id=str(order_row["id"]),
@@ -925,6 +923,21 @@ async def transition_order_status(
         notes=order_row["notes"],
         reserved_warehouse_id=str(reserved_wh_id) if reserved_wh_id else None,
     )
+
+
+@router.patch(
+    "/orders/{order_id}/status",
+    response_model=OrderStatusOut,
+    dependencies=[Depends(require_staff_token)],
+)
+async def transition_order_status(
+    order_id: str,
+    payload: OrderStatusIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OrderStatusOut:
+    return await _transition_order_status(order_id, payload, tenant_slug, auth, db, commit=True)
 
 
 @router.post(

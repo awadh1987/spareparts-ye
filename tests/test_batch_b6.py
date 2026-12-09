@@ -13,6 +13,9 @@ from tests.conftest import TEST_ADMIN_TOKEN, TEST_STAFF_TOKEN
 async def _remove_tenant(slug: str) -> None:
     async with SessionLocal() as db:
         await db.execute(
+            text("DELETE FROM saas_payments WHERE tenant_slug = :slug"), {"slug": slug}
+        )
+        await db.execute(
             text(
                 "DELETE FROM orders WHERE tenant_id IN (SELECT id FROM tenants WHERE slug = :slug)"
             ),

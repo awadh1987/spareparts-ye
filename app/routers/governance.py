@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -9,9 +10,11 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.governance_audit import write_governance_audit
+from app.governance_execution import execute_governance_payload
 from app.main import (
     AuthVerifyOut,
     get_db,
@@ -22,6 +25,7 @@ from app.main import (
 from app.media import validate_tenant_slug
 
 router = APIRouter(prefix="/api/v1", tags=["governance"])
+logger = logging.getLogger(__name__)
 
 
 class GovernanceRequestIn(BaseModel):
@@ -52,6 +56,10 @@ class GovernanceRequestOut(BaseModel):
     reviewed_by: str | None = None
     reviewed_at: str | None = None
     review_notes: str | None = None
+    execution_status: str | None = None
+    execution_result: dict[str, object] | None = None
+    execution_attempted_at: str | None = None
+    executed_at: str | None = None
 
 
 class GovernanceAuditOut(BaseModel):
@@ -90,6 +98,14 @@ def _request_out(row: Mapping[str, object]) -> GovernanceRequestOut:
         reviewed_by=row["reviewed_by"],
         reviewed_at=str(row["reviewed_at"]) if row["reviewed_at"] else None,
         review_notes=row["review_notes"],
+        execution_status=row.get("execution_status"),
+        execution_result=(
+            _json_value(row["execution_result"]) if row.get("execution_result") else None
+        ),
+        execution_attempted_at=(
+            str(row["execution_attempted_at"]) if row.get("execution_attempted_at") else None
+        ),
+        executed_at=str(row["executed_at"]) if row.get("executed_at") else None,
     )
 
 
@@ -135,7 +151,12 @@ async def create_governance_request(
                           status, submitted_by,
                           to_char(submitted_at AT TIME ZONE 'UTC',
                                   'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS submitted_at,
-                          reviewed_by, reviewed_at, review_notes
+                          reviewed_by, reviewed_at, review_notes, execution_status,
+                          execution_result,
+                          to_char(execution_attempted_at AT TIME ZONE 'UTC',
+                                  'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS execution_attempted_at,
+                          to_char(executed_at AT TIME ZONE 'UTC',
+                                  'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS executed_at
                 """
                 ),
                 {
@@ -194,7 +215,11 @@ async def list_tenant_governance_requests(
                        r.reviewed_by,
                        to_char(r.reviewed_at AT TIME ZONE 'UTC',
                                'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
-                       r.review_notes
+                       r.review_notes, r.execution_status, r.execution_result,
+                       to_char(r.execution_attempted_at AT TIME ZONE 'UTC',
+                               'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS execution_attempted_at,
+                       to_char(r.executed_at AT TIME ZONE 'UTC',
+                               'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS executed_at
                 FROM governance_requests r
                 JOIN tenants t ON t.id = r.tenant_id
                 WHERE t.slug = :tenant_slug
@@ -242,7 +267,11 @@ async def list_platform_governance_requests(
                        r.reviewed_by,
                        to_char(r.reviewed_at AT TIME ZONE 'UTC',
                                'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
-                       r.review_notes
+                       r.review_notes, r.execution_status, r.execution_result,
+                       to_char(r.execution_attempted_at AT TIME ZONE 'UTC',
+                               'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS execution_attempted_at,
+                       to_char(r.executed_at AT TIME ZONE 'UTC',
+                               'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS executed_at
                 FROM governance_requests r
                 LEFT JOIN tenants t ON t.id = r.tenant_id
                 WHERE (CAST(:status AS TEXT) IS NULL OR r.status = :status)
@@ -284,52 +313,193 @@ async def review_governance_request(
             await db.execute(
                 text(
                     """
-                UPDATE governance_requests
-                SET status = :decision, reviewed_by = :reviewed_by,
-                    reviewed_at = :reviewed_at, review_notes = :review_notes
-                WHERE id = :id AND status = 'pending_approval'
-                RETURNING id::text AS id, tenant_id, entity_type, entity_id, requested_action,
-                          payload, status, submitted_by,
-                          to_char(submitted_at AT TIME ZONE 'UTC',
-                                  'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS submitted_at,
-                          reviewed_by,
-                          to_char(reviewed_at AT TIME ZONE 'UTC',
-                                  'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
-                          review_notes
+                SELECT r.id, r.tenant_id, t.slug AS tenant_slug, r.entity_type,
+                       r.entity_id, r.requested_action, r.payload, r.status, r.submitted_by,
+                       to_char(r.submitted_at AT TIME ZONE 'UTC',
+                               'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS submitted_at,
+                       r.reviewed_by, r.reviewed_at, r.review_notes, r.execution_status,
+                       r.execution_result, r.execution_attempted_at, r.executed_at
+                FROM governance_requests r
+                LEFT JOIN tenants t ON t.id = r.tenant_id
+                WHERE r.id = :id
+                FOR UPDATE OF r
                 """
                 ),
-                {
-                    "decision": payload.decision,
-                    "reviewed_by": "platform_admin",
-                    "reviewed_at": now,
-                    "review_notes": payload.notes.strip(),
-                    "id": parsed_id,
-                },
+                {"id": parsed_id},
             )
         )
         .mappings()
         .first()
     )
-    if not row:
+    if not row or row["status"] != "pending_approval":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Request is not awaiting approval",
         )
-    tenant_slug = (
-        await db.execute(text("SELECT slug FROM tenants WHERE id = :id"), {"id": row["tenant_id"]})
-    ).scalar_one_or_none()
+    actor = "platform_admin" if auth.is_admin else auth.role
+    review_notes = payload.notes.strip()
+    if payload.decision == "rejected":
+        reviewed = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        UPDATE governance_requests
+                        SET status = 'rejected', reviewed_by = :reviewed_by,
+                            reviewed_at = :reviewed_at, review_notes = :review_notes
+                        WHERE id = :id AND status = 'pending_approval'
+                        RETURNING status, reviewed_by,
+                                  to_char(reviewed_at AT TIME ZONE 'UTC',
+                                          'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at
+                        """
+                    ),
+                    {
+                        "reviewed_by": actor,
+                        "reviewed_at": now,
+                        "review_notes": review_notes,
+                        "id": parsed_id,
+                    },
+                )
+            )
+            .mappings()
+            .one()
+        )
+        await write_governance_audit(
+            db,
+            tenant_id=row["tenant_id"],
+            entity_type=str(row["entity_type"]),
+            entity_id=row["entity_id"] or str(row["id"]),
+            action="rejected",
+            actor=actor,
+            notes=review_notes,
+            details={"request_id": str(row["id"]), "requested_action": row["requested_action"]},
+        )
+        await db.commit()
+        return _request_out({**row, **reviewed})
+
+    try:
+        async with db.begin_nested():
+            execution_result = await execute_governance_payload(
+                db,
+                tenant_id=row["tenant_id"],
+                tenant_slug=row["tenant_slug"],
+                entity_type=str(row["entity_type"]),
+                entity_id=row["entity_id"],
+                requested_action=str(row["requested_action"]),
+                payload=_json_value(row["payload"]),
+                actor=actor,
+            )
+            reviewed = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            UPDATE governance_requests
+                            SET status = 'approved', reviewed_by = :reviewed_by,
+                                reviewed_at = :reviewed_at, review_notes = :review_notes,
+                                execution_status = 'succeeded',
+                                execution_result = CAST(:execution_result AS JSON),
+                                execution_attempted_at = :reviewed_at, executed_at = :reviewed_at
+                            WHERE id = :id AND status = 'pending_approval'
+                            RETURNING status, reviewed_by,
+                                      to_char(reviewed_at AT TIME ZONE 'UTC',
+                                              'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
+                                      execution_status, execution_result,
+                                      to_char(execution_attempted_at AT TIME ZONE 'UTC',
+                                              'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                                          AS execution_attempted_at,
+                                      to_char(executed_at AT TIME ZONE 'UTC',
+                                              'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS executed_at
+                            """
+                        ),
+                        {
+                            "reviewed_by": actor,
+                            "reviewed_at": now,
+                            "review_notes": review_notes,
+                            "execution_result": json.dumps(execution_result),
+                            "id": parsed_id,
+                        },
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            await write_governance_audit(
+                db,
+                tenant_id=row["tenant_id"],
+                entity_type=str(row["entity_type"]),
+                entity_id=row["entity_id"] or str(row["id"]),
+                action="approved",
+                actor=actor,
+                notes=review_notes,
+                details={
+                    "request_id": str(row["id"]),
+                    "requested_action": row["requested_action"],
+                    "execution_status": "succeeded",
+                    "execution_result": execution_result,
+                },
+            )
+    except HTTPException as exc:
+        error_result: dict[str, object] = {
+            "status": "failed",
+            "message": str(exc.detail),
+        }
+        await _record_execution_failure(db, row, actor, review_notes, now, error_result)
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"execution_status": "failed", "error": exc.detail},
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Governance payload execution failed for request %s", request_id)
+        error_result = {
+            "status": "failed",
+            "message": "Database rejected the proposed change",
+        }
+        await _record_execution_failure(db, row, actor, review_notes, now, error_result)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"execution_status": "failed", "error": error_result["message"]},
+        ) from exc
+    await db.commit()
+    return _request_out({**row, **reviewed, "execution_result": execution_result})
+
+
+async def _record_execution_failure(
+    db: AsyncSession,
+    row: Mapping[str, object],
+    actor: str,
+    review_notes: str,
+    attempted_at: datetime,
+    result: dict[str, object],
+) -> None:
+    await db.execute(
+        text(
+            """
+            UPDATE governance_requests
+            SET execution_status = 'failed',
+                execution_result = CAST(:result AS JSON),
+                execution_attempted_at = :attempted_at
+            WHERE id = :id AND status = 'pending_approval'
+            """
+        ),
+        {"result": json.dumps(result), "attempted_at": attempted_at, "id": row["id"]},
+    )
     await write_governance_audit(
         db,
         tenant_id=row["tenant_id"],
         entity_type=str(row["entity_type"]),
         entity_id=row["entity_id"] or str(row["id"]),
-        action=str(row["status"]),
-        actor="platform_admin" if auth.is_admin else auth.role,
-        notes=payload.notes.strip(),
-        details={"request_id": str(row["id"]), "requested_action": row["requested_action"]},
+        action="execution_failed",
+        actor=actor,
+        notes=review_notes,
+        details={
+            "request_id": str(row["id"]),
+            "requested_action": row["requested_action"],
+            "execution_status": "failed",
+            "execution_result": result,
+        },
     )
     await db.commit()
-    return _request_out({**row, "tenant_slug": tenant_slug})
 
 
 @router.get("/governance/audit", response_model=list[GovernanceAuditOut])
