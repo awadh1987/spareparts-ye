@@ -9,19 +9,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_staff_token, require_tenant_id, settings
+from app.main import (
+    ALLOWED_GRADES,
+    ALLOWED_VERTICALS,
+    get_db,
+    require_staff_token,
+    require_tenant_id,
+    settings,
+    validate_currency,
+)
 from app.media import (
     MAX_IMAGE_BYTES,
     build_storage_filename,
     validate_and_detect_image,
     validate_tenant_slug,
 )
-from app.routers.orders_and_threads import ThreadMessageOut
+from app.routers.orders_and_threads import MAX_MONEY_AMOUNT, ThreadMessageOut
 
 router = APIRouter(prefix="/api/v1", tags=["erp-and-marketplace"])
 
-ALLOWED_VERTICALS = {"auto_vehicle", "industrial_generator_machinery"}
-ALLOWED_GRADES = {"oem", "aftermarket", "refurbished", "used"}
 ALLOWED_ORDER_STATUSES = {"draft", "submitted", "confirmed", "fulfilled", "cancelled"}
 
 
@@ -48,8 +54,12 @@ class PartCreateIn(BaseModel):
     vertical: str = Field(default="auto_vehicle")
     condition_grade: str = Field(default="aftermarket")
     unit_label: str = Field(default="piece", min_length=1, max_length=32)
-    currency: str = Field(default="YER", min_length=3, max_length=8)
-    unit_price: Decimal = Field(ge=Decimal("0.00"))
+    currency: str | None = Field(default="YER", max_length=16)
+    unit_price: Decimal = Field(
+        ge=Decimal("0.00"),
+        le=MAX_MONEY_AMOUNT,
+        allow_inf_nan=False,
+    )
     warranty_notes: str | None = Field(default=None, max_length=2000)
     is_published: bool = True
 
@@ -61,8 +71,13 @@ class PartUpdateIn(BaseModel):
     vertical: str | None = None
     condition_grade: str | None = None
     unit_label: str | None = Field(default=None, min_length=1, max_length=32)
-    currency: str | None = Field(default=None, min_length=3, max_length=8)
-    unit_price: Decimal | None = Field(default=None, ge=Decimal("0.00"))
+    currency: str | None = Field(default=None, max_length=16)
+    unit_price: Decimal | None = Field(
+        default=None,
+        ge=Decimal("0.00"),
+        le=MAX_MONEY_AMOUNT,
+        allow_inf_nan=False,
+    )
     warranty_notes: str | None = Field(default=None, max_length=2000)
     is_published: bool | None = None
 
@@ -95,6 +110,11 @@ class OrderStatusOut(BaseModel):
     status: str
     currency: str
     total_amount: str
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    customer_city: str | None = None
+    notes: str | None = None
+    reserved_warehouse_id: str | None = None
 
 
 @router.get("/warehouses", response_model=list[WarehouseOut])
@@ -226,6 +246,11 @@ async def create_part(
     if not tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
+    currency = validate_currency(
+        payload.currency,
+        fallback=tenant["default_currency"] or "YER",
+    )
+
     sku = payload.sku.strip().upper()
     dup = (
         (
@@ -273,7 +298,7 @@ async def create_part(
                     "vertical": payload.vertical,
                     "grade": payload.condition_grade,
                     "unit_label": payload.unit_label.strip(),
-                    "currency": (payload.currency or tenant["default_currency"] or "YER").upper(),
+                    "currency": currency,
                     "unit_price": payload.unit_price.quantize(Decimal("0.01")),
                     "warranty_notes": payload.warranty_notes.strip()
                     if payload.warranty_notes
@@ -304,6 +329,8 @@ async def update_part(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid condition_grade"
         )
+    if payload.currency is not None:
+        validate_currency(payload.currency)
 
     safe_tenant = validate_tenant_slug(tenant_slug)
     existing = (
@@ -343,7 +370,9 @@ async def update_part(
         payload.unit_label.strip() if payload.unit_label is not None else existing["unit_label"]
     )
     next_currency = (
-        payload.currency.strip().upper() if payload.currency is not None else existing["currency"]
+        validate_currency(payload.currency)
+        if payload.currency is not None
+        else existing["currency"]
     )
     next_price = (
         payload.unit_price.quantize(Decimal("0.01"))
@@ -429,6 +458,8 @@ async def transition_order_status(
                     """
                 SELECT o.id, o.tenant_id, o.status::text AS current_status,
                        o.order_number, o.currency, o.total_amount::text AS total_amount,
+                       o.customer_name, o.customer_phone, o.customer_city, o.notes,
+                       o.reserved_warehouse_id,
                        t.slug AS tenant_slug
                 FROM orders o
                 JOIN tenants t ON t.id = o.tenant_id
@@ -447,6 +478,8 @@ async def transition_order_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
 
     prev_status = order_row["current_status"]
+    reserved_wh_id: uuid.UUID | None = order_row["reserved_warehouse_id"]
+
     if prev_status != next_status:
         items = (
             (
@@ -460,21 +493,28 @@ async def transition_order_status(
         )
 
         for item in items:
-            qty = Decimal(str(item["quantity"]))
+            qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
             stock = (
                 (
                     await db.execute(
                         text(
                             """
-                        SELECT id, qty_on_hand, qty_reserved
+                        SELECT id, warehouse_id, qty_on_hand, qty_reserved
                         FROM warehouse_stock
                         WHERE tenant_id = :tid AND part_id = :pid
-                        ORDER BY qty_on_hand DESC
+                        ORDER BY
+                            CASE WHEN warehouse_id = :pref_wh THEN 0 ELSE 1 END,
+                            (qty_on_hand - qty_reserved) DESC,
+                            qty_on_hand DESC
                         LIMIT 1
                         FOR UPDATE
                         """
                         ),
-                        {"tid": order_row["tenant_id"], "pid": item["part_id"]},
+                        {
+                            "tid": order_row["tenant_id"],
+                            "pid": item["part_id"],
+                            "pref_wh": reserved_wh_id,
+                        },
                     )
                 )
                 .mappings()
@@ -491,12 +531,40 @@ async def transition_order_status(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Insufficient available stock to confirm order",
                     )
+                cur_on_hand = Decimal(str(stock["qty_on_hand"])).quantize(Decimal("0.001"))
                 new_res = (Decimal(str(stock["qty_reserved"])) + qty).quantize(Decimal("0.001"))
                 await db.execute(
                     text(
                         "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
                     ),
                     {"id": stock["id"], "res": new_res},
+                )
+                if reserved_wh_id is None:
+                    reserved_wh_id = stock["warehouse_id"]
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO stock_movements (
+                            id, tenant_id, warehouse_id, part_id, order_id, movement_type,
+                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                        )
+                        VALUES (
+                            :id, :tid, :wid, :pid, :oid, 'reserve',
+                            0.000, :d_res, :oh_after, :res_after, :reason
+                        )
+                        """
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "tid": order_row["tenant_id"],
+                        "wid": stock["warehouse_id"],
+                        "pid": item["part_id"],
+                        "oid": order_row["id"],
+                        "d_res": qty,
+                        "oh_after": cur_on_hand,
+                        "res_after": new_res,
+                        "reason": f"order_confirm:{order_row['order_number']}",
+                    },
                 )
 
             elif next_status == "fulfilled" and prev_status in {"draft", "submitted", "confirmed"}:
@@ -505,11 +573,10 @@ async def transition_order_status(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Insufficient on-hand stock to fulfill order",
                     )
-                released = qty if prev_status == "confirmed" else Decimal("0.000")
+                cur_res = Decimal(str(stock["qty_reserved"])).quantize(Decimal("0.001"))
+                released = min(cur_res, qty) if prev_status == "confirmed" else Decimal("0.000")
                 new_on_hand = (Decimal(str(stock["qty_on_hand"])) - qty).quantize(Decimal("0.001"))
-                new_res = max(
-                    Decimal("0.000"), Decimal(str(stock["qty_reserved"])) - released
-                ).quantize(Decimal("0.001"))
+                new_res = max(Decimal("0.000"), cur_res - released).quantize(Decimal("0.001"))
                 await db.execute(
                     text(
                         """
@@ -520,21 +587,86 @@ async def transition_order_status(
                     ),
                     {"id": stock["id"], "oh": new_on_hand, "res": new_res},
                 )
+                if reserved_wh_id is None:
+                    reserved_wh_id = stock["warehouse_id"]
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO stock_movements (
+                            id, tenant_id, warehouse_id, part_id, order_id, movement_type,
+                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                        )
+                        VALUES (
+                            :id, :tid, :wid, :pid, :oid, 'fulfill',
+                            :d_oh, :d_res, :oh_after, :res_after, :reason
+                        )
+                        """
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "tid": order_row["tenant_id"],
+                        "wid": stock["warehouse_id"],
+                        "pid": item["part_id"],
+                        "oid": order_row["id"],
+                        "d_oh": -qty,
+                        "d_res": -released,
+                        "oh_after": new_on_hand,
+                        "res_after": new_res,
+                        "reason": f"order_fulfill:{order_row['order_number']}",
+                    },
+                )
 
             elif next_status == "cancelled" and prev_status == "confirmed" and stock:
-                new_res = max(Decimal("0.000"), Decimal(str(stock["qty_reserved"])) - qty).quantize(
-                    Decimal("0.001")
-                )
+                cur_on_hand = Decimal(str(stock["qty_on_hand"])).quantize(Decimal("0.001"))
+                cur_res = Decimal(str(stock["qty_reserved"])).quantize(Decimal("0.001"))
+                released = min(cur_res, qty)
+                new_res = max(Decimal("0.000"), cur_res - released).quantize(Decimal("0.001"))
                 await db.execute(
                     text(
                         "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
                     ),
                     {"id": stock["id"], "res": new_res},
                 )
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO stock_movements (
+                            id, tenant_id, warehouse_id, part_id, order_id, movement_type,
+                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                        )
+                        VALUES (
+                            :id, :tid, :wid, :pid, :oid, 'release',
+                            0.000, :d_res, :oh_after, :res_after, :reason
+                        )
+                        """
+                    ),
+                    {
+                        "id": uuid.uuid4(),
+                        "tid": order_row["tenant_id"],
+                        "wid": stock["warehouse_id"],
+                        "pid": item["part_id"],
+                        "oid": order_row["id"],
+                        "d_res": -released,
+                        "oh_after": cur_on_hand,
+                        "res_after": new_res,
+                        "reason": f"order_cancel:{order_row['order_number']}",
+                    },
+                )
 
     await db.execute(
-        text("UPDATE orders SET status = CAST(:next_status AS order_status) WHERE id = :id"),
-        {"id": order_row["id"], "next_status": next_status},
+        text(
+            """
+            UPDATE orders
+            SET status = CAST(:next_status AS order_status),
+                reserved_warehouse_id = :reserved_warehouse_id
+            WHERE id = :id
+            """
+        ),
+        {
+            "id": order_row["id"],
+            "next_status": next_status,
+            "reserved_warehouse_id": reserved_wh_id,
+        },
     )
     await db.commit()
 
@@ -545,6 +677,11 @@ async def transition_order_status(
         status=next_status,
         currency=order_row["currency"],
         total_amount=order_row["total_amount"],
+        customer_name=order_row["customer_name"],
+        customer_phone=order_row["customer_phone"],
+        customer_city=order_row["customer_city"],
+        notes=order_row["notes"],
+        reserved_warehouse_id=str(reserved_wh_id) if reserved_wh_id else None,
     )
 
 

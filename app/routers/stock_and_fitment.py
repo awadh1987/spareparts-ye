@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,12 +14,17 @@ from app.media import validate_tenant_slug
 
 router = APIRouter(prefix="/api/v1", tags=["stock-and-fitment"])
 
+MAX_STOCK_QTY = Decimal("99999999999.999")
+
 
 class StockAdjustmentIn(BaseModel):
     warehouse_id: str
     part_id: str
     delta_qty: Decimal = Field(
-        description="Positive to receive/add stock, negative to issue/deduct"
+        ge=-MAX_STOCK_QTY,
+        le=MAX_STOCK_QTY,
+        allow_inf_nan=False,
+        description="Positive to receive/add stock, negative to issue/deduct",
     )
     reason: str = Field(default="manual_adjustment", min_length=2, max_length=120)
 
@@ -72,7 +77,8 @@ async def adjust_warehouse_stock(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StockLevelOut:
-    if payload.delta_qty == Decimal("0"):
+    delta = payload.delta_qty.quantize(Decimal("0.001"))
+    if delta == Decimal("0.000"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="delta_qty must be non-zero",
@@ -145,12 +151,17 @@ async def adjust_warehouse_stock(
     )
 
     current_qty = Decimal(str(current["qty_on_hand"])) if current else Decimal("0.000")
-    new_qty = (current_qty + payload.delta_qty).quantize(Decimal("0.001"))
+    new_qty = (current_qty + delta).quantize(Decimal("0.001"))
 
     if new_qty < Decimal("0.000"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Adjustment would result in negative stock on hand",
+        )
+    if new_qty > MAX_STOCK_QTY:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Resulting stock exceeds maximum supported quantity",
         )
 
     if current:
@@ -164,7 +175,7 @@ async def adjust_warehouse_stock(
             ),
             {"id": current["id"], "qty_on_hand": new_qty},
         )
-        reserved_qty = Decimal(str(current["qty_reserved"]))
+        reserved_qty = Decimal(str(current["qty_reserved"])).quantize(Decimal("0.001"))
     else:
         reserved_qty = Decimal("0.000")
         await db.execute(
@@ -186,6 +197,31 @@ async def adjust_warehouse_stock(
             },
         )
 
+    await db.execute(
+        text(
+            """
+            INSERT INTO stock_movements (
+                id, tenant_id, warehouse_id, part_id, order_id, movement_type,
+                delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+            )
+            VALUES (
+                :id, :tenant_id, :warehouse_id, :part_id, NULL, 'adjustment',
+                :delta_on_hand, 0.000, :qty_on_hand_after, :qty_reserved_after, :reason
+            )
+            """
+        ),
+        {
+            "id": uuid.uuid4(),
+            "tenant_id": wh["tenant_id"],
+            "warehouse_id": wh["id"],
+            "part_id": part["id"],
+            "delta_on_hand": delta,
+            "qty_on_hand_after": new_qty,
+            "qty_reserved_after": reserved_qty,
+            "reason": payload.reason.strip(),
+        },
+    )
+
     await db.commit()
     return StockLevelOut(
         warehouse_id=str(wh["id"]),
@@ -194,7 +230,7 @@ async def adjust_warehouse_stock(
         part_id=str(part["id"]),
         sku=part["sku"],
         qty_on_hand=f"{new_qty}",
-        qty_reserved=f"{reserved_qty.quantize(Decimal('0.001'))}",
+        qty_reserved=f"{reserved_qty}",
     )
 
 
@@ -232,6 +268,7 @@ async def list_cross_references(
     "/parts/{part_id}/cross-references",
     response_model=CrossReferenceOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_staff_token)],
 )
 async def add_cross_reference(
     part_id: str,
@@ -297,6 +334,48 @@ async def add_cross_reference(
     return CrossReferenceOut(**row)
 
 
+@router.delete(
+    "/parts/{part_id}/cross-references/{ref_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_staff_token)],
+)
+async def delete_cross_reference(
+    part_id: str,
+    ref_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    deleted = (
+        (
+            await db.execute(
+                text(
+                    """
+                DELETE FROM part_cross_references cr
+                USING spare_parts p, tenants t
+                WHERE cr.id::text = :ref_id
+                  AND cr.part_id = p.id
+                  AND p.id::text = :part_id
+                  AND t.id = p.tenant_id
+                  AND t.slug = :tenant_slug
+                RETURNING cr.id
+                """
+                ),
+                {"ref_id": ref_id, "part_id": part_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cross-reference not found for tenant part",
+        )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/parts/{part_id}/fitments", response_model=list[FitmentOut])
 async def list_fitments(
     part_id: str,
@@ -331,6 +410,7 @@ async def list_fitments(
     "/parts/{part_id}/fitments",
     response_model=FitmentOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_staff_token)],
 )
 async def add_fitment(
     part_id: str,
@@ -403,6 +483,48 @@ async def add_fitment(
     )
     await db.commit()
     return FitmentOut(**inserted)
+
+
+@router.delete(
+    "/parts/{part_id}/fitments/{fitment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_staff_token)],
+)
+async def delete_fitment(
+    part_id: str,
+    fitment_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    deleted = (
+        (
+            await db.execute(
+                text(
+                    """
+                DELETE FROM part_fitments f
+                USING spare_parts p, tenants t
+                WHERE f.id::text = :fitment_id
+                  AND f.part_id = p.id
+                  AND p.id::text = :part_id
+                  AND t.id = p.tenant_id
+                  AND t.slug = :tenant_slug
+                RETURNING f.id
+                """
+                ),
+                {"fitment_id": fitment_id, "part_id": part_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Fitment not found for tenant part",
+        )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/fitment/search", response_model=list[dict[str, str | int | None]])

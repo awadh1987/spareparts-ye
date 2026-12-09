@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -20,6 +21,20 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+ALLOWED_CURRENCIES = {"YER", "USD", "SAR"}
+ALLOWED_VERTICALS = {"auto_vehicle", "industrial_generator_machinery"}
+ALLOWED_GRADES = {"oem", "aftermarket", "refurbished", "used"}
+
+
+def validate_currency(raw_currency: str | None, fallback: str = "YER") -> str:
+    cleaned = (raw_currency or fallback).strip().upper()
+    if cleaned not in ALLOWED_CURRENCIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid currency; allowed values are YER, USD, SAR",
+        )
+    return cleaned
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -32,6 +47,7 @@ class Settings(BaseSettings):
     media_root: Path = Path("/var/www/spareparts-ye/data/item-images")
     cors_origins: list[str] = ["https://spareparts-ye.online", "http://localhost:3000"]
     api_write_token: str | None = None
+    api_admin_token: str | None = None
 
 
 settings = Settings()
@@ -97,16 +113,102 @@ async def require_tenant_id(
     return raw
 
 
-async def require_staff_token(
+def _token_matches(provided: str | None, expected: str | None) -> bool:
+    if not provided or not expected:
+        return False
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
+def _extract_api_key(
+    x_api_key: str | None,
+    x_admin_key: str | None,
+    authorization: str | None,
+) -> str | None:
+    for candidate in (x_admin_key, x_api_key):
+        if candidate and candidate.strip():
+            return candidate.strip()
+    if authorization:
+        scheme, _, param = authorization.strip().partition(" ")
+        if scheme.lower() == "bearer" and param.strip():
+            return param.strip()
+    return None
+
+
+class AuthVerifyOut(BaseModel):
+    authenticated: bool
+    role: str
+    is_admin: bool
+    auth_configured: bool
+
+
+async def verify_api_token(
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-) -> None:
-    if settings.app_env.strip().lower() == "test" or not settings.api_write_token:
-        return
-    if not x_api_key or x_api_key != settings.api_write_token:
+    x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> AuthVerifyOut:
+    staff_token = (settings.api_write_token or "").strip() or None
+    admin_token = (settings.api_admin_token or "").strip() or None
+
+    if not staff_token and not admin_token:
+        if settings.app_env.strip().lower() in {"production", "prod"}:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="API authentication token is not configured",
+            )
+        return AuthVerifyOut(
+            authenticated=True,
+            role="admin",
+            is_admin=True,
+            auth_configured=False,
+        )
+
+    provided = _extract_api_key(x_api_key, x_admin_key, authorization)
+    if not provided:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Valid X-API-Key required for write operations",
         )
+
+    matched_admin = _token_matches(provided, admin_token)
+    matched_staff = _token_matches(provided, staff_token)
+
+    if matched_admin:
+        return AuthVerifyOut(
+            authenticated=True,
+            role="admin",
+            is_admin=True,
+            auth_configured=True,
+        )
+    if matched_staff:
+        is_admin = admin_token is None
+        return AuthVerifyOut(
+            authenticated=True,
+            role="admin" if is_admin else "staff",
+            is_admin=is_admin,
+            auth_configured=True,
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Valid X-API-Key required for write operations",
+    )
+
+
+async def require_staff_token(
+    auth: Annotated[AuthVerifyOut, Depends(verify_api_token)],
+) -> AuthVerifyOut:
+    return auth
+
+
+async def require_admin_token(
+    auth: Annotated[AuthVerifyOut, Depends(verify_api_token)],
+) -> AuthVerifyOut:
+    if not auth.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin API key required for platform administration",
+        )
+    return auth
 
 
 class PartOut(BaseModel):
@@ -137,6 +239,19 @@ async def healthz(db: Annotated[AsyncSession, Depends(get_db)]) -> dict[str, str
     return {"status": "ok", "service": "spareparts-ye"}
 
 
+@app.get("/api/v1/auth/verify", response_model=AuthVerifyOut, tags=["auth"])
+async def auth_verify(
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    require_admin: bool = Query(default=False),
+) -> AuthVerifyOut:
+    if require_admin and not auth.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin API key required for platform administration",
+        )
+    return auth
+
+
 @app.get("/api/v1/parts", response_model=list[PartOut])
 async def list_parts(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
@@ -147,6 +262,14 @@ async def list_parts(
     marketplace: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[PartOut]:
+    if vertical is not None and vertical not in ALLOWED_VERTICALS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid vertical")
+    if condition_grade is not None and condition_grade not in ALLOWED_GRADES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid condition_grade",
+        )
+
     sql = """
         SELECT
             p.id::text AS id,
@@ -154,8 +277,8 @@ async def list_parts(
             p.sku,
             p.oem_part_number,
             p.name,
-            p.vertical,
-            p.condition_grade,
+            p.vertical::text AS vertical,
+            p.condition_grade::text AS condition_grade,
             p.currency,
             p.unit_price::text AS unit_price,
             COALESCE(SUM(s.qty_on_hand), 0)::text AS on_hand_qty,
@@ -177,11 +300,11 @@ async def list_parts(
     }
 
     if vertical:
-        sql += " AND p.vertical = :vertical"
+        sql += " AND p.vertical = CAST(:vertical AS part_vertical)"
         params["vertical"] = vertical
 
     if condition_grade:
-        sql += " AND p.condition_grade = :condition_grade"
+        sql += " AND p.condition_grade = CAST(:condition_grade AS condition_grade)"
         params["condition_grade"] = condition_grade
 
     if q:

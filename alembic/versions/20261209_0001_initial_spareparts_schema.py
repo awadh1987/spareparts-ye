@@ -8,8 +8,9 @@ Create Date: 2026-12-09 03:18:00
 from __future__ import annotations
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 revision: str = "20261209_0001"
 down_revision: str | None = None
@@ -50,19 +51,41 @@ def upgrade() -> None:
 
     op.create_table(
         "tenants",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column("slug", sa.String(64), nullable=False, unique=True),
         sa.Column("name", sa.String(160), nullable=False),
         sa.Column("default_currency", sa.String(8), nullable=False, server_default="YER"),
-        sa.Column("marketplace_opt_in", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column(
+            "marketplace_opt_in", sa.Boolean(), nullable=False, server_default=sa.text("true")
+        ),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
     )
 
     op.create_table(
         "warehouses",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "tenant_id",
             postgresql.UUID(as_uuid=True),
@@ -73,14 +96,24 @@ def upgrade() -> None:
         sa.Column("name", sa.String(160), nullable=False),
         sa.Column("city", sa.String(100), nullable=True),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.UniqueConstraint("tenant_id", "code", name="uq_warehouses_tenant_code"),
     )
     op.create_index("ix_warehouses_tenant_id", "warehouses", ["tenant_id"])
 
     op.create_table(
         "spare_parts",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "tenant_id",
             postgresql.UUID(as_uuid=True),
@@ -99,8 +132,18 @@ def upgrade() -> None:
         sa.Column("warranty_notes", sa.Text(), nullable=True),
         sa.Column("image_url", sa.Text(), nullable=True),
         sa.Column("is_published", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.UniqueConstraint("tenant_id", "sku", name="uq_spare_parts_tenant_sku"),
     )
     op.create_index("ix_spare_parts_tenant_id", "spare_parts", ["tenant_id"])
@@ -109,7 +152,12 @@ def upgrade() -> None:
 
     op.create_table(
         "part_cross_references",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "part_id",
             postgresql.UUID(as_uuid=True),
@@ -124,7 +172,12 @@ def upgrade() -> None:
 
     op.create_table(
         "part_fitments",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "part_id",
             postgresql.UUID(as_uuid=True),
@@ -142,7 +195,12 @@ def upgrade() -> None:
 
     op.create_table(
         "warehouse_stock",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "tenant_id",
             postgresql.UUID(as_uuid=True),
@@ -163,14 +221,24 @@ def upgrade() -> None:
         ),
         sa.Column("qty_on_hand", sa.Numeric(14, 3), nullable=False, server_default="0.000"),
         sa.Column("qty_reserved", sa.Numeric(14, 3), nullable=False, server_default="0.000"),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.UniqueConstraint("warehouse_id", "part_id", name="uq_warehouse_stock_wh_part"),
     )
     op.create_index("ix_warehouse_stock_tenant_part", "warehouse_stock", ["tenant_id", "part_id"])
 
     op.create_table(
         "orders",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "tenant_id",
             postgresql.UUID(as_uuid=True),
@@ -181,14 +249,24 @@ def upgrade() -> None:
         sa.Column("status", order_status, nullable=False, server_default="draft"),
         sa.Column("currency", sa.String(8), nullable=False, server_default="YER"),
         sa.Column("total_amount", sa.Numeric(14, 2), nullable=False, server_default="0.00"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.UniqueConstraint("tenant_id", "order_number", name="uq_orders_tenant_number"),
     )
     op.create_index("ix_orders_tenant_id", "orders", ["tenant_id"])
 
     op.create_table(
         "order_items",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "order_id",
             postgresql.UUID(as_uuid=True),
@@ -209,7 +287,12 @@ def upgrade() -> None:
 
     op.create_table(
         "order_thread_messages",
-        sa.Column("id", postgresql.UUID(as_uuid=True), server_default=sa.text("gen_random_uuid()"), primary_key=True),
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            primary_key=True,
+        ),
         sa.Column(
             "tenant_id",
             postgresql.UUID(as_uuid=True),
@@ -225,9 +308,18 @@ def upgrade() -> None:
         sa.Column("sender_role", sa.String(32), nullable=False),
         sa.Column("body", sa.Text(), nullable=False),
         sa.Column("attachment_url", sa.Text(), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
     )
-    op.create_index("ix_order_thread_messages_order_created", "order_thread_messages", ["order_id", "created_at"])
+    op.create_index(
+        "ix_order_thread_messages_order_created",
+        "order_thread_messages",
+        ["order_id", "created_at"],
+    )
 
 
 def downgrade() -> None:

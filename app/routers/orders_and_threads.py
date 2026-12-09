@@ -9,19 +9,27 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_tenant_id
+from app.main import get_db, require_tenant_id, validate_currency
 from app.media import validate_tenant_slug
 
 router = APIRouter(prefix="/api/v1", tags=["orders-and-threads"])
 
+MAX_MONEY_AMOUNT = Decimal("999999999999.99")
+MAX_ORDER_QTY = Decimal("999999999.999")
+
 
 class OrderLineIn(BaseModel):
     part_id: str
-    quantity: Decimal = Field(gt=Decimal("0"))
+    quantity: Decimal = Field(gt=Decimal("0"), le=MAX_ORDER_QTY, allow_inf_nan=False)
 
 
 class CreateOrderIn(BaseModel):
-    currency: str = Field(default="YER", min_length=3, max_length=8)
+    currency: str | None = Field(default=None, max_length=16)
+    customer_name: str | None = Field(default=None, max_length=160)
+    customer_phone: str | None = Field(default=None, max_length=64)
+    customer_city: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
+    reserved_warehouse_id: str | None = Field(default=None, max_length=64)
     items: list[OrderLineIn] = Field(min_length=1)
 
 
@@ -32,6 +40,11 @@ class OrderOut(BaseModel):
     status: str
     currency: str
     total_amount: str
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    customer_city: str | None = None
+    notes: str | None = None
+    reserved_warehouse_id: str | None = None
 
 
 class ThreadMessageIn(BaseModel):
@@ -67,7 +80,12 @@ async def list_orders(
                     o.order_number,
                     o.status::text AS status,
                     o.currency,
-                    o.total_amount::text AS total_amount
+                    o.total_amount::text AS total_amount,
+                    o.customer_name,
+                    o.customer_phone,
+                    o.customer_city,
+                    o.notes,
+                    o.reserved_warehouse_id::text AS reserved_warehouse_id
                 FROM orders o
                 JOIN tenants t ON t.id = o.tenant_id
                 WHERE t.slug = :tenant_slug AND t.is_active = TRUE
@@ -108,6 +126,36 @@ async def create_order(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
     tenant_uuid = tenant_row["id"]
+    currency = validate_currency(
+        payload.currency,
+        fallback=tenant_row["default_currency"] or "YER",
+    )
+
+    reserved_wh_uuid: uuid.UUID | None = None
+    if payload.reserved_warehouse_id:
+        wh_row = (
+            (
+                await db.execute(
+                    text(
+                        """
+                    SELECT id
+                    FROM warehouses
+                    WHERE id::text = :wid AND tenant_id = :tid AND is_active = TRUE
+                    """
+                    ),
+                    {"wid": payload.reserved_warehouse_id.strip(), "tid": tenant_uuid},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not wh_row:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Warehouse not found for tenant",
+            )
+        reserved_wh_uuid = wh_row["id"]
+
     computed_total = Decimal("0.00")
     line_records: list[tuple[str, Decimal, Decimal, Decimal]] = []
 
@@ -135,20 +183,35 @@ async def create_order(
                 detail=f"Part {line.part_id} not found in tenant catalog",
             )
 
+        qty = line.quantity.quantize(Decimal("0.001"))
         unit_price = Decimal(str(part["unit_price"]))
-        line_total = (line.quantity * unit_price).quantize(Decimal("0.01"))
+        line_total = (qty * unit_price).quantize(Decimal("0.01"))
         computed_total += line_total
-        line_records.append((str(part["id"]), line.quantity, unit_price, line_total))
+        if line_total > MAX_MONEY_AMOUNT or computed_total > MAX_MONEY_AMOUNT:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Order total exceeds maximum supported amount",
+            )
+        line_records.append((str(part["id"]), qty, unit_price, line_total))
 
     order_id = uuid.uuid4()
     order_number = f"SP-{uuid.uuid4().hex[:8].upper()}"
-    currency = (payload.currency or tenant_row["default_currency"] or "YER").upper()
+    customer_name = payload.customer_name.strip() if payload.customer_name else None
+    customer_phone = payload.customer_phone.strip() if payload.customer_phone else None
+    customer_city = payload.customer_city.strip() if payload.customer_city else None
+    notes = payload.notes.strip() if payload.notes else None
 
     await db.execute(
         text(
             """
-            INSERT INTO orders (id, tenant_id, order_number, status, currency, total_amount)
-            VALUES (:id, :tenant_id, :order_number, 'submitted', :currency, :total_amount)
+            INSERT INTO orders (
+                id, tenant_id, order_number, status, currency, total_amount,
+                customer_name, customer_phone, customer_city, notes, reserved_warehouse_id
+            )
+            VALUES (
+                :id, :tenant_id, :order_number, 'submitted', :currency, :total_amount,
+                :customer_name, :customer_phone, :customer_city, :notes, :reserved_warehouse_id
+            )
             """
         ),
         {
@@ -157,6 +220,11 @@ async def create_order(
             "order_number": order_number,
             "currency": currency,
             "total_amount": computed_total.quantize(Decimal("0.01")),
+            "customer_name": customer_name,
+            "customer_phone": customer_phone,
+            "customer_city": customer_city,
+            "notes": notes,
+            "reserved_warehouse_id": reserved_wh_uuid,
         },
     )
 
@@ -186,6 +254,11 @@ async def create_order(
         status="submitted",
         currency=currency,
         total_amount=f"{computed_total.quantize(Decimal('0.01'))}",
+        customer_name=customer_name,
+        customer_phone=customer_phone,
+        customer_city=customer_city,
+        notes=notes,
+        reserved_warehouse_id=str(reserved_wh_uuid) if reserved_wh_uuid else None,
     )
 
 

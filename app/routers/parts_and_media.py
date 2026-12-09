@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_tenant_id, settings
+from app.main import get_db, require_staff_token, require_tenant_id, settings
 from app.media import (
     MAX_IMAGE_BYTES,
     build_download_filename,
@@ -36,7 +36,11 @@ class PartImageUploadOut(BaseModel):
     size_bytes: int
 
 
-@router.post("/parts/{part_id}/image", response_model=PartImageUploadOut)
+@router.post(
+    "/parts/{part_id}/image",
+    response_model=PartImageUploadOut,
+    dependencies=[Depends(require_staff_token)],
+)
 async def upload_part_image(
     part_id: str,
     tenant_slug: Annotated[str, Depends(require_tenant_id)],

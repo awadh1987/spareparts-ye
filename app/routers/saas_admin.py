@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,14 +11,66 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_staff_token, settings
+from app.main import get_db, require_admin_token, require_staff_token, validate_currency
+from app.routers.orders_and_threads import MAX_MONEY_AMOUNT
 
 router = APIRouter(prefix="/api/v1", tags=["saas-admin"])
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
-ALLOWED_ACCENTS = {"trading_emerald", "slate_dark", "light_crisp", "warm_sand"}
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+
+ALLOWED_ACCENTS = {
+    "trading_emerald",
+    "light",
+    "light_crisp",
+    "dark",
+    "slate_dark",
+    "warm_sand",
+    "royal",
+}
 ALLOWED_TIERS = {"starter", "pro", "enterprise"}
+ALLOWED_BILLING_CYCLES = {"monthly", "quarterly", "yearly"}
+ALLOWED_BILLING_STATUSES = {"active", "trial", "past_due", "suspended", "cancelled"}
 ALLOWED_PAY_METHODS = {"kuraimi", "jawali", "onecash", "bank_transfer", "card_usd", "cash"}
+
+CYCLE_DAYS = {
+    "monthly": 30,
+    "quarterly": 90,
+    "yearly": 365,
+}
+
+
+def _parse_optional_timestamptz(raw: str | None) -> datetime | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    normalized = cleaned[:-1] + "+00:00" if cleaned.endswith("Z") else cleaned
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid subscription_expires_at ISO-8601 timestamp",
+        ) from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt
+
+
+def _clean_brand_color(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if not HEX_COLOR_RE.fullmatch(cleaned):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid brand_color; expected hex color such as #10b981",
+        )
+    return cleaned.lower()
 
 
 class TenantBrandingOut(BaseModel):
@@ -25,12 +79,19 @@ class TenantBrandingOut(BaseModel):
     brand_name_ar: str
     brand_name_en: str
     tagline_ar: str | None = None
+    tagline_en: str | None = None
+    logo_url: str | None = None
+    favicon_url: str | None = None
     city: str | None = None
     phone: str | None = None
+    whatsapp: str | None = None
+    brand_color: str | None = None
     accent_theme: str = "trading_emerald"
     plan_tier: str = "pro"
+    billing_cycle: str = "monthly"
     billing_status: str = "active"
     payment_method: str = "kuraimi"
+    subscription_expires_at: str | None = None
     default_currency: str = "YER"
     marketplace_opt_in: bool = True
     is_active: bool = True
@@ -40,13 +101,20 @@ class TenantBrandingUpdateIn(BaseModel):
     brand_name_ar: str = Field(min_length=2, max_length=160)
     brand_name_en: str = Field(min_length=2, max_length=160)
     tagline_ar: str | None = Field(default=None, max_length=240)
+    tagline_en: str | None = Field(default=None, max_length=240)
+    logo_url: str | None = Field(default=None, max_length=500)
+    favicon_url: str | None = Field(default=None, max_length=500)
     city: str | None = Field(default=None, max_length=100)
     phone: str | None = Field(default=None, max_length=64)
+    whatsapp: str | None = Field(default=None, max_length=64)
+    brand_color: str | None = Field(default=None, max_length=32)
     accent_theme: str = Field(default="trading_emerald")
     plan_tier: str = Field(default="pro")
+    billing_cycle: str = Field(default="monthly")
     billing_status: str = Field(default="active")
     payment_method: str = Field(default="kuraimi")
-    default_currency: str = Field(default="YER", min_length=3, max_length=8)
+    subscription_expires_at: str | None = Field(default=None, max_length=64)
+    default_currency: str = Field(default="YER", max_length=16)
     marketplace_opt_in: bool = True
     is_active: bool = True
 
@@ -57,33 +125,53 @@ class TenantCreateIn(BaseModel):
     brand_name_ar: str | None = Field(default=None, max_length=160)
     brand_name_en: str | None = Field(default=None, max_length=160)
     tagline_ar: str | None = Field(default=None, max_length=240)
+    tagline_en: str | None = Field(default=None, max_length=240)
+    logo_url: str | None = Field(default=None, max_length=500)
+    favicon_url: str | None = Field(default=None, max_length=500)
     city: str | None = Field(default="صنعاء", max_length=100)
     phone: str | None = Field(default=None, max_length=64)
+    whatsapp: str | None = Field(default=None, max_length=64)
+    brand_color: str | None = Field(default=None, max_length=32)
     accent_theme: str = Field(default="trading_emerald")
     plan_tier: str = Field(default="starter")
+    billing_cycle: str = Field(default="monthly")
     payment_method: str = Field(default="kuraimi")
-    default_currency: str = Field(default="YER", min_length=3, max_length=8)
+    default_currency: str = Field(default="YER", max_length=16)
     marketplace_opt_in: bool = True
 
 
 class PaymentRecordIn(BaseModel):
     tenant_slug: str
     plan_tier: str = "pro"
-    amount: str = "25000.00"
-    currency: str = "YER"
+    billing_cycle: str = "monthly"
+    amount: Decimal = Field(
+        default=Decimal("25000.00"),
+        gt=Decimal("0.00"),
+        le=MAX_MONEY_AMOUNT,
+        allow_inf_nan=False,
+    )
+    currency: str = Field(default="YER", max_length=16)
     payment_method: str = "kuraimi"
     reference_no: str = Field(min_length=2, max_length=120)
+    payer_name: str | None = Field(default=None, max_length=160)
+    proof_url: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class PaymentRecordOut(BaseModel):
     id: str
     tenant_slug: str
     plan_tier: str
+    billing_cycle: str = "monthly"
     amount: str
     currency: str
     payment_method: str
     reference_no: str
+    payer_name: str | None = None
+    proof_url: str | None = None
     status: str
+    notes: str | None = None
+    reviewed_at: str | None = None
     created_at: str
 
 
@@ -97,88 +185,40 @@ class PlatformSummaryOut(BaseModel):
     parts_with_images: int
 
 
-async def ensure_saas_tables(db: AsyncSession) -> None:
-    await db.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS tenant_branding (
-                tenant_id uuid PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
-                brand_name_ar varchar(160) NOT NULL,
-                brand_name_en varchar(160) NOT NULL,
-                tagline_ar varchar(240),
-                city varchar(100),
-                phone varchar(64),
-                accent_theme varchar(32) NOT NULL DEFAULT 'trading_emerald',
-                plan_tier varchar(32) NOT NULL DEFAULT 'pro',
-                billing_status varchar(32) NOT NULL DEFAULT 'active',
-                payment_method varchar(32) NOT NULL DEFAULT 'kuraimi',
-                updated_at timestamptz NOT NULL DEFAULT now()
-            )
-            """
-        )
-    )
-    await db.execute(
-        text("ALTER TABLE tenant_branding ADD COLUMN IF NOT EXISTS tagline_ar varchar(240)")
-    )
-    await db.execute(
-        text(
-            "ALTER TABLE tenant_branding ADD COLUMN IF NOT EXISTS plan_tier varchar(32) NOT NULL DEFAULT 'pro'"
-        )
-    )
-    await db.execute(
-        text(
-            "ALTER TABLE tenant_branding ADD COLUMN IF NOT EXISTS billing_status varchar(32) NOT NULL DEFAULT 'active'"
-        )
-    )
-    await db.execute(
-        text(
-            "ALTER TABLE tenant_branding ADD COLUMN IF NOT EXISTS payment_method varchar(32) NOT NULL DEFAULT 'kuraimi'"
-        )
-    )
-
-    await db.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS saas_payments (
-                id uuid PRIMARY KEY,
-                tenant_slug varchar(64) NOT NULL,
-                plan_tier varchar(32) NOT NULL,
-                amount numeric(14,2) NOT NULL,
-                currency varchar(8) NOT NULL,
-                payment_method varchar(32) NOT NULL,
-                reference_no varchar(120) NOT NULL,
-                status varchar(32) NOT NULL DEFAULT 'paid',
-                created_at timestamptz NOT NULL DEFAULT now()
-            )
-            """
-        )
-    )
-    await db.execute(
-        text(
-            """
-            INSERT INTO tenant_branding (tenant_id, brand_name_ar, brand_name_en, tagline_ar, city, accent_theme, plan_tier, payment_method)
-            SELECT
-                t.id,
-                CASE WHEN t.slug = 'yemen-power-gen' THEN 'مؤسسة اليمن للطاقة والمولدات' ELSE 'مؤسسة صنعاء لقطع الغيار الأصلية' END,
-                t.name,
-                CASE WHEN t.slug = 'yemen-power-gen'
-                     THEN 'قطع غيار بيركنز وكاتربيلر وفلاتر المولدات الصناعية'
-                     ELSE 'قطع غيار تويوتا وهيونداي الأصلية والبديلة مع التوصيل السريع'
-                END,
-                CASE WHEN t.slug = 'yemen-power-gen' THEN 'صنعاء / عدن' ELSE 'صنعاء' END,
-                CASE WHEN t.slug = 'yemen-power-gen' THEN 'slate_dark' ELSE 'trading_emerald' END,
-                CASE WHEN t.slug = 'yemen-power-gen' THEN 'enterprise' ELSE 'pro' END,
-                CASE WHEN t.slug = 'yemen-power-gen' THEN 'bank_transfer' ELSE 'kuraimi' END
-            FROM tenants t
-            ON CONFLICT (tenant_id) DO NOTHING
-            """
-        )
-    )
+TENANT_BRANDING_SELECT_SQL = """
+    SELECT
+        t.slug AS tenant_slug,
+        t.name AS tenant_name,
+        COALESCE(b.brand_name_ar, t.name) AS brand_name_ar,
+        COALESCE(b.brand_name_en, t.slug) AS brand_name_en,
+        b.tagline_ar,
+        b.tagline_en,
+        b.logo_url,
+        b.favicon_url,
+        b.city,
+        b.phone,
+        b.whatsapp,
+        b.brand_color,
+        COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
+        COALESCE(b.plan_tier, 'pro') AS plan_tier,
+        COALESCE(b.billing_cycle, 'monthly') AS billing_cycle,
+        COALESCE(b.billing_status, 'active') AS billing_status,
+        COALESCE(b.payment_method, 'kuraimi') AS payment_method,
+        CASE
+            WHEN b.subscription_expires_at IS NOT NULL
+            THEN to_char(b.subscription_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            ELSE NULL
+        END AS subscription_expires_at,
+        t.default_currency,
+        t.marketplace_opt_in,
+        t.is_active
+    FROM tenants t
+    LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+"""
 
 
 @router.get("/platform/summary", response_model=PlatformSummaryOut)
 async def platform_summary(db: Annotated[AsyncSession, Depends(get_db)]) -> PlatformSummaryOut:
-    await ensure_saas_tables(db)
     row = (
         (
             await db.execute(
@@ -199,44 +239,16 @@ async def platform_summary(db: Annotated[AsyncSession, Depends(get_db)]) -> Plat
         .mappings()
         .one()
     )
-    await db.commit()
     return PlatformSummaryOut(**row)
 
 
 @router.get("/tenants", response_model=list[TenantBrandingOut])
 async def list_tenants(db: Annotated[AsyncSession, Depends(get_db)]) -> list[TenantBrandingOut]:
-    await ensure_saas_tables(db)
     rows = (
-        (
-            await db.execute(
-                text(
-                    """
-                SELECT
-                    t.slug AS tenant_slug,
-                    t.name AS tenant_name,
-                    COALESCE(b.brand_name_ar, t.name) AS brand_name_ar,
-                    COALESCE(b.brand_name_en, t.slug) AS brand_name_en,
-                    b.tagline_ar,
-                    b.city,
-                    b.phone,
-                    COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
-                    COALESCE(b.plan_tier, 'pro') AS plan_tier,
-                    COALESCE(b.billing_status, 'active') AS billing_status,
-                    COALESCE(b.payment_method, 'kuraimi') AS payment_method,
-                    t.default_currency,
-                    t.marketplace_opt_in,
-                    t.is_active
-                FROM tenants t
-                LEFT JOIN tenant_branding b ON b.tenant_id = t.id
-                ORDER BY t.slug ASC
-                """
-                )
-            )
-        )
+        (await db.execute(text(f"{TENANT_BRANDING_SELECT_SQL} ORDER BY t.slug ASC")))
         .mappings()
         .all()
     )
-    await db.commit()
     return [TenantBrandingOut(**r) for r in rows]
 
 
@@ -244,7 +256,7 @@ async def list_tenants(db: Annotated[AsyncSession, Depends(get_db)]) -> list[Ten
     "/tenants",
     response_model=TenantBrandingOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_staff_token)],
+    dependencies=[Depends(require_admin_token)],
 )
 async def create_tenant(
     payload: TenantCreateIn,
@@ -257,8 +269,14 @@ async def create_tenant(
         raise HTTPException(status_code=400, detail="Invalid accent_theme")
     if payload.plan_tier not in ALLOWED_TIERS:
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
+    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+        raise HTTPException(status_code=400, detail="Invalid billing_cycle")
+    if payload.payment_method not in ALLOWED_PAY_METHODS:
+        raise HTTPException(status_code=400, detail="Invalid payment_method")
 
-    await ensure_saas_tables(db)
+    currency = validate_currency(payload.default_currency)
+    brand_color = _clean_brand_color(payload.brand_color)
+
     exists = (
         (await db.execute(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug}))
         .mappings()
@@ -268,7 +286,6 @@ async def create_tenant(
         raise HTTPException(status_code=409, detail="Tenant slug already exists")
 
     tid = uuid.uuid4()
-    currency = payload.default_currency.strip().upper()
     name_clean = payload.name.strip()
     ar_name = (payload.brand_name_ar or name_clean).strip()
     en_name = (payload.brand_name_en or slug).strip()
@@ -292,21 +309,32 @@ async def create_tenant(
         text(
             """
             INSERT INTO tenant_branding (
-                tenant_id, brand_name_ar, brand_name_en, tagline_ar, city, phone,
-                accent_theme, plan_tier, billing_status, payment_method
+                tenant_id, brand_name_ar, brand_name_en, tagline_ar, tagline_en,
+                logo_url, favicon_url, city, phone, whatsapp, brand_color,
+                accent_theme, plan_tier, billing_cycle, billing_status, payment_method
             )
-            VALUES (:tid, :ar_name, :en_name, :tagline, :city, :phone, :accent, :tier, 'active', :pm)
+            VALUES (
+                :tid, :ar_name, :en_name, :tagline_ar, :tagline_en,
+                :logo_url, :favicon_url, :city, :phone, :whatsapp, :brand_color,
+                :accent, :tier, :bcycle, 'active', :pm
+            )
             """
         ),
         {
             "tid": tid,
             "ar_name": ar_name,
             "en_name": en_name,
-            "tagline": payload.tagline_ar.strip() if payload.tagline_ar else None,
+            "tagline_ar": payload.tagline_ar.strip() if payload.tagline_ar else None,
+            "tagline_en": payload.tagline_en.strip() if payload.tagline_en else None,
+            "logo_url": payload.logo_url.strip() if payload.logo_url else None,
+            "favicon_url": payload.favicon_url.strip() if payload.favicon_url else None,
             "city": payload.city.strip() if payload.city else None,
             "phone": payload.phone.strip() if payload.phone else None,
+            "whatsapp": payload.whatsapp.strip() if payload.whatsapp else None,
+            "brand_color": brand_color,
             "accent": payload.accent_theme,
             "tier": payload.plan_tier,
+            "bcycle": payload.billing_cycle,
             "pm": payload.payment_method,
         },
     )
@@ -325,23 +353,18 @@ async def create_tenant(
         },
     )
     await db.commit()
-    _ = settings
-    return TenantBrandingOut(
-        tenant_slug=slug,
-        tenant_name=name_clean,
-        brand_name_ar=ar_name,
-        brand_name_en=en_name,
-        tagline_ar=payload.tagline_ar,
-        city=payload.city,
-        phone=payload.phone,
-        accent_theme=payload.accent_theme,
-        plan_tier=payload.plan_tier,
-        billing_status="active",
-        payment_method=payload.payment_method,
-        default_currency=currency,
-        marketplace_opt_in=payload.marketplace_opt_in,
-        is_active=True,
+
+    created = (
+        (
+            await db.execute(
+                text(f"{TENANT_BRANDING_SELECT_SQL} WHERE t.id = :tid"),
+                {"tid": tid},
+            )
+        )
+        .mappings()
+        .one()
     )
+    return TenantBrandingOut(**created)
 
 
 @router.patch(
@@ -359,17 +382,70 @@ async def update_tenant_branding(
         raise HTTPException(status_code=400, detail="Invalid accent_theme")
     if payload.plan_tier not in ALLOWED_TIERS:
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
+    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+        raise HTTPException(status_code=400, detail="Invalid billing_cycle")
+    if payload.billing_status not in ALLOWED_BILLING_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid billing_status")
+    if payload.payment_method not in ALLOWED_PAY_METHODS:
+        raise HTTPException(status_code=400, detail="Invalid payment_method")
 
-    await ensure_saas_tables(db)
+    currency = validate_currency(payload.default_currency)
+    brand_color = _clean_brand_color(payload.brand_color)
+    expires_at = _parse_optional_timestamptz(payload.subscription_expires_at)
+
     tenant = (
-        (await db.execute(text("SELECT id, name FROM tenants WHERE slug = :slug"), {"slug": slug}))
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT t.id, t.name,
+                           b.tagline_en, b.logo_url, b.favicon_url, b.whatsapp,
+                           b.brand_color, b.billing_cycle, b.subscription_expires_at
+                    FROM tenants t
+                    LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+                    WHERE t.slug = :slug
+                    """
+                ),
+                {"slug": slug},
+            )
+        )
         .mappings()
         .first()
     )
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    currency = payload.default_currency.strip().upper()
+    fields_set = payload.model_fields_set
+    next_tagline_en = (
+        (payload.tagline_en.strip() if payload.tagline_en else None)
+        if "tagline_en" in fields_set
+        else tenant["tagline_en"]
+    )
+    next_logo_url = (
+        (payload.logo_url.strip() if payload.logo_url else None)
+        if "logo_url" in fields_set
+        else tenant["logo_url"]
+    )
+    next_favicon_url = (
+        (payload.favicon_url.strip() if payload.favicon_url else None)
+        if "favicon_url" in fields_set
+        else tenant["favicon_url"]
+    )
+    next_whatsapp = (
+        (payload.whatsapp.strip() if payload.whatsapp else None)
+        if "whatsapp" in fields_set
+        else tenant["whatsapp"]
+    )
+    next_brand_color = brand_color if "brand_color" in fields_set else tenant["brand_color"]
+    next_billing_cycle = (
+        payload.billing_cycle
+        if "billing_cycle" in fields_set
+        else (tenant["billing_cycle"] or "monthly")
+    )
+    next_expires_at = (
+        expires_at if "subscription_expires_at" in fields_set else tenant["subscription_expires_at"]
+    )
+
     await db.execute(
         text(
             """
@@ -392,20 +468,33 @@ async def update_tenant_branding(
         text(
             """
             INSERT INTO tenant_branding (
-                tenant_id, brand_name_ar, brand_name_en, tagline_ar, city, phone,
-                accent_theme, plan_tier, billing_status, payment_method, updated_at
+                tenant_id, brand_name_ar, brand_name_en, tagline_ar, tagline_en,
+                logo_url, favicon_url, city, phone, whatsapp, brand_color,
+                accent_theme, plan_tier, billing_cycle, billing_status,
+                payment_method, subscription_expires_at, updated_at
             )
-            VALUES (:tid, :ar_name, :en_name, :tagline, :city, :phone, :accent, :tier, :bstatus, :pm, now())
+            VALUES (
+                :tid, :ar_name, :en_name, :tagline_ar, :tagline_en,
+                :logo_url, :favicon_url, :city, :phone, :whatsapp, :brand_color,
+                :accent, :tier, :bcycle, :bstatus, :pm, :expires_at, now()
+            )
             ON CONFLICT (tenant_id) DO UPDATE
             SET brand_name_ar = EXCLUDED.brand_name_ar,
                 brand_name_en = EXCLUDED.brand_name_en,
                 tagline_ar = EXCLUDED.tagline_ar,
+                tagline_en = EXCLUDED.tagline_en,
+                logo_url = EXCLUDED.logo_url,
+                favicon_url = EXCLUDED.favicon_url,
                 city = EXCLUDED.city,
                 phone = EXCLUDED.phone,
+                whatsapp = EXCLUDED.whatsapp,
+                brand_color = EXCLUDED.brand_color,
                 accent_theme = EXCLUDED.accent_theme,
                 plan_tier = EXCLUDED.plan_tier,
+                billing_cycle = EXCLUDED.billing_cycle,
                 billing_status = EXCLUDED.billing_status,
                 payment_method = EXCLUDED.payment_method,
+                subscription_expires_at = EXCLUDED.subscription_expires_at,
                 updated_at = now()
             """
         ),
@@ -413,47 +502,65 @@ async def update_tenant_branding(
             "tid": tenant["id"],
             "ar_name": payload.brand_name_ar.strip(),
             "en_name": payload.brand_name_en.strip(),
-            "tagline": payload.tagline_ar.strip() if payload.tagline_ar else None,
+            "tagline_ar": payload.tagline_ar.strip() if payload.tagline_ar else None,
+            "tagline_en": next_tagline_en,
+            "logo_url": next_logo_url,
+            "favicon_url": next_favicon_url,
             "city": payload.city.strip() if payload.city else None,
             "phone": payload.phone.strip() if payload.phone else None,
+            "whatsapp": next_whatsapp,
+            "brand_color": next_brand_color,
             "accent": payload.accent_theme,
             "tier": payload.plan_tier,
+            "bcycle": next_billing_cycle,
             "bstatus": payload.billing_status,
             "pm": payload.payment_method,
+            "expires_at": next_expires_at,
         },
     )
     await db.commit()
 
-    return TenantBrandingOut(
-        tenant_slug=slug,
-        tenant_name=tenant["name"],
-        brand_name_ar=payload.brand_name_ar.strip(),
-        brand_name_en=payload.brand_name_en.strip(),
-        tagline_ar=payload.tagline_ar,
-        city=payload.city,
-        phone=payload.phone,
-        accent_theme=payload.accent_theme,
-        plan_tier=payload.plan_tier,
-        billing_status=payload.billing_status,
-        payment_method=payload.payment_method,
-        default_currency=currency,
-        marketplace_opt_in=payload.marketplace_opt_in,
-        is_active=payload.is_active,
+    updated = (
+        (
+            await db.execute(
+                text(f"{TENANT_BRANDING_SELECT_SQL} WHERE t.id = :tid"),
+                {"tid": tenant["id"]},
+            )
+        )
+        .mappings()
+        .one()
     )
+    return TenantBrandingOut(**updated)
 
 
 @router.get("/saas/payments", response_model=list[PaymentRecordOut])
 async def list_saas_payments(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[PaymentRecordOut]:
-    await ensure_saas_tables(db)
     rows = (
         (
             await db.execute(
                 text(
                     """
-                SELECT id::text AS id, tenant_slug, plan_tier, amount::text AS amount,
-                       currency, payment_method, reference_no, status, created_at::text AS created_at
+                SELECT
+                    id::text AS id,
+                    tenant_slug,
+                    plan_tier,
+                    billing_cycle,
+                    amount::text AS amount,
+                    currency,
+                    payment_method,
+                    reference_no,
+                    payer_name,
+                    proof_url,
+                    status,
+                    notes,
+                    CASE
+                        WHEN reviewed_at IS NOT NULL
+                        THEN to_char(reviewed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                        ELSE NULL
+                    END AS reviewed_at,
+                    created_at::text AS created_at
                 FROM saas_payments
                 ORDER BY created_at DESC
                 LIMIT 50
@@ -464,7 +571,6 @@ async def list_saas_payments(
         .mappings()
         .all()
     )
-    await db.commit()
     return [PaymentRecordOut(**r) for r in rows]
 
 
@@ -472,7 +578,7 @@ async def list_saas_payments(
     "/saas/payments",
     response_model=PaymentRecordOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_staff_token)],
+    dependencies=[Depends(require_admin_token)],
 )
 async def record_saas_payment(
     payload: PaymentRecordIn,
@@ -480,31 +586,72 @@ async def record_saas_payment(
 ) -> PaymentRecordOut:
     if payload.plan_tier not in ALLOWED_TIERS:
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
+    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+        raise HTTPException(status_code=400, detail="Invalid billing_cycle")
     if payload.payment_method not in ALLOWED_PAY_METHODS:
         raise HTTPException(status_code=400, detail="Invalid payment_method")
 
-    await ensure_saas_tables(db)
-    pid = uuid.uuid4()
+    currency = validate_currency(payload.currency)
+    amount = payload.amount.quantize(Decimal("0.01"))
     slug = payload.tenant_slug.strip().lower()
+
+    tenant = (
+        (await db.execute(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug}))
+        .mappings()
+        .first()
+    )
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    pid = uuid.uuid4()
+    now_utc = datetime.now(UTC)
+    next_expiry = now_utc + timedelta(days=CYCLE_DAYS[payload.billing_cycle])
+
     row = (
         (
             await db.execute(
                 text(
                     """
-                INSERT INTO saas_payments (id, tenant_slug, plan_tier, amount, currency, payment_method, reference_no, status)
-                VALUES (:id, :slug, :tier, CAST(:amt AS numeric(14,2)), :curr, :pm, :ref, 'paid')
-                RETURNING id::text AS id, tenant_slug, plan_tier, amount::text AS amount,
-                          currency, payment_method, reference_no, status, created_at::text AS created_at
+                INSERT INTO saas_payments (
+                    id, tenant_slug, plan_tier, billing_cycle, amount, currency,
+                    payment_method, reference_no, payer_name, proof_url, status,
+                    notes, reviewed_at
+                )
+                VALUES (
+                    :id, :slug, :tier, :bcycle, :amt, :curr,
+                    :pm, :ref, :payer_name, :proof_url, 'paid',
+                    :notes, :reviewed_at
+                )
+                RETURNING
+                    id::text AS id,
+                    tenant_slug,
+                    plan_tier,
+                    billing_cycle,
+                    amount::text AS amount,
+                    currency,
+                    payment_method,
+                    reference_no,
+                    payer_name,
+                    proof_url,
+                    status,
+                    notes,
+                    to_char(reviewed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
+                    created_at::text AS created_at
                 """
                 ),
                 {
                     "id": pid,
                     "slug": slug,
                     "tier": payload.plan_tier,
-                    "amt": payload.amount,
-                    "curr": payload.currency.strip().upper(),
+                    "bcycle": payload.billing_cycle,
+                    "amt": amount,
+                    "curr": currency,
                     "pm": payload.payment_method,
                     "ref": payload.reference_no.strip(),
+                    "payer_name": payload.payer_name.strip() if payload.payer_name else None,
+                    "proof_url": payload.proof_url.strip() if payload.proof_url else None,
+                    "notes": payload.notes.strip() if payload.notes else None,
+                    "reviewed_at": now_utc,
                 },
             )
         )
@@ -516,11 +663,22 @@ async def record_saas_payment(
         text(
             """
             UPDATE tenant_branding
-            SET plan_tier = :tier, billing_status = 'active', payment_method = :pm, updated_at = now()
-            WHERE tenant_id = (SELECT id FROM tenants WHERE slug = :slug)
+            SET plan_tier = :tier,
+                billing_cycle = :bcycle,
+                billing_status = 'active',
+                payment_method = :pm,
+                subscription_expires_at = :expires_at,
+                updated_at = now()
+            WHERE tenant_id = :tid
             """
         ),
-        {"tier": payload.plan_tier, "pm": payload.payment_method, "slug": slug},
+        {
+            "tier": payload.plan_tier,
+            "bcycle": payload.billing_cycle,
+            "pm": payload.payment_method,
+            "expires_at": next_expiry,
+            "tid": tenant["id"],
+        },
     )
     await db.commit()
     return PaymentRecordOut(**row)

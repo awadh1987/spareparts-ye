@@ -61,6 +61,68 @@ async def seed() -> None:
                 )
             tenant_ids[slug] = tid
 
+        branding_spec = [
+            (
+                "sanaa-auto-parts",
+                "مؤسسة صنعاء لقطع الغيار الأصلية",
+                "Sanaa Auto & Genuine Parts",
+                "قطع غيار تويوتا وهيونداي الأصلية والبديلة مع التوصيل السريع",
+                "Genuine & aftermarket Toyota and Hyundai parts with fast delivery",
+                "صنعاء",
+                "trading_emerald",
+                "pro",
+                "kuraimi",
+            ),
+            (
+                "yemen-power-gen",
+                "مؤسسة اليمن للطاقة والمولدات",
+                "Yemen Industrial & Generator Parts",
+                "قطع غيار بيركنز وكاتربيلر وفلاتر المولدات الصناعية",
+                "Perkins & Caterpillar genset filters and industrial spare parts",
+                "صنعاء / عدن",
+                "slate_dark",
+                "enterprise",
+                "bank_transfer",
+            ),
+        ]
+        for (
+            slug,
+            ar_name,
+            en_name,
+            tag_ar,
+            tag_en,
+            city,
+            accent,
+            tier,
+            pay_method,
+        ) in branding_spec:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO tenant_branding (
+                        tenant_id, brand_name_ar, brand_name_en, tagline_ar, tagline_en,
+                        city, accent_theme, plan_tier, billing_cycle, billing_status, payment_method
+                    )
+                    VALUES (
+                        :tid, :ar_name, :en_name, :tag_ar, :tag_en,
+                        :city, :accent, :tier, 'monthly', 'active', :pm
+                    )
+                    ON CONFLICT (tenant_id) DO NOTHING
+                    """
+                ),
+                {
+                    "tid": tenant_ids[slug],
+                    "ar_name": ar_name,
+                    "en_name": en_name,
+                    "tag_ar": tag_ar,
+                    "tag_en": tag_en,
+                    "city": city,
+                    "accent": accent,
+                    "tier": tier,
+                    "pm": pay_method,
+                },
+            )
+
         warehouses_spec = [
             ("sanaa-auto-parts", "WH-SAN-01", "مستودع حدة الرئيسي — صنعاء", "صنعاء"),
             ("sanaa-auto-parts", "WH-ADE-02", "مركز ميناء عدن للمستودعات", "عدن"),
