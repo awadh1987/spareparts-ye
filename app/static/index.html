@@ -1,8 +1,10 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-surface="landing">
 <head>
   <meta charset="utf-8" />
-    <meta property="og:type" content="website" />
+  <meta name="description" content="سوق ومتاجر قطع غيار السيارات والمولدات الصناعية في اليمن." />
+  <link rel="canonical" href="https://spareparts-ye.online/" />
+  <meta property="og:type" content="website" />
   <meta property="og:site_name" content="spareparts-ye.online" />
   <meta property="og:url" content="https://spareparts-ye.online/" />
   <meta property="og:title" content="spareparts-ye.online — منصة قطع الغيار والمولدات والآلات" />
@@ -20,7 +22,7 @@
         const allowedThemes = new Set([
           "trading_emerald", "light", "light_crisp", "dark", "slate_dark", "warm_sand", "royal",
         ]);
-        const theme = localStorage.getItem("spye_theme_name") || root.dataset.tenantTheme || "trading_emerald";
+        const theme = localStorage.getItem("spye_theme_name") || root.dataset.tenantTheme || "light_crisp";
         const lang = localStorage.getItem("spye_lang") === "en" ? "en" : "ar";
         root.dataset.theme = allowedThemes.has(theme) ? theme : "trading_emerald";
         root.lang = lang;
@@ -153,11 +155,11 @@
       --surface-elev: #1f1f1f;
       --text: #ffffff;
       --muted: #f1f5f9;
-      --border: #facc15;
-      --accent: #facc15;
+      --border: #64748b;
+      --accent: #6ee7b7;
       --accent-hover: #fde047;
       --accent-text: #000000;
-      --badge: rgba(250, 204, 21, 0.22);
+      --badge: rgba(110, 231, 183, 0.16);
       --shadow: none;
     }
     [data-theme="light"][data-contrast="high"],
@@ -169,9 +171,9 @@
       --surface-elev: #e2e8f0;
       --text: #000000;
       --muted: #0f172a;
-      --border: #000000;
-      --accent: #045d42;
-      --accent-hover: #023e2c;
+      --border: #475569;
+      --accent: #047857;
+      --accent-hover: #065f46;
       --accent-text: #ffffff;
       --badge: rgba(4, 93, 66, 0.16);
       --shadow: none;
@@ -401,6 +403,12 @@
     .meta { color: var(--muted); font-size: 0.83rem; }
     .price { font-weight: 800; font-size: 1rem; color: var(--accent); }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+    .actions a,
+    .row-actions a.primary {
+      display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 9px;
+      color: var(--text); border: 1px solid var(--border); text-decoration: none; font-size: 0.84rem;
+    }
+    .actions a:hover { border-color: var(--accent); background: var(--surface-elev); }
     .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .sidebar { display: flex; flex-direction: column; gap: 14px; }
     .panel {
@@ -412,6 +420,126 @@
     .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
     .tenant-item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
     .hidden { display: none !important; }
+    body:not([data-ui-ready="true"]) { visibility: hidden; }
+    .mode-badge { letter-spacing: 0.04em; font-size: 0.72rem; font-weight: 800; }
+    .surface-links { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .surface-links a {
+      display: inline-flex; align-items: center; border: 1px solid var(--border);
+      border-radius: 9px; padding: 7px 10px; color: var(--text); text-decoration: none;
+      background: var(--surface-2); font-size: 0.84rem; font-weight: 650;
+    }
+    .surface-links a:hover { border-color: var(--accent); background: var(--surface-elev); }
+    .auth-card { max-width: 470px; margin: 7vh auto; }
+    .image-placeholder {
+      width: 100%; height: 100%; min-height: 84px; display: grid; place-items: center;
+      color: var(--muted); background: linear-gradient(145deg, var(--surface-2), var(--surface));
+    }
+    .image-placeholder svg { width: 54px; height: 54px; opacity: 0.72; }
+
+    body[data-surface="landing"] .ticker-bar,
+    body[data-surface="storefront"] .ticker-bar,
+    body[data-surface="workspace"] .ticker-bar,
+    body[data-surface="admin"] .ticker-bar { display: none; }
+    body[data-surface="landing"] #tenantSelect,
+    body[data-surface="landing"] #headerCartBtn,
+    body[data-surface="landing"] #openCreatePartBtn,
+    body[data-surface="storefront"] #tenantSelect,
+    body[data-surface="storefront"] #openCreatePartBtn,
+    body[data-surface="workspace"] #headerCartBtn,
+    body[data-surface="admin"] #tenantSelect,
+    body[data-surface="admin"] #headerCartBtn,
+    body[data-surface="admin"] #openCreatePartBtn { display: none; }
+    body[data-surface="landing"] #highContrastBtn,
+    body[data-surface="storefront"] #highContrastBtn { display: none; }
+    body[data-surface="landing"] #sec-storefront,
+    body[data-surface="landing"] #sec-items_admin,
+    body[data-surface="landing"] #sec-tenants_admin,
+    body[data-surface="landing"] #sec-platform_admin,
+    body[data-surface="storefront"] #sec-landing,
+    body[data-surface="storefront"] #sec-items_admin,
+    body[data-surface="storefront"] #sec-tenants_admin,
+    body[data-surface="storefront"] #sec-platform_admin,
+    body[data-surface="workspace"] #sec-landing,
+    body[data-surface="workspace"] #sec-storefront,
+    body[data-surface="workspace"] #sec-platform_admin,
+    body[data-surface="admin"] #sec-landing,
+    body[data-surface="admin"] #sec-storefront,
+    body[data-surface="admin"] #sec-portal,
+    body[data-surface="admin"] #sec-items_admin { display: none !important; }
+    body[data-surface="landing"] #ordersManagementPanel,
+    body[data-surface="storefront"] #ordersManagementPanel,
+    body[data-surface="landing"] #staffKeyPanel,
+    body[data-surface="storefront"] #staffKeyPanel,
+    body[data-surface="landing"] #workspaceTenantControls,
+    body[data-surface="storefront"] #workspaceTenantControls,
+    body[data-surface="landing"] #workspaceNavLinks,
+    body[data-surface="storefront"] #workspaceNavLinks,
+    body[data-surface="workspace"] #publicNavLinks,
+    body[data-surface="admin"] #publicNavLinks { display: none !important; }
+    body[data-surface="landing"] #sec-portal #portalCartPanel,
+    body[data-surface="landing"] #sec-portal #publicVerifyPanel,
+    body[data-surface="workspace"] #sec-portal #portalCartPanel,
+    body[data-surface="workspace"] #sec-portal #publicVerifyPanel { display: none !important; }
+    body[data-surface="landing"] #sec-portal .portal-grid,
+    body[data-surface="storefront"] #sec-portal .portal-grid,
+    body[data-surface="workspace"] #sec-portal .portal-grid { grid-template-columns: 1fr; }
+    body[data-surface="landing"] #storefrontNavLinks,
+    body[data-surface="landing"] #workspaceNavLinks,
+    body[data-surface="landing"] #adminNavLinks,
+    body[data-surface="landing"] #workspaceTenantControls,
+    body[data-surface="storefront"] #publicNavLinks,
+    body[data-surface="storefront"] #workspaceNavLinks,
+    body[data-surface="storefront"] #adminNavLinks,
+    body[data-surface="storefront"] #workspaceTenantControls,
+    body[data-surface="workspace"] #publicNavLinks,
+    body[data-surface="workspace"] #storefrontNavLinks,
+    body[data-surface="workspace"] #adminNavLinks,
+    body[data-surface="admin"] #publicNavLinks,
+    body[data-surface="admin"] #storefrontNavLinks,
+    body[data-surface="admin"] #workspaceNavLinks { display: none !important; }
+    body[data-surface="admin"] #adminNavLinks { display: flex; }
+    body[data-surface="landing"] #publicNavLinks,
+    body[data-surface="storefront"] #storefrontNavLinks,
+    body[data-surface="workspace"] #workspaceNavLinks { display: flex; }
+    body[data-surface="workspace"] #sec-portal .sidebar > .panel:not(#ordersManagementPanel),
+    body[data-surface="workspace"] #marketplaceToggleLabel,
+    body[data-surface="workspace"] #sec-tenants_admin .tenant-create-panel,
+    body[data-surface="workspace"] #sec-plans .admin-grid > .panel:last-child,
+    body[data-surface="admin"] #sec-tenants_admin .tenant-branding-panel { display: none; }
+    body[data-surface="landing"] #sec-plans .admin-grid > .panel:not(:last-child),
+    body[data-surface="landing"] #sec-plans .admin-grid > .panel:last-child,
+    body[data-surface="storefront"] #sec-plans,
+    body[data-surface="landing"] #sec-plans #paymentsList { display: none !important; }
+    body[data-surface="workspace"] #sec-plans #paymentsList,
+    body[data-surface="workspace"] #sec-plans #billingHistoryTitle { display: none !important; }
+    body[data-surface="landing"] .site-footer .row-actions,
+    body[data-surface="storefront"] .site-footer .row-actions,
+    body[data-surface="workspace"] .site-footer .row-actions,
+    body[data-surface="admin"] .site-footer .row-actions { display: none; }
+    body[data-surface="landing"] #saasPlanCards button,
+    body[data-surface="admin"] #saasPlanCards button { display: none; }
+    body[data-surface="landing"] #sec-portal .actions button,
+    body[data-surface="landing"] #sec-portal .actions label,
+    body[data-surface="storefront"] #sec-portal .actions button:not(.cart-action),
+    body[data-surface="storefront"] #sec-portal .actions label { display: none; }
+    body[data-surface="workspace"] #sec-portal .actions button.cart-action,
+    body[data-surface="workspace"] #sec-portal .actions .visit-store-link { display: none; }
+    body[data-surface="landing"] #sec-landing .feature-card:nth-child(n+3) { display: none; }
+    body[data-surface="landing"] #landingTenantsList .row-actions a { display: inline-flex; }
+    body[data-surface="admin"] #sec-plans .admin-grid > .panel:first-child { display: none; }
+    body[data-surface="landing"] .nav-tabs [data-section="items_admin"],
+    body[data-surface="landing"] .nav-tabs [data-section="tenants_admin"],
+    body[data-surface="landing"] .nav-tabs [data-section="platform_admin"],
+    body[data-surface="storefront"] .nav-tabs [data-section="items_admin"],
+    body[data-surface="storefront"] .nav-tabs [data-section="tenants_admin"],
+    body[data-surface="storefront"] .nav-tabs [data-section="platform_admin"],
+    body[data-surface="workspace"] .nav-tabs [data-section="landing"],
+    body[data-surface="workspace"] .nav-tabs [data-section="storefront"],
+    body[data-surface="workspace"] .nav-tabs [data-section="platform_admin"],
+    body[data-surface="admin"] .nav-tabs [data-section="landing"],
+    body[data-surface="admin"] .nav-tabs [data-section="storefront"],
+    body[data-surface="admin"] .nav-tabs [data-section="portal"],
+    body[data-surface="admin"] .nav-tabs [data-section="items_admin"] { display: none; }
 
     footer.site-footer {
       margin-top: 28px; padding: 18px 22px; background: var(--surface);
@@ -432,7 +560,7 @@
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 12px 0; }
   </style>
 </head>
-<body>
+<body data-surface="landing">
   <div class="ticker-bar">
     <div>
       <span class="live-dot"></span>
@@ -449,15 +577,36 @@
     <div class="brand" onclick="switchSection('landing')">
       <img id="brandLogo" class="logo-svg" src="/static/logo.webp" alt="Spare Parts Yemen Logo" style="border-radius:8px; object-fit:contain; background:#ffffff; padding:2px;" />
       <div>
-        <div id="brandTitle">spareparts-ye.online</div>
-        <div class="meta" id="brandSubtitle">منصة SaaS لأسواق وموارد قطع الغيار والمولدات</div>
+        <div id="brandTitle">Spare Parts Yemen</div>
+        <div class="meta" id="brandSubtitle" data-i18n="surface.platform.subtitle">السوق المفتوح وموارد قطع الغيار</div>
       </div>
     </div>
 
     <div class="controls">
-      <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
+      <span class="badge mode-badge" id="surfaceModeBadge"></span>
+      <div id="workspaceTenantControls" class="surface-links">
+        <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
+        <a id="publicStoreLink" href="/store/" data-i18n="surface.workspace.storefront">عرض واجهة المتجر ↗</a>
+      </div>
       <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()"><span data-i18n="header.cart">🛒 السلة</span> (<span id="headerCartCount">0</span>)</button>
       <button id="openCreatePartBtn" type="button" data-i18n="header.addPart">+ إضافة قطعة</button>
+      <div id="publicNavLinks" class="surface-links">
+        <a id="openStoreCta" class="primary" href="/app" data-i18n="surface.openStore">افتح متجرك</a>
+        <a href="/app" data-i18n="surface.workspace.login">دخول مساحة العمل / الإدارة</a>
+      </div>
+      <div id="storefrontNavLinks" class="surface-links">
+        <a href="/" data-i18n="surface.marketplace.back">← جميع متاجر السوق</a>
+        <a id="storeWhatsAppLink" class="hidden" href="#" target="_blank" rel="noopener noreferrer" data-i18n="surface.storefront.whatsapp">تواصل عبر واتساب</a>
+        <a id="storeOwnerLoginLink" href="/app" data-i18n="surface.storefront.login">دخول صاحب المتجر</a>
+      </div>
+      <div id="workspaceNavLinks" class="surface-links">
+        <a href="/admin" data-i18n="surface.admin.link">إدارة المنصة</a>
+        <a href="/" data-i18n="surface.marketplace.home">العودة للسوق</a>
+      </div>
+      <div id="adminNavLinks" class="surface-links">
+        <a href="/app" data-i18n="surface.workspace.link">مساحة عمل المستأجر</a>
+        <a href="/" data-i18n="surface.marketplace.home">العودة للسوق</a>
+      </div>
       <button id="highContrastBtn" type="button" aria-pressed="false" title="تبديل وضع التباين العالي" data-i18n="header.contrast">◐ تباين عالٍ</button>
       <button id="modeQuickBtn" type="button" title="تبديل الوضع النهاري / الليلي">☀ / 🌙</button>
       <select id="themeSelect" aria-label="السمة اللونية">
@@ -482,6 +631,20 @@
     <button class="tab-btn" data-section="plans" type="button" data-i18n="nav.plans">الباقات والمدفوعات</button>
     <button class="tab-btn" data-section="platform_admin" type="button" data-i18n="nav.admin">إدارة المنصة SaaS Admin</button>
   </nav>
+
+  <section id="authGate" class="container hidden">
+    <div class="panel auth-card">
+      <span class="badge mode-badge" id="authModeBadge"></span>
+      <h1 id="authTitle" style="margin:0;"></h1>
+      <p id="authDescription" class="meta" style="margin:0;"></p>
+      <form id="authForm">
+        <label id="authTokenLabel" for="authTokenInput"></label>
+        <input id="authTokenInput" type="password" autocomplete="current-password" required />
+        <button id="authSubmitBtn" class="primary" type="submit"></button>
+      </form>
+      <div id="authFeedback" class="meta" role="status" aria-live="polite"></div>
+    </div>
+  </section>
 
   <!-- 1. SAAS LANDING PAGE -->
   <section id="sec-landing" class="container">
@@ -510,9 +673,8 @@
 
         <div class="row-actions">
           <button class="primary" type="button" onclick="openMarketplaceCatalog()" data-i18n="landing.marketplace">تصفح السوق المفتوح</button>
-          <button type="button" onclick="switchSection('storefront')" data-i18n="landing.store">واجهة المتجر المختار</button>
+          <button type="button" onclick="openMarketplaceCatalog()" data-i18n="landing.marketplace">تصفح السوق المفتوح</button>
           <button type="button" onclick="switchSection('plans')" data-i18n="landing.plans">الباقات والاشتراكات</button>
-          <button type="button" onclick="switchSection('tenants_admin')" data-i18n="landing.create">إنشاء متجر جديد</button>
         </div>
       </div>
       <div class="kpi-grid" id="landingKpis"></div>
@@ -535,7 +697,7 @@
         <div class="badges"><span class="badge" data-i18n="landing.feature.badge.stock">المخزون والطلبات</span></div>
         <strong data-i18n="landing.feature.stock.title">مستودعات وحجز فوري للكميات</strong>
         <div class="meta" data-i18n="landing.feature.stock.body">تسوية الأرصدة في المستودعات وحجز المخزون عند تأكيد الطلبات مع محادثات ومرفقات صور.</div>
-        <div class="actions"><button type="button" onclick="switchSection('items_admin')" data-i18n="landing.feature.stock.button">إدارة الأصناف والمخزون</button></div>
+        <div class="actions"><a href="/app" data-i18n="surface.workspace.login">دخول مساحة العمل / الإدارة</a></div>
       </div>
       <div class="feature-card">
         <div class="badges"><span class="badge" data-i18n="landing.feature.badge.branding">هوية واشتراك SaaS</span></div>
@@ -556,7 +718,7 @@
     <div class="panel" style="margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <strong data-i18n="landing.tenants">واجهات المتاجر المستأجرة النشطة (Tenants Storefronts)</strong>
-        <button class="primary" type="button" onclick="switchSection('tenants_admin')" data-i18n="landing.newTenant">+ تسجيل متجر جديد</button>
+        <a class="primary" href="/app" data-i18n="surface.openStore">افتح متجرك</a>
       </div>
       <div class="admin-grid" id="landingTenantsList"></div>
     </div>
@@ -606,13 +768,9 @@
         <div class="badges" id="tenantHeroBadges"></div>
         <h2 id="tenantHeroTitle" style="margin:0; font-size:1.65rem;"></h2>
         <p id="tenantHeroTagline" class="meta" style="margin:0; font-size:0.95rem;"></p>
-        <div class="row-actions">
-          <button class="primary" type="button" onclick="switchSection('portal')" data-i18n="store.openPortal">فتح بوابة الطلبات والكتالوج الكامل</button>
-          <button type="button" onclick="switchSection('items_admin')" data-i18n="store.manage">إدارة أصناف هذا المتجر</button>
-        </div>
       </div>
       <div class="panel" style="margin:0;">
-        <strong data-i18n="store.contact">معلومات التواصل والاشتراك</strong>
+        <strong data-i18n="store.contact">التواصل مع المتجر</strong>
         <div id="tenantHeroContact" class="meta"></div>
       </div>
     </div>
@@ -646,7 +804,7 @@
       <div>
         <div class="filter-toolbar">
           <div class="row-actions">
-            <label class="check-label">
+            <label id="marketplaceToggleLabel" class="check-label">
               <input id="marketplaceToggle" type="checkbox" />
               <span data-i18n="catalog.marketplace">السوق المفتوح (جميع المتاجر المشاركة)</span>
             </label>
@@ -713,7 +871,7 @@
           <div id="cartCheckoutFeedback" class="meta"></div>
         </div>
 
-        <div class="panel">
+        <div id="publicVerifyPanel" class="panel">
           <strong data-i18n="orders.verifyTitle">التحقق العام من مرجع الطلب</strong>
           <div style="display:flex; gap:6px;">
             <input id="verifyOrderRefInput" dir="auto" type="text" placeholder="رقم الطلب (مثال: SP-... أو ORD-...)" data-i18n-attr="placeholder" data-i18n-placeholder="orders.reference" style="flex:1;" />
@@ -722,13 +880,13 @@
           <div id="verifyOrderResult" class="meta"></div>
         </div>
 
-        <div class="panel">
+        <div id="staffKeyPanel" class="panel">
           <strong data-i18n="orders.apiKey">مفتاح الكتابة للموظفين (X-API-Key)</strong>
           <input id="apiKeyInput" dir="auto" type="password" placeholder="أدخل API_WRITE_TOKEN لعمليات الإضافة والتعديل" />
           <div class="meta" data-i18n="orders.apiKey.desc">يُحفظ في جلسة المتصفح عند تفعيل الحماية على الخادم.</div>
         </div>
 
-        <div class="panel">
+        <div id="ordersManagementPanel" class="panel">
           <strong data-i18n="orders.manage">إدارة الطلبات ومحادثة القطعة</strong>
           <select id="orderSelect" aria-label="الطلب" data-i18n-attr="aria-label" data-i18n-aria-label="orders.manage">
             <option value="" data-i18n="orders.choose">اختر طلباً...</option>
@@ -806,13 +964,24 @@
   <!-- 5. TENANTS CONTROL PANEL -->
   <section id="sec-tenants_admin" class="container hidden">
     <div class="admin-grid">
-      <div class="panel">
+      <div class="panel tenant-branding-panel">
         <strong>تخصيص هوية المستأجر والسوق المفتوح</strong>
         <input id="tbBrandAr" dir="auto" type="text" placeholder="الاسم التجاري بالعربية" />
         <input id="tbBrandEn" dir="auto" type="text" placeholder="الاسم التجاري بالإنجليزية / Brand EN" />
         <input id="tbTaglineAr" dir="auto" type="text" placeholder="وصف المتجر في الواجهة (Tagline)" />
+        <input id="tbTaglineEn" dir="auto" type="text" placeholder="Store tagline in English" />
         <input id="tbCity" dir="auto" type="text" placeholder="المدينة (صنعاء، عدن، تعز...)" />
         <input id="tbPhone" dir="auto" type="text" placeholder="رقم التواصل / هاتف المبيعات" />
+        <input id="tbWhatsApp" dir="auto" type="text" placeholder="رقم واتساب" />
+        <label for="tbBrandColor">لون العلامة التجارية</label>
+        <input id="tbBrandColor" type="color" value="#10b981" />
+        <label for="tenantLogoInput">شعار المتجر (PNG / WebP / JPEG)</label>
+        <input id="tenantLogoInput" type="file" accept="image/png,image/jpeg,image/webp" />
+        <div class="row-actions">
+          <button type="button" id="uploadTenantLogoBtn">رفع الشعار</button>
+          <input id="publicStoreUrl" type="url" readonly dir="ltr" />
+          <button type="button" id="copyPublicStoreUrlBtn">نسخ رابط المتجر</button>
+        </div>
         <select id="tbCurrency">
           <option value="YER">YER — ريال يمني</option>
           <option value="USD">USD — دولار أمريكي</option>
@@ -840,7 +1009,7 @@
         <div id="brandingStatus" class="meta"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel tenant-create-panel">
         <strong>إنشاء مستأجر SaaS جديد</strong>
         <input id="newTenSlug" dir="auto" type="text" placeholder="المعرّف (slug) مثل: aden-trucks-co" />
         <input id="newTenName" dir="auto" type="text" placeholder="اسم المنشأة الرسمي" />
@@ -1017,8 +1186,45 @@
     const LS_CONTRAST = "spye_high_contrast";
     const LS_CART_PREFIX = "spye_cart_";
     const SS_API_KEY = "spye_api_key";
+    const currentSurface = document.documentElement.dataset.surface || "landing";
+    const initialTenantSlug = document.documentElement.dataset.initialTenant || "";
+    let surfaceAuthenticated = false;
 
     const I18N_EN = {
+      "surface.platform.subtitle": "Public marketplace for spare parts",
+      "surface.badge.landing": "MARKETPLACE",
+      "surface.badge.storefront": "PUBLIC STOREFRONT",
+      "surface.badge.workspace": "TENANT WORKSPACE",
+      "surface.badge.admin": "PLATFORM SUPER-ADMIN",
+      "surface.openStore": "Open Your Store",
+      "surface.workspace.login": "Workspace / Admin Login",
+      "surface.marketplace.back": "← All Marketplace Stores",
+      "surface.marketplace.home": "Marketplace Home",
+      "surface.storefront.login": "Store Owner Login",
+      "surface.storefront.whatsapp": "WhatsApp",
+      "surface.workspace.storefront": "View Public Storefront ↗",
+      "surface.admin.link": "Platform Admin",
+      "surface.workspace.link": "Tenant Workspace",
+      "surface.login.staff.title": "Staff Login",
+      "surface.login.staff.description": "Sign in with a valid tenant staff or admin API token to open operational tools.",
+      "surface.login.admin.title": "Super-Admin Login",
+      "surface.login.admin.description": "Sign in with a platform admin token to unlock tenant and billing controls.",
+      "surface.login.token": "Access token",
+      "surface.login.submit": "Verify and continue",
+      "surface.login.invalid": "This token is invalid or does not have the required role.",
+      "surface.login.failed": "Could not verify access. Try again.",
+      "surface.empty.parts": "No published parts are available yet.",
+      "surface.empty.stores": "No public stores are currently listed.",
+      "surface.empty.tenants": "No tenants have been created yet.",
+      "surface.empty.items": "No parts are registered for this tenant.",
+      "surface.empty.orders": "No orders have been submitted yet.",
+      "surface.nav.landing": "Marketplace",
+      "surface.nav.storefront": "Store catalog",
+      "surface.nav.portal": "Search & orders",
+      "surface.nav.items": "Warehouses & stock",
+      "surface.nav.tenants": "Store branding",
+      "surface.nav.plans": "Plans & billing",
+      "surface.nav.admin": "Platform overview",
       "nav.home": "Platform home",
       "nav.storefront": "Tenant storefront",
       "nav.portal": "Customer portal & catalog",
@@ -1188,7 +1394,7 @@
       "ticker.marketplaceButton": "Open marketplace",
       "store.openPortal": "Open orders & full catalog",
       "store.manage": "Manage this store's parts",
-      "store.contact": "Contact & subscription details",
+      "store.contact": "Store contact",
       "store.catalog": "This store's parts catalog",
       "store.search.placeholder": "Search part number, OEM or name",
       "store.search.vertical": "Vertical",
@@ -1261,6 +1467,78 @@
       confirmed: ["fulfilled", "cancelled"],
       fulfilled: [],
       cancelled: [],
+    };
+    const SURFACE_COPY = {
+      ar: {
+        badge: {
+          landing: "السوق المفتوح",
+          storefront: "واجهة متجر عامة",
+          workspace: "مساحة عمل المستأجر",
+          admin: "إدارة المنصة العليا",
+        },
+        title: {
+          staff: "تسجيل دخول الموظفين",
+          admin: "تسجيل دخول مدير المنصة",
+        },
+        description: {
+          staff: "سجّل الدخول برمز موظف أو مدير صالح لفتح أدوات التشغيل.",
+          admin: "سجّل الدخول برمز مدير المنصة لفتح إدارة المستأجرين والفوترة.",
+        },
+        token: "رمز الدخول",
+        submit: "تحقق والمتابعة",
+        invalid: "الرمز غير صالح أو لا يملك الصلاحية المطلوبة.",
+        failed: "تعذر التحقق من الدخول. حاول مرة أخرى.",
+        nav: {
+          landing: { landing: "السوق", portal: "بحث السوق", plans: "الأسعار" },
+          storefront: { storefront: "واجهة المتجر", portal: "التسوق والتحقق" },
+          workspace: {
+            portal: "الكتالوج والطلبات",
+            items_admin: "المستودعات والمخزون",
+            tenants_admin: "الهوية والنطاق",
+            plans: "الاشتراك والفوترة",
+          },
+          admin: {
+            platform_admin: "المؤشرات",
+            tenants_admin: "دليل المستأجرين",
+            plans: "الباقات ومراجعة المدفوعات",
+          },
+        },
+      },
+      en: {
+        badge: {
+          landing: I18N_EN["surface.badge.landing"],
+          storefront: I18N_EN["surface.badge.storefront"],
+          workspace: I18N_EN["surface.badge.workspace"],
+          admin: I18N_EN["surface.badge.admin"],
+        },
+        title: {
+          staff: I18N_EN["surface.login.staff.title"],
+          admin: I18N_EN["surface.login.admin.title"],
+        },
+        description: {
+          staff: I18N_EN["surface.login.staff.description"],
+          admin: I18N_EN["surface.login.admin.description"],
+        },
+        token: I18N_EN["surface.login.token"],
+        submit: I18N_EN["surface.login.submit"],
+        invalid: I18N_EN["surface.login.invalid"],
+        failed: I18N_EN["surface.login.failed"],
+        nav: {
+          landing: { landing: "Marketplace", portal: "Marketplace search", plans: "Pricing" },
+          storefront: { storefront: "Storefront", portal: "Shop & verify" },
+          workspace: {
+            portal: "Catalog & orders",
+            items_admin: "Warehouses & stock",
+            tenants_admin: "Branding & domain",
+            plans: "Subscription & billing",
+          },
+          admin: {
+            platform_admin: "Overview & KPIs",
+            tenants_admin: "Tenants directory",
+            plans: "Plans & payment approvals",
+          },
+        },
+      },
     };
 
     const viewSelect = document.getElementById("viewSelect");
@@ -1379,7 +1657,37 @@
       if (previousLang !== currentLang && ordersCache.length) loadOrders();
       if (previousLang !== currentLang && tenantsList.length) loadPlatformSummary();
       if (previousLang !== currentLang && !document.getElementById("sec-plans").classList.contains("hidden")) loadPayments();
+      updateSurfaceCopy();
     };
+
+    function updateSurfaceCopy() {
+      const copy = SURFACE_COPY[currentLang];
+      const navSections = {
+        landing: ["landing", "portal", "plans"],
+        storefront: ["storefront", "portal"],
+        workspace: ["portal", "items_admin", "tenants_admin", "plans"],
+        admin: ["platform_admin", "tenants_admin", "plans"],
+      }[currentSurface];
+      const badge = document.getElementById("surfaceModeBadge");
+      badge.textContent = copy.badge[currentSurface];
+
+      document.querySelectorAll(".tab-btn").forEach((button) => {
+        const section = button.dataset.section;
+        const isVisible = navSections.includes(section);
+        button.style.display = isVisible ? "" : "none";
+        button.textContent = copy.nav[currentSurface][section];
+      });
+
+      const isAdmin = currentSurface === "admin";
+      document.getElementById("authModeBadge").textContent = copy.badge[currentSurface];
+      document.getElementById("authTitle").textContent = copy.title[isAdmin ? "admin" : "staff"];
+      document.getElementById("authDescription").textContent =
+        copy.description[isAdmin ? "admin" : "staff"];
+      document.getElementById("authTokenLabel").textContent = copy.token;
+      document.getElementById("authSubmitBtn").textContent = copy.submit;
+      document.getElementById("brandSubtitle").textContent =
+        currentSurface === "landing" ? (currentLang === "en" ? I18N_EN["surface.platform.subtitle"] : "السوق المفتوح وموارد قطع الغيار") : document.getElementById("brandSubtitle").textContent;
+    }
 
     function formatMoney(amount, currency = "YER") {
       const code = ["YER", "USD", "SAR"].includes(String(currency).toUpperCase())
@@ -1437,13 +1745,20 @@
       const savedLang = localStorage.getItem(LS_LANG) || "ar";
       const highContrast = localStorage.getItem(LS_CONTRAST) === "1";
       const activeTenant = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
-      const savedTheme = localStorage.getItem(LS_THEME) || (activeTenant && activeTenant.accent_theme) || "trading_emerald";
+      const tenantTheme = ["storefront", "workspace"].includes(currentSurface) && activeTenant
+        ? activeTenant.accent_theme
+        : "light_crisp";
+      const savedTheme = localStorage.getItem(LS_THEME) || tenantTheme;
 
-      apiKeyInput.value = sessionStorage.getItem(SS_API_KEY) || "";
+      apiKeyInput.value = surfaceAuthenticated ? (sessionStorage.getItem(SS_API_KEY) || "") : "";
       viewSelect.value = savedView;
       themeSelect.value = savedTheme;
       document.documentElement.setAttribute("data-theme", savedTheme);
-      applyTenantAccentColor(activeTenant && activeTenant.brand_color);
+      applyTenantAccentColor(
+        ["storefront", "workspace"].includes(currentSurface) && activeTenant
+          ? activeTenant.brand_color
+          : null,
+      );
       if (highContrast) document.documentElement.setAttribute("data-contrast", "high");
       else document.documentElement.removeAttribute("data-contrast");
       highContrastBtn.setAttribute("aria-pressed", highContrast ? "true" : "false");
@@ -1462,7 +1777,7 @@
         });
       }
 
-      if (activeTenant) {
+      if (currentSurface === "storefront" && activeTenant) {
         const titleTxt = savedLang === "ar" ? activeTenant.brand_name_ar : activeTenant.brand_name_en;
         document.getElementById("brandTitle").textContent = titleTxt;
         document.title = `${titleTxt} — spareparts-ye.online`;
@@ -1482,13 +1797,25 @@
         favicon.href = faviconUrl;
         document.getElementById("brandSubtitle").textContent = [
           activeTenant.city || "",
-          activeTenant.default_currency || "",
-          `${savedLang === "ar" ? "باقة" : "Plan"} ${(activeTenant.plan_tier || "pro").toUpperCase()}`,
+          savedLang === "ar" ? (activeTenant.tagline_ar || "") : (activeTenant.tagline_en || ""),
         ].filter(Boolean).join(" · ");
         renderStorefrontHero(activeTenant);
       } else {
+        document.getElementById("brandTitle").textContent = "Spare Parts Yemen";
         document.getElementById("brandLogo").src = "/static/logo.webp";
+        document.getElementById("brandSubtitle").textContent =
+          currentSurface === "landing"
+            ? (savedLang === "ar" ? "السوق المفتوح وموارد قطع الغيار" : I18N_EN["surface.platform.subtitle"])
+            : "";
+        document.title = currentSurface === "admin"
+          ? (savedLang === "ar" ? "إدارة المنصة — Spare Parts Yemen" : "Platform Admin — Spare Parts Yemen")
+          : currentSurface === "workspace"
+            ? (savedLang === "ar" ? "مساحة عمل المستأجر — Spare Parts Yemen" : "Tenant Workspace — Spare Parts Yemen")
+            : "Spare Parts Yemen";
       }
+      const activeSlug = activeTenant?.tenant_slug || initialTenantSlug;
+      document.getElementById("publicStoreLink").href = `/store/${encodeURIComponent(activeSlug)}`;
+      document.getElementById("storeOwnerLoginLink").href = `/app/${encodeURIComponent(activeSlug)}`;
       renderCartUI();
       window.applyTranslations(savedLang);
     }
@@ -1502,19 +1829,34 @@
       document.getElementById("tenantHeroBadges").innerHTML = `
         <span class="badge"><bdi dir="ltr">${escapeHtml(t.tenant_slug)}</bdi></span>
         <span class="badge">${escapeHtml(t.city || "اليمن")}</span>
-        <span class="badge">${escapeHtml(t.default_currency)}</span>
-        <span class="badge">${currentLang === "ar" ? "باقة" : "Plan"} ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
-        <span class="badge">${t.marketplace_opt_in ? (currentLang === "ar" ? "مشارك بالسوق المفتوح" : "Marketplace participant") : (currentLang === "ar" ? "متجر خاص" : "Private store")}</span>
       `;
+      const phoneDigits = String(t.whatsapp || t.phone || "").replace(/\D/g, "");
+      const whatsappLink = phoneDigits
+        ? `<a href="https://wa.me/${phoneDigits}" target="_blank" rel="noopener noreferrer">${currentLang === "ar" ? "تواصل عبر واتساب" : "Contact on WhatsApp"}</a>`
+        : "";
+      const headerWhatsAppLink = document.getElementById("storeWhatsAppLink");
+      if (phoneDigits) {
+        headerWhatsAppLink.href = `https://wa.me/${phoneDigits}`;
+        headerWhatsAppLink.classList.remove("hidden");
+      } else {
+        headerWhatsAppLink.classList.add("hidden");
+      }
       document.getElementById("tenantHeroContact").innerHTML = `
         <div>${currentLang === "ar" ? "المدينة" : "City"}: <strong>${escapeHtml(t.city || "-")}</strong></div>
-        <div>${currentLang === "ar" ? "الهاتف" : "Phone"}: <strong><bdi dir="ltr">${escapeHtml(t.phone || (currentLang === "ar" ? "غير محدد" : "Not provided"))}</bdi></strong></div>
-        <div>${currentLang === "ar" ? "وسيلة الدفع المعتمدة" : "Payment method"}: <strong>${escapeHtml(t.payment_method || "kuraimi")}</strong></div>
-        <div>${currentLang === "ar" ? "حالة الاشتراك" : "Subscription status"}: <strong>${escapeHtml(t.billing_status || "active")}</strong></div>
+        <div>${currentLang === "ar" ? "الهاتف" : "Phone"}: <strong><bdi dir="ltr">${escapeHtml(t.whatsapp || t.phone || (currentLang === "ar" ? "غير محدد" : "Not provided"))}</bdi></strong></div>
+        ${whatsappLink}
       `;
     }
 
     window.switchSection = (section) => {
+      const allowedSections = {
+        landing: ["landing", "portal", "plans"],
+        storefront: ["storefront", "portal"],
+        workspace: ["portal", "items_admin", "tenants_admin", "plans"],
+        admin: ["platform_admin", "tenants_admin", "plans"],
+      }[currentSurface];
+      if (!allowedSections.includes(section)) return;
+      if (["workspace", "admin"].includes(currentSurface) && !surfaceAuthenticated) return;
       document.querySelectorAll("[id^='sec-']").forEach((el) => el.classList.add("hidden"));
       const target = document.getElementById(`sec-${section}`);
       if (target) target.classList.remove("hidden");
@@ -1524,10 +1866,12 @@
       if (window.location.hash !== `#${section}`) {
         history.replaceState(null, "", `#${section}`);
       }
-      if (section === "landing" || section === "platform_admin") loadPlatformSummary();
+      if (section === "platform_admin" || (section === "landing" && currentSurface === "landing")) {
+        loadPlatformSummary();
+      }
       if (section === "plans") {
-        loadPayments();
         loadSaasPlans();
+        if (surfaceAuthenticated) loadPayments();
       }
     };
 
@@ -1585,9 +1929,12 @@
     });
 
     function authHeaders(extra = {}) {
-      const h = { "X-Tenant-Slug": tenantSelect.value || "sanaa-auto-parts", ...extra };
-      const key = apiKeyInput.value.trim();
-      if (key) h["X-API-Key"] = key;
+      const h = {
+        "X-Tenant-Slug": tenantSelect.value || initialTenantSlug || "sanaa-auto-parts",
+        ...extra,
+      };
+      const key = surfaceAuthenticated ? (sessionStorage.getItem(SS_API_KEY) || "") : "";
+      if (key) h.Authorization = `Bearer ${key}`;
       return h;
     }
 
@@ -1606,8 +1953,14 @@
     }
 
     async function loadTenants() {
-      const res = await fetch("/api/v1/tenants");
-      if (!res.ok) return;
+      const publicSurface = ["landing", "storefront"].includes(currentSurface);
+      const params = new URLSearchParams();
+      if (currentSurface === "storefront" && initialTenantSlug) {
+        params.set("tenant_slug", initialTenantSlug);
+      }
+      const endpoint = publicSurface ? "/api/v1/public/tenants" : "/api/v1/tenants";
+      const res = await fetch(`${endpoint}?${params.toString()}`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(`Tenant directory request failed (${res.status})`);
       tenantsList = await res.json();
       const prev = tenantSelect.value;
       tenantSelect.innerHTML = tenantsList.map(
@@ -1626,14 +1979,19 @@
       document.getElementById("tbBrandAr").value = t.brand_name_ar || "";
       document.getElementById("tbBrandEn").value = t.brand_name_en || "";
       document.getElementById("tbTaglineAr").value = t.tagline_ar || "";
+      document.getElementById("tbTaglineEn").value = t.tagline_en || "";
       document.getElementById("tbCity").value = t.city || "";
       document.getElementById("tbPhone").value = t.phone || "";
+      document.getElementById("tbWhatsApp").value = t.whatsapp || "";
+      document.getElementById("tbBrandColor").value = t.brand_color || "#10b981";
       document.getElementById("tbCurrency").value = t.default_currency || "YER";
       document.getElementById("tbAccent").value = t.accent_theme || "trading_emerald";
       document.getElementById("tbSubscriptionSummary").innerHTML =
         `${currentLang === "ar" ? "الباقة" : "Plan"}: <bdi dir="ltr">${escapeHtml(t.plan_tier || "pro")}</bdi> · ${currentLang === "ar" ? "الفوترة" : "Billing"}: <bdi dir="ltr">${escapeHtml(t.billing_cycle || "monthly")}</bdi> · ${currentLang === "ar" ? "الحالة" : "Status"}: ${escapeHtml(t.billing_status || "active")} · ${currentLang === "ar" ? "الانتهاء" : "Expires"}: <bdi dir="ltr">${escapeHtml(t.subscription_expires_at || (currentLang === "ar" ? "غير محدد" : "Not set"))}</bdi>`;
       document.getElementById("tbMarketplace").checked = Boolean(t.marketplace_opt_in);
       document.getElementById("tbActive").checked = Boolean(t.is_active);
+      document.getElementById("publicStoreUrl").value =
+        `https://spareparts-ye.online/store/${encodeURIComponent(t.tenant_slug)}`;
     }
 
     function renderTenantCards() {
@@ -1641,24 +1999,97 @@
         <div class="tenant-item">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <strong>${escapeHtml(currentLang === "ar" ? t.brand_name_ar : t.brand_name_en)}</strong>
-            <span class="badge">${escapeHtml(t.default_currency)} · ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
+            <span class="badge">${escapeHtml(t.city || (currentLang === "ar" ? "اليمن" : "Yemen"))}</span>
           </div>
-          <div class="meta">${escapeHtml((currentLang === "ar" ? t.tagline_ar : t.tagline_en) || t.tenant_slug)}</div>
-          <div class="badges">
+          <div class="meta"><bdi dir="ltr">${escapeHtml(t.tenant_slug)}</bdi> · ${escapeHtml((currentLang === "ar" ? t.tagline_ar : t.tagline_en) || "")}</div>
+          ${["landing", "storefront"].includes(currentSurface) ? "" : `<div class="badges">
             <span class="badge">${escapeHtml(t.city || "-")}</span>
             <span class="badge">${t.is_active ? (currentLang === "ar" ? "نشط" : "Active") : (currentLang === "ar" ? "موقوف" : "Suspended")}</span>
             <span class="badge">${t.marketplace_opt_in ? (currentLang === "ar" ? "السوق المفتوح" : "Marketplace") : (currentLang === "ar" ? "متجر خاص" : "Private store")}</span>
             <span class="badge">${currentLang === "ar" ? "الأصناف" : "Parts"}: <bdi dir="ltr">${t.usage?.parts?.used ?? 0}/${t.usage?.parts?.limit ?? (currentLang === "ar" ? "غير محدود" : "Unlimited")}</bdi></span>
             <span class="badge">${currentLang === "ar" ? "المستودعات" : "Warehouses"}: <bdi dir="ltr">${t.usage?.warehouses?.used ?? 0}/${t.usage?.warehouses?.limit ?? (currentLang === "ar" ? "غير محدود" : "Unlimited")}</bdi></span>
-          </div>
+          </div>`}
+          ${currentSurface === "admin" ? `
+            <div class="row-actions">
+              <button type="button" data-admin-tenant-action="active" data-tenant-slug="${escapeHtml(t.tenant_slug)}" data-next="${!t.is_active}">
+                ${t.is_active ? (currentLang === "ar" ? "إيقاف المتجر" : "Deactivate store") : (currentLang === "ar" ? "تفعيل المتجر" : "Activate store")}
+              </button>
+              <button type="button" data-admin-tenant-action="marketplace" data-tenant-slug="${escapeHtml(t.tenant_slug)}" data-next="${!t.marketplace_opt_in}">
+                ${t.marketplace_opt_in ? (currentLang === "ar" ? "إخفاء من السوق" : "Unlist marketplace") : (currentLang === "ar" ? "نشر في السوق" : "List in marketplace")}
+              </button>
+              <select data-admin-plan="${escapeHtml(t.tenant_slug)}" aria-label="${currentLang === "ar" ? "الباقة والحصة" : "Plan and quota"}">
+                <option value="starter" ${t.plan_tier === "starter" ? "selected" : ""}>Starter</option>
+                <option value="pro" ${t.plan_tier === "pro" ? "selected" : ""}>Pro</option>
+                <option value="enterprise" ${t.plan_tier === "enterprise" ? "selected" : ""}>Enterprise</option>
+              </select>
+              <button type="button" data-admin-tenant-action="plan" data-tenant-slug="${escapeHtml(t.tenant_slug)}">
+                ${currentLang === "ar" ? "حفظ الباقة والحصة" : "Save plan & quota"}
+              </button>
+            </div>` : ""}
           <div class="row-actions" style="margin-top:4px;">
-            <button class="primary" type="button" onclick="openTenantStorefront('${escapeHtml(t.tenant_slug)}')">${currentLang === "ar" ? "زيارة واجهة المتجر" : "Visit storefront"}</button>
+            <a class="primary visit-store-link" href="/store/${encodeURIComponent(t.tenant_slug)}">${currentLang === "ar" ? "زيارة المتجر" : "Visit Store"}</a>
           </div>
         </div>
       `).join("");
-      document.getElementById("landingTenantsList").innerHTML = html;
-      document.getElementById("platformTenantsGrid").innerHTML = html;
+      document.getElementById("landingTenantsList").innerHTML =
+        html || `<div class="meta">${currentLang === "ar" ? "لا توجد متاجر عامة حالياً." : I18N_EN["surface.empty.stores"]}</div>`;
+      document.getElementById("platformTenantsGrid").innerHTML = html
+        || `<div class="meta">${currentLang === "ar" ? "لم يتم إنشاء مستأجرين بعد." : I18N_EN["surface.empty.tenants"]}</div>`;
     }
+
+    async function updateAdminTenant(slug, changes) {
+      const tenant = tenantsList.find((row) => row.tenant_slug === slug);
+      if (!tenant) return;
+      const planTier = changes.plan_tier || tenant.plan_tier;
+      const payload = {
+        brand_name_ar: tenant.brand_name_ar,
+        brand_name_en: tenant.brand_name_en,
+        tagline_ar: tenant.tagline_ar,
+        tagline_en: tenant.tagline_en,
+        logo_url: tenant.logo_url,
+        favicon_url: tenant.favicon_url,
+        city: tenant.city,
+        phone: tenant.phone,
+        whatsapp: tenant.whatsapp,
+        brand_color: tenant.brand_color,
+        accent_theme: tenant.accent_theme,
+        plan_tier: planTier,
+        billing_cycle: tenant.billing_cycle,
+        billing_status: tenant.billing_status,
+        payment_method: tenant.payment_method,
+        subscription_expires_at: tenant.subscription_expires_at,
+        default_currency: tenant.default_currency,
+        marketplace_opt_in: changes.marketplace_opt_in ?? tenant.marketplace_opt_in,
+        is_active: changes.is_active ?? tenant.is_active,
+      };
+      const response = await fetch(`/api/v1/tenants/${encodeURIComponent(slug)}/branding`, {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showToast(typeof result.detail === "string" ? result.detail : `Tenant update failed (${response.status})`);
+        return;
+      }
+      await loadTenants();
+      showToast(currentLang === "ar" ? "تم تحديث المتجر وخطته." : "Store and plan updated.");
+    }
+
+    document.getElementById("platformTenantsGrid").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-admin-tenant-action]");
+      if (!button) return;
+      const slug = button.dataset.tenantSlug;
+      const action = button.dataset.adminTenantAction;
+      if (action === "active") {
+        await updateAdminTenant(slug, { is_active: button.dataset.next === "true" });
+      } else if (action === "marketplace") {
+        await updateAdminTenant(slug, { marketplace_opt_in: button.dataset.next === "true" });
+      } else if (action === "plan") {
+        const selector = document.querySelector(`[data-admin-plan="${CSS.escape(slug)}"]`);
+        await updateAdminTenant(slug, { plan_tier: selector.value });
+      }
+    });
 
     async function loadPlatformSummary() {
       const res = await fetch("/api/v1/platform/summary");
@@ -1857,14 +2288,18 @@
           brand_name_ar: document.getElementById("tbBrandAr").value.trim(),
           brand_name_en: document.getElementById("tbBrandEn").value.trim(),
           tagline_ar: document.getElementById("tbTaglineAr").value.trim() || null,
+          tagline_en: document.getElementById("tbTaglineEn").value.trim() || null,
           city: document.getElementById("tbCity").value.trim() || null,
           phone: document.getElementById("tbPhone").value.trim() || null,
+          whatsapp: document.getElementById("tbWhatsApp").value.trim() || null,
+          brand_color: document.getElementById("tbBrandColor").value,
           default_currency: document.getElementById("tbCurrency").value,
           accent_theme: document.getElementById("tbAccent").value,
           marketplace_opt_in: document.getElementById("tbMarketplace").checked,
           is_active: document.getElementById("tbActive").checked,
         }),
       });
+
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         statusEl.textContent = "تم تحديث هوية وباقة المستأجر.";
@@ -1875,6 +2310,42 @@
       } else {
         statusEl.textContent = data.detail || `فشل التحديث (رمز ${res.status})`;
       }
+    });
+
+    document.getElementById("copyPublicStoreUrlBtn").addEventListener("click", async () => {
+      const url = document.getElementById("publicStoreUrl").value;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast(currentLang === "ar" ? "تم نسخ رابط المتجر" : "Store URL copied");
+      } catch (error) {
+        console.error("Could not copy the public storefront URL", error);
+        document.getElementById("brandingStatus").textContent =
+          currentLang === "ar" ? "تعذر نسخ الرابط من هذا المتصفح." : "This browser could not copy the URL.";
+      }
+    });
+
+    document.getElementById("uploadTenantLogoBtn").addEventListener("click", async () => {
+      const fileInput = document.getElementById("tenantLogoInput");
+      const file = fileInput.files?.[0];
+      if (!file || !tenantSelect.value) return;
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch(`/api/v1/tenants/${encodeURIComponent(tenantSelect.value)}/logo`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: formData,
+      });
+      const result = await response.json().catch(() => ({}));
+      const status = document.getElementById("brandingStatus");
+      if (!response.ok) {
+        status.textContent = result.detail || `Logo upload failed (${response.status})`;
+        return;
+      }
+      fileInput.value = "";
+      status.textContent = currentLang === "ar" ? "تم تحديث شعار المتجر." : "Store logo updated.";
+      await loadTenants();
+      applyPrefs();
     });
 
     document.getElementById("createTenantBtn").addEventListener("click", async () => {
@@ -2139,23 +2610,39 @@
       else if (whs[0]) stockWhSelect.value = whs[0].id;
     }
 
+    function imagePlaceholderMarkup() {
+      return `<div class="image-placeholder" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M25 8h14l2 7 6 3 7-2 7 12-5 5v7l5 5-7 12-7-2-6 3-2 7H25l-2-7-6-3-7 2-7-12 5-5v-7l-5-5 7-12 7 2 6-3 2-7Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+          <circle cx="32" cy="36" r="13" stroke="currentColor" stroke-width="2.4"/>
+          <circle cx="32" cy="36" r="5" stroke="currentColor" stroke-width="2.4"/>
+        </svg>
+      </div>`;
+    }
+
     function buildCardsHtml(list) {
-      if (!list.length) return `<div class="panel">${currentLang === "ar" ? "لا توجد قطع غيار مطابقة للبحث." : I18N_EN["catalog.none"]}</div>`;
+      if (!list.length) {
+        const emptyMessage = ["landing", "storefront"].includes(currentSurface)
+          ? (currentLang === "ar" ? "لا توجد قطع منشورة حالياً." : I18N_EN["surface.empty.parts"])
+          : (currentLang === "ar" ? "لا توجد قطع غيار مطابقة للبحث." : I18N_EN["catalog.none"]);
+        return `<div class="panel">${emptyMessage}</div>`;
+      }
       return list.map((p) => {
         const imgSrc = p.image_url || "";
         const avail = p.available_qty ?? p.on_hand_qty ?? "0.000";
         const fitSummary = p.fitments_summary || p.fitment_summary || "";
+        const isPublic = ["landing", "storefront"].includes(currentSurface);
         const xrefs = Array.isArray(p.cross_refs) && p.cross_refs.length
           ? `${currentLang === "ar" ? "بدائل" : "Alternatives"}: ${p.cross_refs.map((ref) => `<bdi dir="ltr">${escapeHtml(ref)}</bdi>`).join("، ")}`
           : "";
         return `
           <article class="part-card" data-part-id="${escapeHtml(p.id)}">
             <div class="thumb-wrap" data-img="${escapeHtml(imgSrc)}" data-part-id="${escapeHtml(p.id)}">
-              ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" />` : `<span class="meta">${currentLang === "ar" ? "لا توجد صورة" : I18N_EN["catalog.noImage"]}</span>`}
+              ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" />` : imagePlaceholderMarkup()}
             </div>
             <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
               <div class="badges">
-                <span class="badge">${escapeHtml(p.tenant_slug)}</span>
+                <span class="badge"><bdi dir="ltr">${escapeHtml(p.tenant_slug)}</bdi></span>
                 <span class="badge"><bdi dir="ltr">${escapeHtml(p.sku)}</bdi></span>
                 <span class="badge">OEM: <bdi dir="ltr">${escapeHtml(p.oem_part_number)}</bdi></span>
                 ${p.brand ? `<span class="badge">${escapeHtml(p.brand)}</span>` : ""}
@@ -2168,14 +2655,15 @@
               ${xrefs ? `<div class="meta">${escapeHtml(xrefs)}</div>` : ""}
               <div class="price">${escapeHtml(formatMoney(p.unit_price, p.currency))} <span class="meta">/ ${escapeHtml(p.unit_label || (currentLang === "ar" ? "قطعة" : "piece"))}</span></div>
               <div class="actions">
-                <button type="button" class="primary" onclick="addToCart('${escapeHtml(p.id)}', 1)">${currentLang === "ar" ? "+ أضف للسلة" : I18N_EN["catalog.addCart"]}</button>
-                ${imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">${currentLang === "ar" ? "🔍 معاينة" : I18N_EN["catalog.preview"]}</button>` : ""}
-                ${imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">${currentLang === "ar" ? "تحميل" : I18N_EN["catalog.download"]}</button></a>` : ""}
-                <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">${currentLang === "ar" ? "تعديل" : I18N_EN["catalog.edit"]}</button>
+                ${currentSurface === "storefront" ? `<button type="button" class="primary cart-action" onclick="addToCart('${escapeHtml(p.id)}', 1)">${currentLang === "ar" ? "+ أضف للسلة" : I18N_EN["catalog.addCart"]}</button>` : ""}
+                ${currentSurface === "landing" ? `<a class="visit-store-link" href="/store/${encodeURIComponent(p.tenant_slug)}">${currentLang === "ar" ? "زيارة المتجر" : "Visit Store"}</a>` : ""}
+                ${!isPublic && imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">${currentLang === "ar" ? "🔍 معاينة" : I18N_EN["catalog.preview"]}</button>` : ""}
+                ${!isPublic && imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">${currentLang === "ar" ? "تحميل" : I18N_EN["catalog.download"]}</button></a>` : ""}
+                ${!isPublic ? `<button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">${currentLang === "ar" ? "تعديل" : I18N_EN["catalog.edit"]}</button>
                 <label class="badge" style="cursor:pointer;">
                   ${currentLang === "ar" ? "رفع صورة" : I18N_EN["catalog.upload"]}
                   <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadPartImg('${escapeHtml(p.id)}', this)" />
-                </label>
+                </label>` : ""}
               </div>
             </div>
           </article>
@@ -2219,7 +2707,7 @@
     function renderItemsAdminList() {
       const box = document.getElementById("itemsAdminList");
       if (!tenantParts.length) {
-        box.innerHTML = `<div class="meta">لا توجد أصناف مسجلة لهذا المستأجر.</div>`;
+        box.innerHTML = `<div class="meta">${currentLang === "ar" ? "لا توجد أصناف مسجلة لهذا المستأجر." : I18N_EN["surface.empty.items"]}</div>`;
         return;
       }
       box.innerHTML = tenantParts.map((p) => `
@@ -2728,22 +3216,109 @@
       applyPrefs();
     });
 
-    (async function init() {
+    async function verifySurfaceToken(token) {
+      if (!token) return false;
+      const params = new URLSearchParams();
+      if (currentSurface === "admin") params.set("require_admin", "true");
+      const response = await fetch(`/api/v1/auth/verify?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) return false;
+      const result = await response.json();
+      return result.authenticated && (currentSurface !== "admin" || result.is_admin);
+    }
+
+    async function initializePublicSurface() {
       await loadTenants();
-      const initialTenant = document.documentElement.dataset.initialTenant;
-      if (initialTenant && tenantsList.some((tenant) => tenant.tenant_slug === initialTenant)) {
-        tenantSelect.value = initialTenant;
-        fillBrandingForm();
-        applyPrefs();
+      if (initialTenantSlug && tenantsList.some((tenant) => tenant.tenant_slug === initialTenantSlug)) {
+        tenantSelect.value = initialTenantSlug;
       }
-      await loadParts();
-      await loadWarehouses();
-      await loadOrders();
-      await loadPlatformSummary();
-      const initialSection = document.documentElement.dataset.initialSection;
-      const initialHash = (window.location.hash || `#${initialSection || "landing"}`).replace("#", "");
-      const validSections = new Set(["landing", "storefront", "portal", "items_admin", "tenants_admin", "plans", "platform_admin"]);
-      switchSection(validSections.has(initialHash) ? initialHash : "landing");
+      applyPrefs();
+      if (currentSurface === "landing") {
+        marketplaceToggle.checked = true;
+        await loadParts();
+        await loadPlatformSummary();
+        await loadSaasPlans();
+        switchSection("landing");
+      } else {
+        marketplaceToggle.checked = false;
+        await loadParts({ storefront: true });
+        switchSection("storefront");
+      }
+      document.body.dataset.uiReady = "true";
+    }
+
+    async function initializeAuthorizedSurface(token) {
+      surfaceAuthenticated = true;
+      sessionStorage.setItem(SS_API_KEY, token);
+      apiKeyInput.value = token;
+      await loadTenants();
+      if (initialTenantSlug && tenantsList.some((tenant) => tenant.tenant_slug === initialTenantSlug)) {
+        tenantSelect.value = initialTenantSlug;
+      }
+      applyPrefs();
+
+      if (currentSurface === "workspace") {
+        document.getElementById("adminIncludeUnpublished").checked = true;
+        await loadParts();
+        await loadWarehouses();
+        await loadOrders();
+      } else {
+        await loadPlatformSummary();
+        await loadSaasPlans();
+        await loadPayments();
+      }
+      document.getElementById("authGate").classList.add("hidden");
+      switchSection(currentSurface === "admin" ? "platform_admin" : "portal");
+      document.body.dataset.uiReady = "true";
+    }
+
+    document.getElementById("authForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const token = document.getElementById("authTokenInput").value.trim();
+      const submit = document.getElementById("authSubmitBtn");
+      const feedback = document.getElementById("authFeedback");
+      submit.disabled = true;
+      feedback.textContent = "";
+      try {
+        if (!(await verifySurfaceToken(token))) {
+          feedback.textContent = SURFACE_COPY[currentLang].invalid;
+          return;
+        }
+        await initializeAuthorizedSurface(token);
+      } catch (error) {
+        console.error("Could not initialize the authenticated surface", error);
+        feedback.textContent = SURFACE_COPY[currentLang].failed;
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    (async function init() {
+      try {
+        updateSurfaceCopy();
+        if (["workspace", "admin"].includes(currentSurface)) {
+          document.getElementById("authGate").classList.remove("hidden");
+          const cachedToken = sessionStorage.getItem(SS_API_KEY) || "";
+          if (cachedToken && await verifySurfaceToken(cachedToken)) {
+            await initializeAuthorizedSurface(cachedToken);
+          } else {
+            sessionStorage.removeItem(SS_API_KEY);
+            document.body.dataset.uiReady = "true";
+          }
+          return;
+        }
+        await initializePublicSurface();
+      } catch (error) {
+        console.error("Could not initialize the application surface", error);
+        document.getElementById("authFeedback").textContent = SURFACE_COPY[currentLang].failed;
+        if (["workspace", "admin"].includes(currentSurface)) {
+          document.getElementById("authGate").classList.remove("hidden");
+        } else {
+          statusBar.textContent = currentLang === "ar" ? "تعذر تحميل بيانات الصفحة." : "Page data could not be loaded.";
+        }
+        document.body.dataset.uiReady = "true";
+      }
     })();
   </script>
 </body>

@@ -203,6 +203,8 @@ def render_index_html_for_tenant(
     base_origin: str = DEFAULT_SITE_ORIGIN,
     media_root: Path,
     static_dir: Path = STATIC_DIR,
+    surface: str = "storefront",
+    canonical_url: str | None = None,
 ) -> str:
     """Inject dynamic per-tenant <title>, OG metadata, favicon MIME/href, and boot attributes."""
     if not tenant_row:
@@ -257,7 +259,7 @@ def render_index_html_for_tenant(
     og_desc = (
         fallback_desc or f"متجر {brand_ar} لقطع الغيار والمولدات عبر منصة spareparts-ye.online"
     )
-    store_url = to_absolute_url(f"/store/{slug}", base_origin=base_origin)
+    store_url = canonical_url or to_absolute_url(f"/store/{slug}", base_origin=base_origin)
     og_image_url = to_absolute_url(og_logo_href, base_origin=base_origin)
 
     esc_slug = html.escape(slug, quote=True)
@@ -272,19 +274,34 @@ def render_index_html_for_tenant(
     esc_og_mime = html.escape(og_logo_mime, quote=True)
     esc_fav_href = html.escape(favicon_href, quote=True)
     esc_fav_mime = html.escape(favicon_mime, quote=True)
+    esc_canonical = html.escape(store_url, quote=True)
 
     html_attrs = (
-        f'<html lang="ar" dir="rtl" '
+        f'<html lang="ar" dir="rtl" data-surface="{html.escape(surface, quote=True)}" '
         f'data-initial-tenant="{esc_slug}" '
-        f'data-initial-section="storefront" '
+        f'data-initial-section="{html.escape(surface, quote=True)}" '
+        f'data-canonical-url="{esc_canonical}" '
         f'data-tenant-theme="{esc_theme}" '
         f'data-tenant-accent="{esc_hex}" '
         f'data-tenant-logo="{esc_logo}">'
     )
 
-    rendered = template_html.replace('<html lang="ar" dir="rtl">', html_attrs, 1)
+    rendered = re.sub(r"<html\b[^>]*>", lambda _match: html_attrs, template_html, count=1)
+    rendered = re.sub(
+        r"<body\b[^>]*>",
+        lambda _match: (
+            f'<body data-surface="{html.escape(surface, quote=True)}" '
+            f'data-initial-tenant="{esc_slug}" data-canonical-url="{esc_canonical}">'
+        ),
+        rendered,
+        count=1,
+    )
 
     replacements = [
+        (
+            r'<meta\s+name="description"\s+content="[^"]*"\s*/?>',
+            f'<meta name="description" content="{esc_og_desc}" />',
+        ),
         (
             r'<meta\s+property="og:url"\s+content="[^"]*"\s*/?>',
             f'<meta property="og:url" content="{esc_store_url}" />',
@@ -313,6 +330,10 @@ def render_index_html_for_tenant(
             r'<link\s+id="faviconLink"[^>]*>',
             f'<link id="faviconLink" rel="icon" type="{esc_fav_mime}" href="{esc_fav_href}" />',
         ),
+        (
+            r'<link\s+rel="canonical"\s+href="[^"]*"\s*/?>',
+            f'<link rel="canonical" href="{esc_canonical}" />',
+        ),
     ]
     for pattern, repl in replacements:
         rendered = re.sub(
@@ -324,3 +345,48 @@ def render_index_html_for_tenant(
         )
 
     return rendered
+
+
+def render_surface_bootstrap(
+    template_html: str,
+    *,
+    surface: str,
+    tenant_slug: str | None = None,
+    canonical_url: str,
+) -> str:
+    """Set the server-resolved app surface and initial tenant before client scripts run."""
+    clean_slug = (tenant_slug or "").strip().lower()
+    escaped_surface = html.escape(surface, quote=True)
+    escaped_slug = html.escape(clean_slug, quote=True)
+    escaped_canonical = html.escape(canonical_url, quote=True)
+
+    def replace_html(_: re.Match[str]) -> str:
+        attrs = [
+            'lang="ar"',
+            'dir="rtl"',
+            f'data-surface="{escaped_surface}"',
+            f'data-initial-section="{escaped_surface}"',
+            f'data-canonical-url="{escaped_canonical}"',
+        ]
+        if clean_slug:
+            attrs.append(f'data-initial-tenant="{escaped_slug}"')
+        return f"<html {' '.join(attrs)}>"
+
+    rendered = re.sub(r"<html\b[^>]*>", replace_html, template_html, count=1)
+
+    def replace_body(_: re.Match[str]) -> str:
+        attrs = [
+            f'data-surface="{escaped_surface}"',
+            f'data-canonical-url="{escaped_canonical}"',
+        ]
+        if clean_slug:
+            attrs.append(f'data-initial-tenant="{escaped_slug}"')
+        return f"<body {' '.join(attrs)}>"
+
+    rendered = re.sub(r"<body\b[^>]*>", replace_body, rendered, count=1)
+    return re.sub(
+        r'<link\s+rel="canonical"\s+href="[^"]*"\s*/?>',
+        f'<link rel="canonical" href="{escaped_canonical}" />',
+        rendered,
+        count=1,
+    )

@@ -406,7 +406,7 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
             assert review_res.json()["notes"] == "Proof verified"
 
             # Verify tenant subscription_expires_at updated and GET routes work without DDL commits
-            tenants_list = await client.get("/api/v1/tenants")
+            tenants_list = await client.get("/api/v1/tenants", headers=admin_headers)
             assert tenants_list.status_code == 200
             matched_t = next(x for x in tenants_list.json() if x["tenant_slug"] == temp_slug)
             assert matched_t["plan_tier"] == "enterprise"
@@ -760,7 +760,7 @@ async def test_saas_plans_quotas_and_payment_review_workflow(monkeypatch) -> Non
             assert approved.json()["notes"] == "Verified by admin"
             tenant_after_approval = next(
                 row
-                for row in (await client.get("/api/v1/tenants")).json()
+                for row in (await client.get("/api/v1/tenants", headers=admin_headers)).json()
                 if row["tenant_slug"] == temp_slug
             )
             assert tenant_after_approval["plan_tier"] == "pro"
@@ -784,7 +784,7 @@ async def test_saas_plans_quotas_and_payment_review_workflow(monkeypatch) -> Non
             assert rejected.json()["notes"] == "Proof not legible"
             tenant_after_rejection = next(
                 row
-                for row in (await client.get("/api/v1/tenants")).json()
+                for row in (await client.get("/api/v1/tenants", headers=admin_headers)).json()
                 if row["tenant_slug"] == temp_slug
             )
             assert (

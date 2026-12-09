@@ -8,7 +8,13 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,6 +31,7 @@ from app.branding import (
     DEFAULT_SITE_ORIGIN,
     format_currency,
     render_index_html_for_tenant,
+    render_surface_bootstrap,
 )
 from app.media import SLUG_RE
 
@@ -145,9 +152,10 @@ def _token_matches(provided: str | None, expected: str | None) -> bool:
 def _extract_api_key(
     x_api_key: str | None,
     x_admin_key: str | None,
+    x_admin_token: str | None,
     authorization: str | None,
 ) -> str | None:
-    for candidate in (x_admin_key, x_api_key):
+    for candidate in (x_admin_token, x_admin_key, x_api_key):
         if candidate and candidate.strip():
             return candidate.strip()
     if authorization:
@@ -167,6 +175,7 @@ class AuthVerifyOut(BaseModel):
 async def verify_api_token(
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
+    x_admin_token: Annotated[str | None, Header(alias="X-Admin-Token")] = None,
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> AuthVerifyOut:
     staff_token = (settings.api_write_token or "").strip() or None
@@ -185,7 +194,7 @@ async def verify_api_token(
             auth_configured=False,
         )
 
-    provided = _extract_api_key(x_api_key, x_admin_key, authorization)
+    provided = _extract_api_key(x_api_key, x_admin_key, x_admin_token, authorization)
     if not provided:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -299,6 +308,36 @@ def _request_origin(request: Request) -> str:
     return f"{proto}://{host}"
 
 
+def _request_host(request: Request) -> str:
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(
+        ","
+    )[0]
+    return raw_host.strip().split(":", 1)[0].rstrip(".").lower()
+
+
+def _tenant_slug_from_host(request: Request) -> str | None:
+    host = _request_host(request)
+    suffix = ".spareparts-ye.online"
+    if not host.endswith(suffix):
+        return None
+    label = host[: -len(suffix)]
+    if (
+        not label
+        or "." in label
+        or label
+        in {
+            "www",
+            "adminportal",
+            "app",
+            "api",
+            "mail",
+            "static",
+        }
+    ):
+        return None
+    return label if SLUG_RE.fullmatch(label) else None
+
+
 async def _fetch_active_tenant_branding(
     db: AsyncSession, raw_slug: str
 ) -> dict[str, object] | None:
@@ -309,20 +348,100 @@ async def _fetch_active_tenant_branding(
     return dict(row) if row else None
 
 
+async def _render_surface(
+    request: Request,
+    db: AsyncSession,
+    *,
+    surface: str,
+    tenant_slug: str | None = None,
+) -> HTMLResponse:
+    template_html = STATIC_INDEX.read_text(encoding="utf-8")
+    canonical_path = request.url.path
+    if surface == "storefront" and tenant_slug:
+        canonical_path = f"/store/{tenant_slug}"
+    canonical_url = f"{DEFAULT_SITE_ORIGIN}{canonical_path}"
+
+    tenant_row = (
+        await _fetch_active_tenant_branding(db, tenant_slug)
+        if tenant_slug and surface in {"storefront", "workspace"}
+        else None
+    )
+    if surface == "storefront" and not tenant_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant storefront not found",
+        )
+    if surface == "workspace" and tenant_slug and not tenant_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant workspace not found",
+        )
+
+    if tenant_row:
+        rendered = render_index_html_for_tenant(
+            template_html,
+            tenant_row,
+            base_origin=DEFAULT_SITE_ORIGIN,
+            media_root=settings.media_root,
+            surface=surface,
+            canonical_url=canonical_url,
+        )
+    else:
+        rendered = render_surface_bootstrap(
+            template_html,
+            surface=surface,
+            tenant_slug=tenant_slug,
+            canonical_url=canonical_url,
+        )
+    return HTMLResponse(content=rendered, media_type="text/html; charset=utf-8")
+
+
 @app.get("/robots.txt", include_in_schema=False)
 async def robots_txt(request: Request) -> PlainTextResponse:
-    origin = _request_origin(request)
     content = (
         "User-agent: *\n"
         "Allow: /\n"
         "Allow: /store/\n"
         "Allow: /static/\n"
+        "Disallow: /admin\n"
+        "Disallow: /app\n"
         "Disallow: /api/v1/auth/\n"
         "Disallow: /api/v1/orders\n"
         "Disallow: /api/v1/saas/\n"
-        f"Sitemap: {origin}/sitemap.xml\n"
+        f"Sitemap: {DEFAULT_SITE_ORIGIN}/sitemap.xml\n"
     )
     return PlainTextResponse(content=content, media_type="text/plain; charset=utf-8")
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+async def sitemap_xml(db: Annotated[AsyncSession, Depends(get_db)]) -> PlainTextResponse:
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT slug
+                FROM tenants
+                WHERE is_active = TRUE AND marketplace_opt_in = TRUE
+                ORDER BY slug
+                """
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    urls = [f"{DEFAULT_SITE_ORIGIN}/"]
+    urls.extend(
+        f"{DEFAULT_SITE_ORIGIN}/store/{slug}" for slug in rows if SLUG_RE.fullmatch(str(slug))
+    )
+    entries = "".join(f"<url><loc>{url}</loc></url>" for url in urls)
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{entries}</urlset>"
+    )
+    return PlainTextResponse(content=xml, media_type="application/xml; charset=utf-8")
 
 
 @app.get("/", include_in_schema=False)
@@ -330,19 +449,25 @@ async def catalog_ui(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     tenant: str | None = Query(default=None),
-) -> HTMLResponse:
-    template_html = STATIC_INDEX.read_text(encoding="utf-8")
+) -> Response:
     if tenant and tenant.strip():
-        tenant_row = await _fetch_active_tenant_branding(db, tenant)
-        if tenant_row:
-            rendered = render_index_html_for_tenant(
-                template_html,
-                tenant_row,
-                base_origin=_request_origin(request),
-                media_root=settings.media_root,
-            )
-            return HTMLResponse(content=rendered, media_type="text/html; charset=utf-8")
-    return HTMLResponse(content=template_html, media_type="text/html; charset=utf-8")
+        cleaned = tenant.strip().lower()
+        if not SLUG_RE.fullmatch(cleaned):
+            raise HTTPException(status_code=404, detail="Tenant storefront not found")
+        tenant_row = await _fetch_active_tenant_branding(db, cleaned)
+        if not tenant_row:
+            raise HTTPException(status_code=404, detail="Tenant storefront not found")
+        return RedirectResponse(url=f"/store/{cleaned}", status_code=status.HTTP_302_FOUND)
+
+    host_slug = _tenant_slug_from_host(request)
+    host = _request_host(request)
+    if host == "adminportal.spareparts-ye.online":
+        return await _render_surface(request, db, surface="admin")
+    if host == "app.spareparts-ye.online":
+        return await _render_surface(request, db, surface="workspace")
+    if host_slug:
+        return await _render_surface(request, db, surface="storefront", tenant_slug=host_slug)
+    return await _render_surface(request, db, surface="landing")
 
 
 @app.get("/store/{tenant_slug}", include_in_schema=False)
@@ -351,20 +476,50 @@ async def tenant_storefront_ui(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> HTMLResponse:
-    tenant_row = await _fetch_active_tenant_branding(db, tenant_slug)
-    if not tenant_row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Tenant storefront not found",
-        )
-    template_html = STATIC_INDEX.read_text(encoding="utf-8")
-    rendered = render_index_html_for_tenant(
-        template_html,
-        tenant_row,
-        base_origin=_request_origin(request),
-        media_root=settings.media_root,
+    return await _render_surface(
+        request,
+        db,
+        surface="storefront",
+        tenant_slug=tenant_slug.strip().lower(),
     )
-    return HTMLResponse(content=rendered, media_type="text/html; charset=utf-8")
+
+
+@app.get("/app", include_in_schema=False)
+async def workspace_ui(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HTMLResponse:
+    return await _render_surface(
+        request,
+        db,
+        surface="workspace",
+        tenant_slug=_tenant_slug_from_host(request),
+    )
+
+
+@app.get("/app/{tenant_slug}", include_in_schema=False)
+async def tenant_workspace_ui(
+    tenant_slug: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HTMLResponse:
+    cleaned = tenant_slug.strip().lower()
+    if not SLUG_RE.fullmatch(cleaned):
+        raise HTTPException(status_code=404, detail="Tenant workspace not found")
+    return await _render_surface(
+        request,
+        db,
+        surface="workspace",
+        tenant_slug=cleaned,
+    )
+
+
+@app.get("/admin", include_in_schema=False)
+async def platform_admin_ui(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HTMLResponse:
+    return await _render_surface(request, db, surface="admin")
 
 
 @app.get("/healthz")

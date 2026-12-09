@@ -116,6 +116,24 @@ class TenantBrandingOut(BaseModel):
     is_active: bool = True
 
 
+class PublicTenantOut(BaseModel):
+    tenant_slug: str
+    tenant_name: str
+    brand_name_ar: str
+    brand_name_en: str
+    tagline_ar: str | None = None
+    tagline_en: str | None = None
+    logo_url: str | None = None
+    favicon_url: str | None = None
+    city: str | None = None
+    phone: str | None = None
+    whatsapp: str | None = None
+    brand_color: str | None = None
+    accent_theme: str = "trading_emerald"
+    default_currency: str = "YER"
+    marketplace_opt_in: bool = True
+
+
 class TenantBrandingUpdateIn(BaseModel):
     brand_name_ar: str = Field(min_length=2, max_length=160)
     brand_name_en: str = Field(min_length=2, max_length=160)
@@ -345,13 +363,64 @@ async def list_saas_plans() -> list[SaasPlanOut]:
 
 
 @router.get("/tenants", response_model=list[TenantBrandingOut])
-async def list_tenants(db: Annotated[AsyncSession, Depends(get_db)]) -> list[TenantBrandingOut]:
+async def list_tenants(
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[TenantBrandingOut]:
     rows = (
         (await db.execute(text(f"{TENANT_BRANDING_SELECT_SQL} ORDER BY t.slug ASC")))
         .mappings()
         .all()
     )
     return [_build_tenant_branding_out(r) for r in rows]
+
+
+@router.get("/public/tenants", response_model=list[PublicTenantOut])
+async def list_public_tenants(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    tenant_slug: str | None = Query(default=None, min_length=2, max_length=63),
+) -> list[PublicTenantOut]:
+    if tenant_slug and not SLUG_RE.fullmatch(tenant_slug):
+        return []
+    public_tenant_sql = """
+        SELECT
+            t.slug AS tenant_slug,
+            t.name AS tenant_name,
+            COALESCE(b.brand_name_ar, t.name) AS brand_name_ar,
+            COALESCE(b.brand_name_en, t.slug) AS brand_name_en,
+            b.tagline_ar,
+            b.tagline_en,
+            b.logo_url,
+            b.favicon_url,
+            b.city,
+            b.phone,
+            b.whatsapp,
+            b.brand_color,
+            COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
+            t.default_currency,
+            t.marketplace_opt_in
+        FROM tenants t
+        LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+        WHERE t.is_active = TRUE
+    """
+    params: dict[str, str] = {}
+    if tenant_slug:
+        public_tenant_sql += " AND t.slug = :tenant_slug"
+        params["tenant_slug"] = tenant_slug
+    else:
+        public_tenant_sql += " AND t.marketplace_opt_in = TRUE"
+    public_tenant_sql += " ORDER BY t.slug ASC"
+    rows = (
+        (
+            await db.execute(
+                text(public_tenant_sql),
+                params,
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [PublicTenantOut(**row) for row in rows]
 
 
 @router.post(

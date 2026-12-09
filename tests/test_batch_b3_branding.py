@@ -62,8 +62,18 @@ async def test_b3_storefront_and_robots_routes_render_tenant_branding() -> None:
 
             storefront = await client.get(f"/store/{slug}")
             assert storefront.status_code == 200
+            assert 'data-surface="storefront"' in storefront.text
+            assert (
+                f'data-canonical-url="https://spareparts-ye.online/store/{slug}"' in storefront.text
+            )
+            assert '<body data-surface="storefront"' in storefront.text
             assert f'data-initial-tenant="{slug}"' in storefront.text
             assert 'data-tenant-accent="#aabbcc"' in storefront.text
+            assert (
+                f'<link rel="canonical" href="https://spareparts-ye.online/store/{slug}" />'
+                in storefront.text
+            )
+            assert '<meta name="description" content="' in storefront.text
             assert (
                 'id="faviconLink" rel="icon" type="image/webp" href="/static/logo.webp"'
                 in storefront.text
@@ -80,8 +90,95 @@ async def test_b3_storefront_and_robots_routes_render_tenant_branding() -> None:
             assert robots.status_code == 200
             assert robots.headers["content-type"].startswith("text/plain")
             assert "Allow: /store/" in robots.text
+            assert "Disallow: /admin" in robots.text
+            assert "Disallow: /app" in robots.text
             assert "Disallow: /api/v1/orders" in robots.text
-            assert "Sitemap: https://store.example/sitemap.xml" in robots.text
+            assert "Sitemap: https://spareparts-ye.online/sitemap.xml" in robots.text
+    finally:
+        await _remove_tenant(slug)
+
+
+@pytest.mark.asyncio
+async def test_b5_surface_routes_and_host_resolution() -> None:
+    slug = f"b5-host-{uuid.uuid4().hex[:8]}"
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(
+            transport=transport, base_url="https://spareparts-ye.online"
+        ) as client:
+            created = await client.post(
+                "/api/v1/tenants",
+                headers={"X-API-Key": TEST_ADMIN_TOKEN},
+                json={"slug": slug, "name": "B5 Host Test"},
+            )
+            assert created.status_code == 201
+            public_tenants = await client.get("/api/v1/public/tenants")
+            assert public_tenants.status_code == 200
+            public_tenant = next(row for row in public_tenants.json() if row["tenant_slug"] == slug)
+            assert "usage" not in public_tenant
+            assert "billing_status" not in public_tenant
+            private_tenants = await client.get("/api/v1/tenants")
+            assert private_tenants.status_code == 401
+
+            landing = await client.get("/")
+            assert landing.status_code == 200
+            assert 'data-surface="landing"' in landing.text
+
+            storefront = await client.get(f"/store/{slug}")
+            assert storefront.status_code == 200
+            assert 'data-surface="storefront"' in storefront.text
+
+            workspace = await client.get("/app")
+            assert workspace.status_code == 200
+            assert 'data-surface="workspace"' in workspace.text
+
+            tenant_workspace = await client.get(f"/app/{slug}")
+            assert tenant_workspace.status_code == 200
+            assert 'data-surface="workspace"' in tenant_workspace.text
+            assert f'data-initial-tenant="{slug}"' in tenant_workspace.text
+
+            admin = await client.get("/admin")
+            assert admin.status_code == 200
+            assert 'data-surface="admin"' in admin.text
+            admin_auth = await client.get(
+                "/api/v1/auth/verify?require_admin=true",
+                headers={"X-Admin-Token": TEST_ADMIN_TOKEN},
+            )
+            assert admin_auth.status_code == 200
+            assert admin_auth.json()["is_admin"] is True
+
+            admin_subdomain = await client.get(
+                "/", headers={"host": "adminportal.spareparts-ye.online"}
+            )
+            assert admin_subdomain.status_code == 200
+            assert 'data-surface="admin"' in admin_subdomain.text
+
+            tenant_subdomain = await client.get(
+                "/", headers={"host": f"{slug}.spareparts-ye.online"}
+            )
+            assert tenant_subdomain.status_code == 200
+            assert 'data-surface="storefront"' in tenant_subdomain.text
+            assert f'data-initial-tenant="{slug}"' in tenant_subdomain.text
+
+            tenant_workspace_subdomain = await client.get(
+                "/app", headers={"host": f"{slug}.spareparts-ye.online"}
+            )
+            assert tenant_workspace_subdomain.status_code == 200
+            assert 'data-surface="workspace"' in tenant_workspace_subdomain.text
+            assert f'data-initial-tenant="{slug}"' in tenant_workspace_subdomain.text
+            unknown_workspace_subdomain = await client.get(
+                "/app", headers={"host": "unknown-b5-store.spareparts-ye.online"}
+            )
+            assert unknown_workspace_subdomain.status_code == 404
+
+            redirect = await client.get("/?tenant=" + slug, follow_redirects=False)
+            assert redirect.status_code == 302
+            assert redirect.headers["location"] == f"/store/{slug}"
+
+            sitemap = await client.get("/sitemap.xml")
+            assert sitemap.status_code == 200
+            assert "https://spareparts-ye.online/" in sitemap.text
+            assert f"https://spareparts-ye.online/store/{slug}" in sitemap.text
     finally:
         await _remove_tenant(slug)
 
