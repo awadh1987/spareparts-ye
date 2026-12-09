@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.accounting import post_payment_journal
 from app.governance_audit import write_governance_audit
 from app.inventory import quantity_in_base_units
 from app.main import (
@@ -933,7 +934,8 @@ async def _order_for_payment(
             await db.execute(
                 text(
                     f"""
-                    SELECT id, order_number, currency, total_amount, status::text AS status
+                    SELECT id, order_number, currency, total_amount, customer_phone,
+                           status::text AS status
                     FROM orders WHERE id::text = :order_id AND tenant_id = :tenant_id
                     {lock_clause}
                     """
@@ -1296,7 +1298,7 @@ async def settle_payment(
             await db.execute(
                 text(
                     """
-                    SELECT id, order_id, kind, amount, currency, status, transaction_ref
+                    SELECT id, order_id, kind, amount, currency, payment_method, status, transaction_ref
                     FROM payment_transactions
                     WHERE id = :payment_id AND tenant_id = :tenant_id
                     FOR UPDATE
@@ -1349,6 +1351,18 @@ async def settle_payment(
         event_type="settled",
         actor=auth.role,
         notes=notes,
+    )
+    await post_payment_journal(
+        db,
+        tenant_id=tenant["id"],
+        payment_id=parsed_id,
+        amount=Decimal(str(payment["amount"])),
+        currency=str(payment["currency"]),
+        payment_method=str(payment["payment_method"]),
+        actor=auth.role,
+        counterparty_ref=str(order["customer_phone"])
+        if order and order["customer_phone"]
+        else None,
     )
     await write_governance_audit(
         db,
@@ -1484,6 +1498,24 @@ async def refund_payment(
         event_type="refund",
         actor=auth.role,
         notes=notes,
+    )
+    refund_order = None
+    if original["order_id"] is not None:
+        refund_order = await _order_for_payment(db, tenant["id"], str(original["order_id"]))
+    await post_payment_journal(
+        db,
+        tenant_id=tenant["id"],
+        payment_id=refund_id,
+        amount=amount,
+        currency=str(original["currency"]),
+        payment_method=str(original["payment_method"]),
+        actor=auth.role,
+        refund=True,
+        counterparty_ref=(
+            str(refund_order["customer_phone"])
+            if refund_order and refund_order["customer_phone"]
+            else None
+        ),
     )
     await write_governance_audit(
         db,

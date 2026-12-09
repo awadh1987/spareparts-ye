@@ -527,6 +527,9 @@
     body[data-surface="portal"] #marketplaceToggleLabel,
     body[data-surface="portal"] #marketplaceTenantFilter,
     body[data-surface="portal"] #viewModeBar { display: none !important; }
+    body:not([data-surface="portal"]) #portalRfqPanel { display: none !important; }
+    body:not([data-surface="workspace"]) #workspaceDocumentActions,
+    body:not([data-surface="workspace"]) .workspace-document-actions { display: none !important; }
     body[data-surface="landing"] #sec-portal .portal-grid,
     body[data-surface="storefront"] #sec-portal .portal-grid,
     body[data-surface="workspace"] #sec-portal .portal-grid { grid-template-columns: 1fr; }
@@ -1013,6 +1016,26 @@
           <div id="cartCheckoutFeedback" class="meta"></div>
         </div>
 
+        <div class="panel" id="portalRfqPanel">
+          <strong data-i18n="rfq.title">طلب عرض سعر لقطعة غير مدرجة</strong>
+          <input id="rfqPartName" dir="auto" type="text" maxlength="220" required placeholder="اسم القطعة المطلوبة" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.partName" />
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+            <input id="rfqSku" dir="ltr" type="text" maxlength="64" placeholder="SKU" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.sku" />
+            <input id="rfqOem" dir="ltr" type="text" maxlength="96" placeholder="OEM / interchange" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.oem" />
+          </div>
+          <input id="rfqKva" dir="ltr" type="number" min="0.01" step="0.01" placeholder="Generator kVA (optional)" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.kva" />
+          <input id="rfqQuantity" dir="ltr" type="number" min="0.001" step="0.001" value="1" placeholder="Quantity" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.quantity" required />
+          <textarea id="rfqNotes" dir="auto" rows="2" maxlength="2000" placeholder="VIN، الطراز أو ملاحظات التوريد" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.notes"></textarea>
+          <button type="button" class="primary" id="submitRfqBtn" data-i18n="rfq.submit">إرسال طلب عرض السعر</button>
+          <div id="rfqFeedback" class="meta" role="status" aria-live="polite"></div>
+          <div class="row-actions">
+            <input id="rfqLookupId" dir="ltr" type="text" maxlength="36" placeholder="RFQ ID" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.lookupId" />
+            <input id="rfqAccessToken" dir="ltr" type="password" maxlength="256" placeholder="RFQ access token" data-i18n-attr="placeholder" data-i18n-placeholder="rfq.token" />
+            <button type="button" id="lookupRfqBtn" data-i18n="rfq.lookup">Check quote status</button>
+          </div>
+          <div id="rfqStatusResult" class="meta" role="status"></div>
+        </div>
+
         <div id="publicVerifyPanel" class="panel">
           <strong data-i18n="orders.verifyTitle">متابعة طلبك</strong>
           <div style="display:flex; gap:6px;">
@@ -1021,6 +1044,7 @@
           </div>
           <input id="portalAccessTokenInput" type="password" autocomplete="off" placeholder="رمز الوصول الآمن للطلب" data-i18n-attr="placeholder" data-i18n-placeholder="portal.token" />
           <div id="verifyOrderResult" class="meta"></div>
+          <button type="button" id="printPortalOrderBtn" data-i18n="documents.printOrder">Print order summary</button>
           <div id="portalPaymentForm" class="panel hidden">
             <strong data-i18n="payments.portal.title">Submit an order payment</strong>
             <input id="portalPaymentAmount" type="number" min="0.01" step="0.01" placeholder="Amount" data-i18n-attr="placeholder" data-i18n-placeholder="payments.amount" />
@@ -1070,6 +1094,25 @@
           </select>
           <div id="orderDetailBox" class="order-detail-box">
             <span class="meta" data-i18n="orders.noSelection">اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز.</span>
+          </div>
+          <div id="workspaceDocumentActions" class="row-actions workspace-document-actions">
+            <select id="documentExportFormat" aria-label="Export format">
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+            </select>
+            <button type="button" id="printOrderSummaryBtn" data-i18n="documents.printOrder">Print order summary</button>
+            <button type="button" id="printDispatchBtn" data-i18n="documents.printDispatch">Print dispatch notes</button>
+            <button type="button" id="exportOrderCsvBtn" data-i18n="documents.exportOrder">Export invoice</button>
+            <button type="button" id="exportDispatchCsvBtn" data-i18n="documents.exportDispatch">Export dispatch notes</button>
+            <button type="button" id="exportLedgerCsvBtn" data-i18n="documents.exportLedger">Export ledger &amp; audit</button>
+          </div>
+          <div class="row-actions workspace-document-actions">
+            <input id="documentCounterpartyRef" dir="ltr" type="text" maxlength="120" placeholder="Client phone / account reference" data-i18n-attr="placeholder" data-i18n-placeholder="documents.clientRef" />
+            <button type="button" id="printClientStatementBtn" data-i18n="documents.printStatement">Print client statement</button>
+            <button type="button" id="exportClientStatementBtn" data-i18n="documents.exportStatement">Export client statement</button>
+          </div>
+          <div class="row-actions workspace-document-actions">
+            <button type="button" id="printLedgerBtn" data-i18n="documents.printLedger">Print ledger &amp; audit summary</button>
           </div>
           <div class="row-actions">
             <select id="orderStatusSelect" aria-label="حالة الطلب" data-i18n-attr="aria-label" data-i18n-aria-label="orders.orderStatus" style="flex:1;">
@@ -1488,6 +1531,26 @@
       "payments.portal.title": "Submit an order payment",
       "payments.portal.submit": "Submit payment for review",
       "payments.portal.history": "Order payment history",
+      "rfq.title": "Request a quote for a part",
+      "rfq.partName": "Requested part name",
+      "rfq.sku": "SKU (optional)",
+      "rfq.oem": "OEM / interchange number",
+      "rfq.kva": "Generator kVA (optional)",
+      "rfq.quantity": "Requested quantity",
+      "rfq.notes": "VIN, model or sourcing notes",
+      "rfq.submit": "Submit quote request",
+      "rfq.lookupId": "RFQ ID",
+      "rfq.token": "RFQ access token",
+      "rfq.lookup": "Check quote status",
+      "documents.printOrder": "Print order summary",
+      "documents.printDispatch": "Print dispatch notes",
+      "documents.exportOrder": "Export invoice",
+      "documents.exportDispatch": "Export dispatch notes",
+      "documents.exportLedger": "Export ledger & audit",
+      "documents.clientRef": "Client phone / account reference",
+      "documents.printStatement": "Print client statement",
+      "documents.exportStatement": "Export client statement",
+      "documents.printLedger": "Print ledger & audit summary",
       "surface.platform.subtitle": "Spare Parts Marketplace Platform",
       "surface.badge.landing": "MARKETPLACE",
       "surface.badge.marketplace": "SPMP MARKETPLACE",
@@ -4088,6 +4151,321 @@
         </div>
       `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد دفعات مسجلة." : "No payments recorded."}</div>`;
     }
+
+    async function submitRfq() {
+      const feedback = document.getElementById("rfqFeedback");
+      const slug = initialTenantSlug || tenantSelect.value;
+      if (!slug) {
+        feedback.textContent = currentLang === "ar" ? "تعذر تحديد المتجر." : "Could not identify this store.";
+        return;
+      }
+      const partName = document.getElementById("rfqPartName").value.trim();
+      if (partName.length < 2) {
+        feedback.textContent = currentLang === "ar" ? "أدخل اسم القطعة المطلوبة." : "Enter the requested part name.";
+        return;
+      }
+      const payload = {
+        part_name: partName,
+        requested_qty: document.getElementById("rfqQuantity").value || "1",
+        requested_sku: document.getElementById("rfqSku").value.trim() || null,
+        requested_oem: document.getElementById("rfqOem").value.trim() || null,
+        generator_kva: document.getElementById("rfqKva").value || null,
+        notes: document.getElementById("rfqNotes").value.trim() || null,
+        customer_name: document.getElementById("cartCustomerName").value.trim() || null,
+        customer_phone: document.getElementById("cartCustomerPhone").value.trim() || null,
+      };
+      const button = document.getElementById("submitRfqBtn");
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/v1/public/tenants/${encodeURIComponent(slug)}/rfq`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || "RFQ submission failed");
+        document.getElementById("rfqLookupId").value = result.id;
+        document.getElementById("rfqAccessToken").value = result.access_token || "";
+        document.getElementById("rfqStatusResult").innerHTML =
+          `${escapeHtml(result.request_number)} · ${escapeHtml(result.status)} · ` +
+          `<bdi dir="ltr">${escapeHtml(result.access_token || "")}</bdi>`;
+        feedback.textContent = currentLang === "ar"
+          ? "تم إرسال طلب عرض السعر. احتفظ برمز الوصول لمتابعة الحالة."
+          : "Quote request submitted. Keep the access token to check its status.";
+      } catch (error) {
+        feedback.textContent = error.message || (currentLang === "ar" ? "تعذر إرسال الطلب." : "Could not submit the request.");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function lookupRfq() {
+      const resultBox = document.getElementById("rfqStatusResult");
+      const slug = initialTenantSlug || tenantSelect.value;
+      const id = document.getElementById("rfqLookupId").value.trim();
+      const token = document.getElementById("rfqAccessToken").value.trim();
+      if (!slug || !id || !token) {
+        resultBox.textContent = currentLang === "ar"
+          ? "أدخل رقم طلب عرض السعر ورمز الوصول."
+          : "Enter the RFQ ID and access token.";
+        return;
+      }
+      const response = await fetch(
+        `/api/v1/public/tenants/${encodeURIComponent(slug)}/rfq/${encodeURIComponent(id)}`,
+        { headers: { "X-RFQ-Access-Token": token } },
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        resultBox.textContent = currentLang === "ar" ? "تعذر العثور على طلب عرض السعر." : "RFQ could not be found.";
+        return;
+      }
+      resultBox.innerHTML =
+        `<bdi dir="ltr">${escapeHtml(data.request_number)}</bdi> · ${escapeHtml(data.status)}` +
+        (data.quote_amount ? `<br><bdi dir="ltr">${escapeHtml(data.quote_amount)} ${escapeHtml(data.quote_currency || "")}</bdi>` : "") +
+        (data.quote_notes ? `<br>${escapeHtml(data.quote_notes)}` : "");
+    }
+
+    async function downloadDocument(path, filename) {
+      const format = document.getElementById("documentExportFormat").value;
+      const response = await fetch(`${path}${path.includes("?") ? "&" : "?"}format=${encodeURIComponent(format)}`, {
+        headers: authHeaders(),
+      });
+      if (!response.ok) {
+        const message = response.status === 401
+          ? (currentLang === "ar" ? "انتهت صلاحية الجلسة أو رمز الدخول غير صالح." : "Session expired or token is invalid.")
+          : (currentLang === "ar" ? "تعذر تصدير المستند." : "Could not export the document.");
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${filename}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function printTableWindow(printWindow, title, columns, rows) {
+      const ltrFields = new Set([
+        "account_code", "amount", "created_at", "credit", "currency", "debit", "delta_on_hand",
+        "entry_date", "entry_id", "entry_number", "line_total", "movement_id", "oem_part_number",
+        "order_id", "order_number", "quantity", "reference", "sku", "source_id", "unit_price",
+      ]);
+      const tableRows = rows.map((row) => `<tr>${columns.map(({ key }) => {
+        const value = row[key] == null ? "" : String(row[key]);
+        const cell = escapeHtml(value);
+        return `<td>${ltrFields.has(key) ? `<bdi dir="ltr">${cell}</bdi>` : cell}</td>`;
+      }).join("")}</tr>`).join("");
+      const direction = currentLang === "ar" ? "rtl" : "ltr";
+      const heading = escapeHtml(title);
+      printWindow.document.write(`<!doctype html><html lang="${currentLang}" dir="${direction}"><meta charset="utf-8">
+        <title>${heading}</title><style>body{font:14px Arial,sans-serif;margin:28px;color:#17221e}
+        h1{font-size:21px}table{width:100%;border-collapse:collapse;margin-top:18px}
+        th,td{border:1px solid #aeb8b3;padding:7px;text-align:start}th{background:#edf2f0}
+        @media print{body{margin:12mm}}</style><body><h1>${heading} · SPMP</h1><table><thead><tr>
+        ${columns.map(({ label }) => `<th>${escapeHtml(label)}</th>`).join("")}</tr></thead>
+        <tbody>${tableRows || `<tr><td colspan="${columns.length}">${currentLang === "ar" ? "لا توجد بيانات." : "No records."}</td></tr>`}</tbody>
+        </table></body></html>`);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.print();
+    }
+
+    async function printJsonDocument(path, title, columns, selectRows) {
+      const printWindow = window.open("", "_blank");
+      if (!printWindow) {
+        showToast(currentLang === "ar" ? "اسمح بالنوافذ المنبثقة للطباعة." : "Allow pop-ups to print.", "warning");
+        return;
+      }
+      try {
+        const response = await fetch(`${path}${path.includes("?") ? "&" : "?"}format=json`, {
+          headers: authHeaders(),
+        });
+        if (!response.ok) throw new Error(currentLang === "ar" ? "تعذر تحميل بيانات المستند." : "Could not load document data.");
+        const data = await response.json();
+        printTableWindow(printWindow, title, columns, selectRows(data));
+      } catch (error) {
+        printWindow.close();
+        showToast(error.message || "Could not print document", "error");
+      }
+    }
+
+    async function printOrderSummary() {
+      const orderId = orderSelect.value;
+      if (!orderId) {
+        showToast(currentLang === "ar" ? "اختر طلباً أولاً." : "Select an order first.", "warning");
+        return;
+      }
+      const printWindow = window.open("", "_blank");
+      if (!printWindow) {
+        showToast(currentLang === "ar" ? "اسمح بالنوافذ المنبثقة للطباعة." : "Allow pop-ups to print.", "warning");
+        return;
+      }
+      try {
+        const response = await fetch(`/api/v1/documents/orders/${encodeURIComponent(orderId)}?format=json`, {
+          headers: authHeaders(),
+        });
+        if (!response.ok) throw new Error(currentLang === "ar" ? "تعذر تحميل ملخص الطلب." : "Could not load the order summary.");
+        const documentData = await response.json();
+        const order = documentData.order;
+        const rows = documentData.items.map((item) => `
+          <tr><td><bdi dir="ltr">${escapeHtml(item.sku)}</bdi></td>
+          <td><bdi dir="ltr">${escapeHtml(item.oem_part_number)}</bdi></td>
+          <td>${escapeHtml(item.part_name)}</td><td><bdi dir="ltr">${escapeHtml(item.quantity)}</bdi></td>
+          <td><bdi dir="ltr">${escapeHtml(item.line_total)} ${escapeHtml(order.currency)}</bdi></td></tr>
+        `).join("");
+        const direction = currentLang === "ar" ? "rtl" : "ltr";
+        const title = currentLang === "ar" ? "ملخص الطلب / الفاتورة" : "Order summary / invoice";
+        printWindow.document.write(`<!doctype html><html lang="${currentLang}" dir="${direction}"><meta charset="utf-8"><title>${title}</title>
+          <style>body{font:15px Arial,sans-serif;margin:32px;color:#17221e}h1{font-size:22px}
+          table{width:100%;border-collapse:collapse;margin-top:22px}th,td{border:1px solid #aeb8b3;padding:8px;text-align:start}
+          .total{font-weight:bold;margin-top:18px}@media print{body{margin:12mm}}</style>
+          <body><h1>${title} · SPMP</h1><p>${escapeHtml(order.order_number)} · ${escapeHtml(order.status)}</p>
+          <p>${escapeHtml(order.customer_name || "")} · <bdi dir="ltr">${escapeHtml(order.customer_phone || "")}</bdi></p>
+          <table><thead><tr><th>SKU</th><th>OEM</th><th>${currentLang === "ar" ? "القطعة" : "Part"}</th>
+          <th>${currentLang === "ar" ? "الكمية" : "Qty"}</th><th>${currentLang === "ar" ? "الإجمالي" : "Total"}</th></tr></thead>
+          <tbody>${rows}</tbody></table><p class="total">${currentLang === "ar" ? "المجموع" : "Total"}:
+          <bdi dir="ltr">${escapeHtml(order.total_amount)} ${escapeHtml(order.currency)}</bdi></p></body></html>`);
+        printWindow.document.close();
+        printWindow.focus();
+        printWindow.print();
+      } catch (error) {
+        printWindow.close();
+        showToast(error.message || "Could not print order", "error");
+      }
+    }
+
+    document.getElementById("submitRfqBtn").addEventListener("click", submitRfq);
+    document.getElementById("lookupRfqBtn").addEventListener("click", lookupRfq);
+    document.getElementById("printOrderSummaryBtn").addEventListener("click", printOrderSummary);
+    document.getElementById("printPortalOrderBtn").addEventListener("click", async () => {
+      if (!publicOrderId || !(initialTenantSlug || tenantSelect.value)) {
+        showToast(currentLang === "ar" ? "تحقق من الطلب برمز الوصول أولاً." : "Verify the order with its access token first.", "warning");
+        return;
+      }
+      const printWindow = window.open("", "_blank");
+      if (!printWindow) {
+        showToast(currentLang === "ar" ? "اسمح بالنوافذ المنبثقة للطباعة." : "Allow pop-ups to print.", "warning");
+        return;
+      }
+      try {
+        const slug = initialTenantSlug || tenantSelect.value;
+        const response = await fetch(
+          `/api/v1/public/tenants/${encodeURIComponent(slug)}/orders/${encodeURIComponent(publicOrderId)}/documents/summary`,
+          { headers: portalHeaders() },
+        );
+        if (!response.ok) throw new Error(currentLang === "ar" ? "تعذر تحميل ملخص الطلب." : "Could not load the order summary.");
+        const summary = await response.json();
+        const currency = summary.order.currency;
+        const columns = [
+          { key: "sku", label: "SKU" },
+          { key: "oem_part_number", label: "OEM" },
+          { key: "part_name", label: currentLang === "ar" ? "القطعة" : "Part" },
+          { key: "quantity", label: currentLang === "ar" ? "الكمية" : "Qty" },
+          { key: "line_total", label: currentLang === "ar" ? "الإجمالي" : "Total" },
+        ];
+        const rows = summary.items.map((item) => ({
+          ...item,
+          line_total: `${item.line_total} ${currency}`,
+        }));
+        printTableWindow(printWindow, currentLang === "ar" ? "ملخص الطلب" : "Order summary", columns, rows);
+      } catch (error) {
+        printWindow.close();
+        showToast(error.message || "Could not print order", "error");
+      }
+    });
+    document.getElementById("printDispatchBtn").addEventListener("click", () => {
+      const orderId = orderSelect.value;
+      const path = `/api/v1/documents/dispatch-notes${orderId ? `?order_id=${encodeURIComponent(orderId)}` : ""}`;
+      printJsonDocument(path, currentLang === "ar" ? "إذن التسليم والصرف" : "Delivery / dispatch notes", [
+        { key: "order_number", label: currentLang === "ar" ? "رقم الطلب" : "Order" },
+        { key: "sku", label: "SKU" },
+        { key: "oem_part_number", label: "OEM" },
+        { key: "part_name", label: currentLang === "ar" ? "القطعة" : "Part" },
+        { key: "delta_on_hand", label: currentLang === "ar" ? "الكمية المصروفة" : "Qty dispatched" },
+        { key: "reference", label: currentLang === "ar" ? "المرجع" : "Reference" },
+        { key: "created_at", label: currentLang === "ar" ? "التاريخ" : "Date" },
+      ], (data) => data.dispatch_notes || []);
+    });
+    document.getElementById("printClientStatementBtn").addEventListener("click", () => {
+      const ref = document.getElementById("documentCounterpartyRef").value.trim();
+      if (!ref) {
+        showToast(currentLang === "ar" ? "أدخل رقم العميل أو مرجعه." : "Enter a client phone or account reference.", "warning");
+        return;
+      }
+      printJsonDocument(`/api/v1/accounting/clients/${encodeURIComponent(ref)}/statement`,
+        currentLang === "ar" ? "كشف حساب العميل" : "Client statement", [
+          { key: "entry_date", label: currentLang === "ar" ? "التاريخ" : "Date" },
+          { key: "entry_number", label: currentLang === "ar" ? "رقم القيد" : "Entry" },
+          { key: "description", label: currentLang === "ar" ? "الوصف" : "Description" },
+          { key: "account_code", label: currentLang === "ar" ? "الحساب" : "Account" },
+          { key: "debit", label: currentLang === "ar" ? "مدين" : "Debit" },
+          { key: "credit", label: currentLang === "ar" ? "دائن" : "Credit" },
+        ], (data) => data.entries || []);
+    });
+    document.getElementById("printLedgerBtn").addEventListener("click", () => {
+      printJsonDocument("/api/v1/documents/ledger-audit",
+        currentLang === "ar" ? "ملخص دفتر الأستاذ وسجل التدقيق" : "Ledger & audit summary", [
+          { key: "record_type", label: currentLang === "ar" ? "النوع" : "Type" },
+          { key: "date", label: currentLang === "ar" ? "التاريخ" : "Date" },
+          { key: "reference", label: currentLang === "ar" ? "المرجع" : "Reference" },
+          { key: "description", label: currentLang === "ar" ? "الوصف / الإجراء" : "Description / action" },
+          { key: "account_code", label: currentLang === "ar" ? "الحساب" : "Account" },
+          { key: "debit", label: currentLang === "ar" ? "مدين" : "Debit" },
+          { key: "credit", label: currentLang === "ar" ? "دائن" : "Credit" },
+          { key: "actor", label: currentLang === "ar" ? "المنفذ" : "Actor" },
+        ], (data) => [
+          ...(data.journal_lines || []).map((row) => ({
+            record_type: "journal",
+            date: row.entry_date,
+            reference: row.entry_number,
+            description: row.description,
+            account_code: row.account_code,
+            debit: `${row.debit} ${row.currency}`,
+            credit: `${row.credit} ${row.currency}`,
+            actor: row.posted_by,
+          })),
+          ...(data.audit_entries || []).map((row) => ({
+            record_type: "audit",
+            date: row.created_at,
+            reference: row.entity_id,
+            description: `${row.entity_type}: ${row.action}${row.notes ? ` · ${row.notes}` : ""}`,
+            account_code: "",
+            debit: "",
+            credit: "",
+            actor: row.actor,
+          })),
+        ]);
+    });
+    document.getElementById("exportOrderCsvBtn").addEventListener("click", async () => {
+      if (!orderSelect.value) {
+        showToast(currentLang === "ar" ? "اختر طلباً أولاً." : "Select an order first.", "warning");
+        return;
+      }
+      try {
+        await downloadDocument(`/api/v1/documents/orders/${encodeURIComponent(orderSelect.value)}`, "order-invoice");
+      } catch (error) { showToast(error.message, "error"); }
+    });
+    document.getElementById("exportDispatchCsvBtn").addEventListener("click", async () => {
+      try {
+        const orderQuery = orderSelect.value ? `?order_id=${encodeURIComponent(orderSelect.value)}` : "";
+        await downloadDocument(`/api/v1/documents/dispatch-notes${orderQuery}`, "dispatch-notes");
+      } catch (error) { showToast(error.message, "error"); }
+    });
+    document.getElementById("exportLedgerCsvBtn").addEventListener("click", async () => {
+      try { await downloadDocument("/api/v1/documents/ledger-audit", "ledger-audit"); }
+      catch (error) { showToast(error.message, "error"); }
+    });
+    document.getElementById("exportClientStatementBtn").addEventListener("click", async () => {
+      const ref = document.getElementById("documentCounterpartyRef").value.trim();
+      if (!ref) {
+        showToast(currentLang === "ar" ? "أدخل رقم العميل أو مرجعه." : "Enter a client phone or account reference.", "warning");
+        return;
+      }
+      try {
+        await downloadDocument(`/api/v1/accounting/clients/${encodeURIComponent(ref)}/statement`, "client-statement");
+      } catch (error) { showToast(error.message, "error"); }
+    });
 
     document.getElementById("clearCartBtn").addEventListener("click", clearCart);
 

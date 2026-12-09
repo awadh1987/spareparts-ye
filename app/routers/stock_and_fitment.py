@@ -727,13 +727,35 @@ async def search_by_fitment_or_cross_ref(
           AND (
               p.oem_part_number ILIKE :ref
               OR p.sku ILIKE :ref
+              OR (
+                  :normalized_ref <> ''
+                  AND regexp_replace(lower(p.oem_part_number), '[[:space:].-]', '', 'g')
+                      LIKE :normalized_ref
+              )
+              OR (
+                  :normalized_ref <> ''
+                  AND regexp_replace(lower(p.sku), '[[:space:].-]', '', 'g') LIKE :normalized_ref
+              )
               OR EXISTS (
                   SELECT 1 FROM part_cross_references cr
-                  WHERE cr.part_id = p.id AND cr.reference_number ILIKE :ref
+                  WHERE cr.part_id = p.id AND (
+                    cr.reference_number ILIKE :ref
+                    OR (
+                      :normalized_ref <> ''
+                      AND regexp_replace(lower(cr.reference_number), '[[:space:].-]', '', 'g')
+                          LIKE :normalized_ref
+                    )
+                  )
               )
           )
         """
         params["ref"] = f"%{ref.strip()}%"
+        normalized_ref = "".join(
+            character
+            for character in ref.lower()
+            if not character.isspace() and character not in ".-"
+        )
+        params["normalized_ref"] = f"%{normalized_ref}%" if normalized_ref else ""
 
     sql += " ORDER BY p.sku ASC, t.slug ASC LIMIT 100"
     rows = (await db.execute(text(sql), params)).mappings().all()

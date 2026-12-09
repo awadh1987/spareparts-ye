@@ -704,11 +704,25 @@ async def list_parts(
           AND (
               p.sku ILIKE :pattern
               OR p.oem_part_number ILIKE :pattern
+              OR (
+                :normalized_pattern <> ''
+                AND regexp_replace(lower(p.sku), '[[:space:].-]', '', 'g') LIKE :normalized_pattern
+              )
+              OR (
+                :normalized_pattern <> ''
+                AND regexp_replace(lower(p.oem_part_number), '[[:space:].-]', '', 'g') LIKE :normalized_pattern
+              )
               OR COALESCE(p.brand, '') ILIKE :pattern
               OR p.name ILIKE :pattern
               OR EXISTS (
                   SELECT 1 FROM part_cross_references cr
-                  WHERE cr.part_id = p.id AND cr.reference_number ILIKE :pattern
+                  WHERE cr.part_id = p.id AND (
+                    cr.reference_number ILIKE :pattern
+                    OR (
+                      :normalized_pattern <> ''
+                      AND regexp_replace(lower(cr.reference_number), '[[:space:].-]', '', 'g') LIKE :normalized_pattern
+                    )
+                  )
               )
               OR EXISTS (
                   SELECT 1 FROM part_fitments f
@@ -718,6 +732,12 @@ async def list_parts(
           )
         """
         params["pattern"] = f"%{q.strip()}%"
+        normalized_query = "".join(
+            character
+            for character in q.lower()
+            if not character.isspace() and character not in ".-"
+        )
+        params["normalized_pattern"] = f"%{normalized_query}%"
 
     sql += """
         ORDER BY p.updated_at DESC
@@ -738,6 +758,7 @@ async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
 
 
 from app.routers import (  # noqa: E402
+    accounting_and_rfq,
     erp_and_marketplace,
     governance,
     inventory_payments,
@@ -758,3 +779,4 @@ app.include_router(saas_admin.router)
 app.include_router(governance.router)
 app.include_router(notifications.router)
 app.include_router(inventory_payments.router)
+app.include_router(accounting_and_rfq.router)
