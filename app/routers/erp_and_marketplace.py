@@ -29,6 +29,13 @@ from app.routers.orders_and_threads import MAX_MONEY_AMOUNT, ThreadMessageOut
 router = APIRouter(prefix="/api/v1", tags=["erp-and-marketplace"])
 
 ALLOWED_ORDER_STATUSES = {"draft", "submitted", "confirmed", "fulfilled", "cancelled"}
+ALLOWED_ORDER_TRANSITIONS: dict[str, set[str]] = {
+    "draft": {"confirmed", "cancelled"},
+    "submitted": {"confirmed", "cancelled"},
+    "confirmed": {"fulfilled", "cancelled"},
+    "fulfilled": set(),
+    "cancelled": set(),
+}
 
 
 class WarehouseCreateIn(BaseModel):
@@ -478,145 +485,360 @@ async def transition_order_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
 
     prev_status = order_row["current_status"]
-    reserved_wh_id: uuid.UUID | None = order_row["reserved_warehouse_id"]
-
-    if prev_status != next_status:
-        items = (
-            (
-                await db.execute(
-                    text("SELECT part_id, quantity FROM order_items WHERE order_id = :oid"),
-                    {"oid": order_row["id"]},
-                )
-            )
-            .mappings()
-            .all()
+    if prev_status == next_status:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order is already in '{prev_status}' status",
+        )
+    if next_status not in ALLOWED_ORDER_TRANSITIONS.get(prev_status, set()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Invalid order status transition from '{prev_status}' to '{next_status}'",
         )
 
-        for item in items:
-            qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
-            stock = (
+    explicit_wh_id: uuid.UUID | None = order_row["reserved_warehouse_id"]
+    reserved_wh_id: uuid.UUID | None = explicit_wh_id
+
+    items = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT part_id, quantity
+                    FROM order_items
+                    WHERE order_id = :oid
+                    ORDER BY part_id ASC, id ASC
+                    """
+                ),
+                {"oid": order_row["id"]},
+            )
+        )
+        .mappings()
+        .all()
+    )
+
+    if next_status == "confirmed" and prev_status in {"draft", "submitted"}:
+        single_wh_candidate: uuid.UUID | None = explicit_wh_id
+        if single_wh_candidate is None and items:
+            distinct_parts = len({item["part_id"] for item in items})
+            cand_row = (
                 (
                     await db.execute(
                         text(
                             """
-                        SELECT id, warehouse_id, qty_on_hand, qty_reserved
-                        FROM warehouse_stock
-                        WHERE tenant_id = :tid AND part_id = :pid
-                        ORDER BY
-                            CASE WHEN warehouse_id = :pref_wh THEN 0 ELSE 1 END,
-                            (qty_on_hand - qty_reserved) DESC,
-                            qty_on_hand DESC
-                        LIMIT 1
-                        FOR UPDATE
-                        """
+                            SELECT w.id
+                            FROM warehouses w
+                            JOIN order_items oi ON oi.order_id = :oid
+                            JOIN warehouse_stock s
+                              ON s.warehouse_id = w.id
+                             AND s.part_id = oi.part_id
+                             AND s.tenant_id = :tid
+                            WHERE w.tenant_id = :tid
+                              AND w.is_active = TRUE
+                              AND (s.qty_on_hand - s.qty_reserved) >= oi.quantity
+                            GROUP BY w.id, w.code
+                            HAVING COUNT(DISTINCT oi.part_id) = :distinct_parts
+                            ORDER BY SUM(s.qty_on_hand - s.qty_reserved) DESC, w.code ASC, w.id ASC
+                            LIMIT 1
+                            """
                         ),
                         {
+                            "oid": order_row["id"],
                             "tid": order_row["tenant_id"],
-                            "pid": item["part_id"],
-                            "pref_wh": reserved_wh_id,
+                            "distinct_parts": distinct_parts,
                         },
                     )
                 )
                 .mappings()
                 .first()
             )
+            if cand_row:
+                single_wh_candidate = cand_row["id"]
 
-            if next_status == "confirmed" and prev_status in {"draft", "submitted"}:
-                if (
-                    not stock
-                    or (Decimal(str(stock["qty_on_hand"])) - Decimal(str(stock["qty_reserved"])))
-                    < qty
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Insufficient available stock to confirm order",
+        for item in items:
+            qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
+            if explicit_wh_id is not None:
+                stock = (
+                    (
+                        await db.execute(
+                            text(
+                                """
+                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                                FROM warehouse_stock s
+                                JOIN warehouses w ON w.id = s.warehouse_id
+                                WHERE s.tenant_id = :tid
+                                  AND s.warehouse_id = :wid
+                                  AND s.part_id = :pid
+                                  AND w.is_active = TRUE
+                                FOR UPDATE OF s
+                                """
+                            ),
+                            {
+                                "tid": order_row["tenant_id"],
+                                "wid": explicit_wh_id,
+                                "pid": item["part_id"],
+                            },
+                        )
                     )
-                cur_on_hand = Decimal(str(stock["qty_on_hand"])).quantize(Decimal("0.001"))
-                new_res = (Decimal(str(stock["qty_reserved"])) + qty).quantize(Decimal("0.001"))
-                await db.execute(
-                    text(
-                        "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
-                    ),
-                    {"id": stock["id"], "res": new_res},
+                    .mappings()
+                    .first()
                 )
-                if reserved_wh_id is None:
-                    reserved_wh_id = stock["warehouse_id"]
-                await db.execute(
-                    text(
-                        """
-                        INSERT INTO stock_movements (
-                            id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+            elif single_wh_candidate is not None:
+                stock = (
+                    (
+                        await db.execute(
+                            text(
+                                """
+                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                                FROM warehouse_stock s
+                                JOIN warehouses w ON w.id = s.warehouse_id
+                                WHERE s.tenant_id = :tid
+                                  AND s.warehouse_id = :wid
+                                  AND s.part_id = :pid
+                                  AND w.is_active = TRUE
+                                FOR UPDATE OF s
+                                """
+                            ),
+                            {
+                                "tid": order_row["tenant_id"],
+                                "wid": single_wh_candidate,
+                                "pid": item["part_id"],
+                            },
                         )
-                        VALUES (
-                            :id, :tid, :wid, :pid, :oid, 'reserve',
-                            0.000, :d_res, :oh_after, :res_after, :reason
-                        )
-                        """
-                    ),
-                    {
-                        "id": uuid.uuid4(),
-                        "tid": order_row["tenant_id"],
-                        "wid": stock["warehouse_id"],
-                        "pid": item["part_id"],
-                        "oid": order_row["id"],
-                        "d_res": qty,
-                        "oh_after": cur_on_hand,
-                        "res_after": new_res,
-                        "reason": f"order_confirm:{order_row['order_number']}",
-                    },
-                )
-
-            elif next_status == "fulfilled" and prev_status in {"draft", "submitted", "confirmed"}:
-                if not stock or Decimal(str(stock["qty_on_hand"])) < qty:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Insufficient on-hand stock to fulfill order",
                     )
-                cur_res = Decimal(str(stock["qty_reserved"])).quantize(Decimal("0.001"))
-                released = min(cur_res, qty) if prev_status == "confirmed" else Decimal("0.000")
-                new_on_hand = (Decimal(str(stock["qty_on_hand"])) - qty).quantize(Decimal("0.001"))
-                new_res = max(Decimal("0.000"), cur_res - released).quantize(Decimal("0.001"))
-                await db.execute(
-                    text(
-                        """
-                        UPDATE warehouse_stock
-                        SET qty_on_hand = :oh, qty_reserved = :res, updated_at = now()
-                        WHERE id = :id
-                        """
-                    ),
-                    {"id": stock["id"], "oh": new_on_hand, "res": new_res},
+                    .mappings()
+                    .first()
                 )
-                if reserved_wh_id is None:
-                    reserved_wh_id = stock["warehouse_id"]
-                await db.execute(
-                    text(
-                        """
-                        INSERT INTO stock_movements (
-                            id, tenant_id, warehouse_id, part_id, order_id, movement_type,
-                            delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+            else:
+                stock = (
+                    (
+                        await db.execute(
+                            text(
+                                """
+                                SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                                FROM warehouse_stock s
+                                JOIN warehouses w ON w.id = s.warehouse_id
+                                WHERE s.tenant_id = :tid
+                                  AND s.part_id = :pid
+                                  AND w.is_active = TRUE
+                                ORDER BY
+                                    (s.qty_on_hand - s.qty_reserved) DESC,
+                                    w.code ASC,
+                                    w.id ASC
+                                LIMIT 1
+                                FOR UPDATE OF s
+                                """
+                            ),
+                            {"tid": order_row["tenant_id"], "pid": item["part_id"]},
                         )
-                        VALUES (
-                            :id, :tid, :wid, :pid, :oid, 'fulfill',
-                            :d_oh, :d_res, :oh_after, :res_after, :reason
-                        )
-                        """
-                    ),
-                    {
-                        "id": uuid.uuid4(),
-                        "tid": order_row["tenant_id"],
-                        "wid": stock["warehouse_id"],
-                        "pid": item["part_id"],
-                        "oid": order_row["id"],
-                        "d_oh": -qty,
-                        "d_res": -released,
-                        "oh_after": new_on_hand,
-                        "res_after": new_res,
-                        "reason": f"order_fulfill:{order_row['order_number']}",
-                    },
+                    )
+                    .mappings()
+                    .first()
                 )
 
-            elif next_status == "cancelled" and prev_status == "confirmed" and stock:
+            if (
+                not stock
+                or (Decimal(str(stock["qty_on_hand"])) - Decimal(str(stock["qty_reserved"]))) < qty
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Insufficient available stock to confirm order",
+                )
+
+            cur_on_hand = Decimal(str(stock["qty_on_hand"])).quantize(Decimal("0.001"))
+            new_res = (Decimal(str(stock["qty_reserved"])) + qty).quantize(Decimal("0.001"))
+            await db.execute(
+                text(
+                    "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
+                ),
+                {"id": stock["id"], "res": new_res},
+            )
+            if reserved_wh_id is None:
+                reserved_wh_id = stock["warehouse_id"]
+
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO stock_movements (
+                        id, tenant_id, warehouse_id, part_id, order_id, movement_type,
+                        delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                    )
+                    VALUES (
+                        :id, :tid, :wid, :pid, :oid, 'reserve',
+                        0.000, :d_res, :oh_after, :res_after, :reason
+                    )
+                    """
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tid": order_row["tenant_id"],
+                    "wid": stock["warehouse_id"],
+                    "pid": item["part_id"],
+                    "oid": order_row["id"],
+                    "d_res": qty,
+                    "oh_after": cur_on_hand,
+                    "res_after": new_res,
+                    "reason": f"order_confirm:{order_row['order_number']}",
+                },
+            )
+
+    elif next_status == "fulfilled" and prev_status == "confirmed":
+        for item in items:
+            qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
+            res_mv = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT warehouse_id
+                            FROM stock_movements
+                            WHERE order_id = :oid
+                              AND part_id = :pid
+                              AND movement_type = 'reserve'
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        {"oid": order_row["id"], "pid": item["part_id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            pref_wh = res_mv["warehouse_id"] if res_mv else reserved_wh_id
+            stock = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                            FROM warehouse_stock s
+                            JOIN warehouses w ON w.id = s.warehouse_id
+                            WHERE s.tenant_id = :tid
+                              AND s.part_id = :pid
+                            ORDER BY
+                                CASE WHEN s.warehouse_id = :pref_wh THEN 0 ELSE 1 END,
+                                s.qty_on_hand DESC,
+                                w.code ASC,
+                                w.id ASC
+                            LIMIT 1
+                            FOR UPDATE OF s
+                            """
+                        ),
+                        {
+                            "tid": order_row["tenant_id"],
+                            "pid": item["part_id"],
+                            "pref_wh": pref_wh,
+                        },
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if not stock or Decimal(str(stock["qty_on_hand"])) < qty:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Insufficient on-hand stock to fulfill order",
+                )
+
+            cur_res = Decimal(str(stock["qty_reserved"])).quantize(Decimal("0.001"))
+            released = min(cur_res, qty)
+            new_on_hand = (Decimal(str(stock["qty_on_hand"])) - qty).quantize(Decimal("0.001"))
+            new_res = max(Decimal("0.000"), cur_res - released).quantize(Decimal("0.001"))
+            await db.execute(
+                text(
+                    """
+                    UPDATE warehouse_stock
+                    SET qty_on_hand = :oh, qty_reserved = :res, updated_at = now()
+                    WHERE id = :id
+                    """
+                ),
+                {"id": stock["id"], "oh": new_on_hand, "res": new_res},
+            )
+            if reserved_wh_id is None:
+                reserved_wh_id = stock["warehouse_id"]
+
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO stock_movements (
+                        id, tenant_id, warehouse_id, part_id, order_id, movement_type,
+                        delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after, reason
+                    )
+                    VALUES (
+                        :id, :tid, :wid, :pid, :oid, 'fulfill',
+                        :d_oh, :d_res, :oh_after, :res_after, :reason
+                    )
+                    """
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tid": order_row["tenant_id"],
+                    "wid": stock["warehouse_id"],
+                    "pid": item["part_id"],
+                    "oid": order_row["id"],
+                    "d_oh": -qty,
+                    "d_res": -released,
+                    "oh_after": new_on_hand,
+                    "res_after": new_res,
+                    "reason": f"order_fulfill:{order_row['order_number']}",
+                },
+            )
+
+    elif next_status == "cancelled" and prev_status == "confirmed":
+        for item in items:
+            qty = Decimal(str(item["quantity"])).quantize(Decimal("0.001"))
+            res_mv = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT warehouse_id
+                            FROM stock_movements
+                            WHERE order_id = :oid
+                              AND part_id = :pid
+                              AND movement_type = 'reserve'
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        {"oid": order_row["id"], "pid": item["part_id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            pref_wh = res_mv["warehouse_id"] if res_mv else reserved_wh_id
+            stock = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT s.id, s.warehouse_id, s.qty_on_hand, s.qty_reserved
+                            FROM warehouse_stock s
+                            JOIN warehouses w ON w.id = s.warehouse_id
+                            WHERE s.tenant_id = :tid
+                              AND s.part_id = :pid
+                            ORDER BY
+                                CASE WHEN s.warehouse_id = :pref_wh THEN 0 ELSE 1 END,
+                                s.qty_reserved DESC,
+                                w.code ASC,
+                                w.id ASC
+                            LIMIT 1
+                            FOR UPDATE OF s
+                            """
+                        ),
+                        {
+                            "tid": order_row["tenant_id"],
+                            "pid": item["part_id"],
+                            "pref_wh": pref_wh,
+                        },
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if stock:
                 cur_on_hand = Decimal(str(stock["qty_on_hand"])).quantize(Decimal("0.001"))
                 cur_res = Decimal(str(stock["qty_reserved"])).quantize(Decimal("0.001"))
                 released = min(cur_res, qty)

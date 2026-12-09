@@ -592,3 +592,413 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
                 {"slug": temp_slug},
             )
             await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_b2_rich_parts_unpublished_gate_and_deduplicated_fitment_marketplace() -> None:
+    temp_slug = f"b2-fit-{uuid.uuid4().hex[:6]}"
+    admin_headers = {"X-API-Key": TEST_ADMIN_TOKEN}
+    staff_headers = {"X-Tenant-Slug": temp_slug, "X-API-Key": TEST_STAFF_TOKEN}
+    buyer_headers = {"X-Tenant-Slug": temp_slug}
+    tenant_media_dir = settings.media_root / temp_slug
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8010") as client:
+            t_res = await client.post(
+                "/api/v1/tenants",
+                headers=admin_headers,
+                json={
+                    "slug": temp_slug,
+                    "name": "B2 Fitment & Genset Co",
+                    "default_currency": "USD",
+                    "marketplace_opt_in": True,
+                },
+            )
+            assert t_res.status_code == 201
+
+            wh_list = await client.get("/api/v1/warehouses", headers=buyer_headers)
+            wh_id = wh_list.json()[0]["id"]
+
+            pub_part = await client.post(
+                "/api/v1/parts",
+                headers=staff_headers,
+                json={
+                    "sku": "B2-GEN-FILTER",
+                    "oem_part_number": "OEM-B2-7700",
+                    "brand": "Perkins Genuine",
+                    "name": "Heavy Duty Genset Oil Filter",
+                    "vertical": "industrial_generator_machinery",
+                    "condition_grade": "oem",
+                    "unit_label": "piece",
+                    "currency": "USD",
+                    "unit_price": "34.50",
+                    "warranty_notes": "500-hour prime generator interval",
+                    "is_published": True,
+                },
+            )
+            assert pub_part.status_code == 201
+            part_id = pub_part.json()["id"]
+
+            unpub_part = await client.post(
+                "/api/v1/parts",
+                headers=staff_headers,
+                json={
+                    "sku": "B2-DRAFT-INJ",
+                    "oem_part_number": "OEM-B2-9900",
+                    "brand": "Delphi",
+                    "name": "Draft Fuel Injector",
+                    "vertical": "industrial_generator_machinery",
+                    "condition_grade": "oem",
+                    "unit_label": "set",
+                    "currency": "USD",
+                    "unit_price": "210.00",
+                    "is_published": False,
+                },
+            )
+            assert unpub_part.status_code == 201
+
+            # Upload image, stock, multiple cross-refs, and multiple overlapping fitments
+            img_res = await client.post(
+                f"/api/v1/parts/{part_id}/image",
+                headers=staff_headers,
+                files={"file": ("filter.png", TINY_PNG, "image/png")},
+            )
+            assert img_res.status_code == 200
+
+            await client.post(
+                "/api/v1/stock/adjust",
+                headers=staff_headers,
+                json={"warehouse_id": wh_id, "part_id": part_id, "delta_qty": "15.000"},
+            )
+            for xref in ("XREF-B2-A", "XREF-B2-B"):
+                await client.post(
+                    f"/api/v1/parts/{part_id}/cross-references",
+                    headers=staff_headers,
+                    json={"reference_number": xref, "source_brand": "Fleetguard"},
+                )
+            for model_name in ("1104D-44", "1106D-E66", "404D-22"):
+                await client.post(
+                    f"/api/v1/parts/{part_id}/fitments",
+                    headers=staff_headers,
+                    json={
+                        "make": "Perkins",
+                        "model": model_name,
+                        "year_from": 2016,
+                        "year_to": 2026,
+                        "equipment_spec": "150 kVA Prime Genset",
+                    },
+                )
+
+            # Public GET /parts returns enriched fields and hides unpublished
+            public_list = await client.get("/api/v1/parts", headers=buyer_headers)
+            assert public_list.status_code == 200
+            pub_items = public_list.json()
+            assert len(pub_items) == 1
+            item = pub_items[0]
+            assert item["brand"] == "Perkins Genuine"
+            assert item["unit_label"] == "piece"
+            assert item["warranty_notes"] == "500-hour prime generator interval"
+            assert item["is_published"] is True
+            assert Decimal(item["on_hand_qty"]) == Decimal("15.000")
+            assert Decimal(item["qty_reserved"]) == Decimal("0.000")
+            assert Decimal(item["available_qty"]) == Decimal("15.000")
+            assert "1104D-44" in (item["fitments_summary"] or "")
+            assert item["cross_refs"] == ["XREF-B2-A", "XREF-B2-B"]
+
+            # include_unpublished=true requires staff auth
+            unauth_unpub = await client.get(
+                "/api/v1/parts",
+                headers=buyer_headers,
+                params={"include_unpublished": "true"},
+            )
+            assert unauth_unpub.status_code == 401
+
+            staff_unpub = await client.get(
+                "/api/v1/parts",
+                headers=staff_headers,
+                params={"include_unpublished": "true"},
+            )
+            assert staff_unpub.status_code == 200
+            assert {p["sku"] for p in staff_unpub.json()} == {"B2-GEN-FILTER", "B2-DRAFT-INJ"}
+
+            # Fitment search deduplicates 3 fitments x 2 cross-refs into 1 part row
+            fit_tenant = await client.get(
+                "/api/v1/fitment/search",
+                headers=buyer_headers,
+                params={"make": "Perkins", "equipment": "150 kVA"},
+            )
+            assert fit_tenant.status_code == 200
+            fit_rows = fit_tenant.json()
+            assert len(fit_rows) == 1
+            assert fit_rows[0]["part_id"] == part_id
+            assert fit_rows[0]["tenant_slug"] == temp_slug
+            assert fit_rows[0]["image_url"] is not None
+            assert Decimal(fit_rows[0]["on_hand_qty"]) == Decimal("15.000")
+
+            # Fitment search honors marketplace=true across tenants
+            fit_isolated = await client.get(
+                "/api/v1/fitment/search",
+                headers={"X-Tenant-Slug": "sanaa-auto-parts"},
+                params={"equipment": "150 kVA", "marketplace": "false"},
+            )
+            assert fit_isolated.status_code == 200
+            assert all(r["tenant_slug"] != temp_slug for r in fit_isolated.json())
+
+            fit_mkt = await client.get(
+                "/api/v1/fitment/search",
+                headers={"X-Tenant-Slug": "sanaa-auto-parts"},
+                params={"equipment": "150 kVA", "marketplace": "true"},
+            )
+            assert fit_mkt.status_code == 200
+            mkt_rows = fit_mkt.json()
+            assert any(r["part_id"] == part_id and r["tenant_slug"] == temp_slug for r in mkt_rows)
+            mkt_ids = [r["part_id"] for r in mkt_rows]
+            assert len(mkt_ids) == len(set(mkt_ids))
+    finally:
+        if tenant_media_dir.exists():
+            for child in tenant_media_dir.glob("*"):
+                child.unlink(missing_ok=True)
+            tenant_media_dir.rmdir()
+        async with SessionLocal() as db:
+            await db.execute(
+                text("DELETE FROM tenants WHERE slug = :slug"),
+                {"slug": temp_slug},
+            )
+            await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_b2_multi_item_order_detail_public_verify_and_strict_state_machine() -> None:
+    temp_slug = f"b2-ord-{uuid.uuid4().hex[:6]}"
+    admin_headers = {"X-API-Key": TEST_ADMIN_TOKEN}
+    staff_headers = {"X-Tenant-Slug": temp_slug, "X-API-Key": TEST_STAFF_TOKEN}
+    buyer_headers = {"X-Tenant-Slug": temp_slug}
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8010") as client:
+            await client.post(
+                "/api/v1/tenants",
+                headers=admin_headers,
+                json={"slug": temp_slug, "name": "B2 Orders ERP", "default_currency": "YER"},
+            )
+            wh_b_res = await client.post(
+                "/api/v1/warehouses",
+                headers=staff_headers,
+                json={"code": "WH-BULK", "name": "Bulk Depot", "city": "Sanaa"},
+            )
+            assert wh_b_res.status_code == 201
+            wh_bulk_id = wh_b_res.json()["id"]
+
+            wh_list = await client.get("/api/v1/warehouses", headers=buyer_headers)
+            wh_main_id = next(w["id"] for w in wh_list.json() if w["code"] == "WH-MAIN")
+
+            p1 = (
+                await client.post(
+                    "/api/v1/parts",
+                    headers=staff_headers,
+                    json={
+                        "sku": "B2-PAD-01",
+                        "oem_part_number": "04465-B201",
+                        "name": "Front Brake Pads",
+                        "currency": "YER",
+                        "unit_price": "20000.00",
+                    },
+                )
+            ).json()
+            p2 = (
+                await client.post(
+                    "/api/v1/parts",
+                    headers=staff_headers,
+                    json={
+                        "sku": "B2-DISC-02",
+                        "oem_part_number": "43512-B202",
+                        "name": "Front Brake Rotor",
+                        "currency": "YER",
+                        "unit_price": "35000.00",
+                    },
+                )
+            ).json()
+
+            # Stock WH-MAIN lightly (2 each) and WH-BULK heavily (10 each)
+            for wid, qty in ((wh_main_id, "2.000"), (wh_bulk_id, "10.000")):
+                for pid in (p1["id"], p2["id"]):
+                    await client.post(
+                        "/api/v1/stock/adjust",
+                        headers=staff_headers,
+                        json={"warehouse_id": wid, "part_id": pid, "delta_qty": qty},
+                    )
+
+            # Multi-item cart checkout (including duplicate p1 lines consolidated to 3)
+            ord_res = await client.post(
+                "/api/v1/orders",
+                headers=buyer_headers,
+                json={
+                    "currency": "YER",
+                    "customer_name": "ورشة النخبة الهندسية",
+                    "customer_phone": "+967777111222",
+                    "customer_city": "صنعاء",
+                    "notes": "تسليم مستعجل صباحاً",
+                    "items": [
+                        {"part_id": p1["id"], "quantity": "2"},
+                        {"part_id": p1["id"], "quantity": "1"},
+                        {"part_id": p2["id"], "quantity": "2"},
+                    ],
+                },
+            )
+            assert ord_res.status_code == 201
+            ord_data = ord_res.json()
+            oid = ord_data["id"]
+            order_number = ord_data["order_number"]
+            assert ord_data["item_count"] == 2
+            assert ord_data["total_amount"] == "130000.00"
+
+            # Order detail endpoint returns buyer fields, consolidated items, and timestamps
+            detail_res = await client.get(f"/api/v1/orders/{oid}", headers=buyer_headers)
+            assert detail_res.status_code == 200
+            detail = detail_res.json()
+            assert detail["customer_name"] == "ورشة النخبة الهندسية"
+            assert detail["customer_phone"] == "+967777111222"
+            assert detail["created_at"].endswith("Z")
+            assert len(detail["items"]) == 2
+
+            # Public order verification works without tenant/staff headers
+            pub_ver = await client.get(
+                "/api/v1/public/verify-order", params={"ref": order_number.lower()}
+            )
+            assert pub_ver.status_code == 200
+            ver_body = pub_ver.json()
+            assert ver_body["verified"] is True
+            assert ver_body["order_id"] == oid
+            assert ver_body["item_count"] == 2
+            assert Decimal(ver_body["total_quantity"]) == Decimal("5.000")
+
+            missing_ver = await client.get(
+                "/api/v1/public/verify-order", params={"ref": "SP-DOESNOTEXIST"}
+            )
+            assert missing_ver.status_code == 404
+
+            # Strict state machine: duplicate submitted & skipping confirmed -> 409
+            dup_sub = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "submitted"},
+            )
+            assert dup_sub.status_code == 409
+
+            skip_confirm = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "fulfilled"},
+            )
+            assert skip_confirm.status_code == 409
+
+            # Confirm deterministically selects WH-BULK (only warehouse with >=3 of p1)
+            confirm_ok = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "confirmed"},
+            )
+            assert confirm_ok.status_code == 200
+            assert confirm_ok.json()["reserved_warehouse_id"] == wh_bulk_id
+
+            # Duplicate confirm and backwards submitted -> 409
+            dup_confirm = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "confirmed"},
+            )
+            assert dup_confirm.status_code == 409
+
+            back_to_sub = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "submitted"},
+            )
+            assert back_to_sub.status_code == 409
+
+            # Fulfill succeeds once, then rejects duplicate fulfill & post-fulfill cancel
+            fulfill_ok = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "fulfilled"},
+            )
+            assert fulfill_ok.status_code == 200
+
+            dup_fulfill = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "fulfilled"},
+            )
+            assert dup_fulfill.status_code == 409
+
+            cancel_after_fulfill = await client.patch(
+                f"/api/v1/orders/{oid}/status",
+                headers=staff_headers,
+                json={"status": "cancelled"},
+            )
+            assert cancel_after_fulfill.status_code == 409
+
+            # Second order tests confirmed -> cancelled stock release & terminal guard
+            ord2 = (
+                await client.post(
+                    "/api/v1/orders",
+                    headers=buyer_headers,
+                    json={"items": [{"part_id": p1["id"], "quantity": "2"}]},
+                )
+            ).json()
+            assert (
+                await client.patch(
+                    f"/api/v1/orders/{ord2['id']}/status",
+                    headers=staff_headers,
+                    json={"status": "confirmed"},
+                )
+            ).status_code == 200
+            cancel_confirmed = await client.patch(
+                f"/api/v1/orders/{ord2['id']}/status",
+                headers=staff_headers,
+                json={"status": "cancelled"},
+            )
+            assert cancel_confirmed.status_code == 200
+
+            reconfirm_cancelled = await client.patch(
+                f"/api/v1/orders/{ord2['id']}/status",
+                headers=staff_headers,
+                json={"status": "confirmed"},
+            )
+            assert reconfirm_cancelled.status_code == 409
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(
+                text(
+                    "DELETE FROM orders WHERE tenant_id IN (SELECT id FROM tenants WHERE slug = :slug)"
+                ),
+                {"slug": temp_slug},
+            )
+            await db.execute(
+                text("DELETE FROM tenants WHERE slug = :slug"),
+                {"slug": temp_slug},
+            )
+            await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_b2_portal_ui_controls_present() -> None:
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8010") as client:
+        res = await client.get("/")
+        assert res.status_code == 200
+        html = res.text
+        for expected_marker in (
+            'id="submitCartOrderBtn"',
+            'id="cartDrawer"',
+            'id="viewModeBar"',
+            'id="highContrastBtn"',
+            'id="lbStage"',
+            'id="lbDownloadLink"',
+            'id="verifyOrderBtn"',
+            'id="threadRoleSelect"',
+            'id="quickReplyChips"',
+        ):
+            assert expected_marker in html

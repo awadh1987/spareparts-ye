@@ -69,6 +69,29 @@ class FitmentOut(BaseModel):
     equipment_spec: str | None = None
 
 
+class FitmentSearchOut(BaseModel):
+    part_id: str
+    id: str
+    tenant_slug: str
+    sku: str
+    oem_part_number: str
+    brand: str | None = None
+    name: str
+    vertical: str
+    condition_grade: str
+    unit_label: str = "piece"
+    currency: str
+    unit_price: str
+    warranty_notes: str | None = None
+    is_published: bool = True
+    on_hand_qty: str
+    qty_reserved: str = "0.000"
+    available_qty: str = "0.000"
+    image_url: str | None = None
+    fitments_summary: str | None = None
+    cross_refs: list[str] = Field(default_factory=list)
+
+
 @router.post(
     "/stock/adjust", response_model=StockLevelOut, dependencies=[Depends(require_staff_token)]
 )
@@ -527,7 +550,7 @@ async def delete_fitment(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/fitment/search", response_model=list[dict[str, str | int | None]])
+@router.get("/fitment/search", response_model=list[FitmentSearchOut])
 async def search_by_fitment_or_cross_ref(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -536,50 +559,122 @@ async def search_by_fitment_or_cross_ref(
     year: int | None = Query(default=None, ge=1950, le=2035),
     equipment: str | None = Query(default=None),
     ref: str | None = Query(default=None),
-) -> list[dict[str, str | int | None]]:
+    marketplace: bool = Query(default=False),
+) -> list[FitmentSearchOut]:
     safe_tenant = validate_tenant_slug(tenant_slug)
     sql = """
-        SELECT DISTINCT
+        SELECT
             p.id::text AS part_id,
+            p.id::text AS id,
+            t.slug AS tenant_slug,
             p.sku,
             p.oem_part_number,
+            p.brand,
             p.name,
             p.vertical::text AS vertical,
             p.condition_grade::text AS condition_grade,
+            p.unit_label,
             p.currency,
             p.unit_price::text AS unit_price,
-            f.make,
-            f.model,
-            f.year_from,
-            f.year_to,
-            f.equipment_spec,
-            cr.reference_number AS matched_cross_ref
+            p.warranty_notes,
+            p.is_published,
+            COALESCE(st.on_hand_qty, 0.000)::numeric(14,3)::text AS on_hand_qty,
+            COALESCE(st.qty_reserved, 0.000)::numeric(14,3)::text AS qty_reserved,
+            GREATEST(
+                COALESCE(st.on_hand_qty, 0.000) - COALESCE(st.qty_reserved, 0.000),
+                0.000
+            )::numeric(14,3)::text AS available_qty,
+            p.image_url,
+            (
+                SELECT STRING_AGG(
+                    CONCAT_WS(
+                        ' ',
+                        NULLIF(CONCAT_WS(' ', f2.make, f2.model), ''),
+                        CASE
+                            WHEN f2.year_from IS NOT NULL OR f2.year_to IS NOT NULL
+                            THEN '(' || COALESCE(f2.year_from::text, '') || '-' || COALESCE(f2.year_to::text, '') || ')'
+                            ELSE NULL
+                        END,
+                        CASE
+                            WHEN f2.equipment_spec IS NOT NULL AND f2.equipment_spec <> ''
+                            THEN '[' || f2.equipment_spec || ']'
+                            ELSE NULL
+                        END
+                    ),
+                    ' · '
+                    ORDER BY f2.make NULLS LAST, f2.model NULLS LAST, f2.year_from NULLS LAST
+                )
+                FROM part_fitments f2
+                WHERE f2.part_id = p.id
+            ) AS fitments_summary,
+            COALESCE(
+                ARRAY(
+                    SELECT cr2.reference_number
+                    FROM part_cross_references cr2
+                    WHERE cr2.part_id = p.id
+                    ORDER BY cr2.reference_number ASC
+                ),
+                ARRAY[]::text[]
+            ) AS cross_refs
         FROM spare_parts p
         JOIN tenants t ON t.id = p.tenant_id
-        LEFT JOIN part_fitments f ON f.part_id = p.id
-        LEFT JOIN part_cross_references cr ON cr.part_id = p.id
-        WHERE t.slug = :tenant_slug
-          AND t.is_active = TRUE
+        LEFT JOIN (
+            SELECT
+                part_id,
+                tenant_id,
+                SUM(qty_on_hand) AS on_hand_qty,
+                SUM(qty_reserved) AS qty_reserved
+            FROM warehouse_stock
+            GROUP BY part_id, tenant_id
+        ) st ON st.part_id = p.id AND st.tenant_id = p.tenant_id
+        WHERE t.is_active = TRUE
           AND p.is_published = TRUE
+          AND (
+              (:marketplace = TRUE AND t.marketplace_opt_in = TRUE)
+              OR (:marketplace = FALSE AND t.slug = :tenant_slug)
+          )
     """
-    params: dict[str, object] = {"tenant_slug": safe_tenant}
+    params: dict[str, object] = {
+        "tenant_slug": safe_tenant,
+        "marketplace": marketplace,
+    }
 
+    fitment_clauses: list[str] = []
     if make:
-        sql += " AND f.make ILIKE :make"
+        fitment_clauses.append("f.make ILIKE :make")
         params["make"] = f"%{make.strip()}%"
     if model:
-        sql += " AND f.model ILIKE :model"
+        fitment_clauses.append("f.model ILIKE :model")
         params["model"] = f"%{model.strip()}%"
     if year is not None:
-        sql += " AND (f.year_from IS NULL OR f.year_from <= :year) AND (f.year_to IS NULL OR f.year_to >= :year)"
+        fitment_clauses.append(
+            "(f.year_from IS NULL OR f.year_from <= :year) AND (f.year_to IS NULL OR f.year_to >= :year)"
+        )
         params["year"] = year
     if equipment:
-        sql += " AND f.equipment_spec ILIKE :equipment"
+        fitment_clauses.append("f.equipment_spec ILIKE :equipment")
         params["equipment"] = f"%{equipment.strip()}%"
+
+    if fitment_clauses:
+        sql += (
+            " AND EXISTS (SELECT 1 FROM part_fitments f WHERE f.part_id = p.id AND "
+            + " AND ".join(fitment_clauses)
+            + ")"
+        )
+
     if ref:
-        sql += " AND (p.oem_part_number ILIKE :ref OR p.sku ILIKE :ref OR cr.reference_number ILIKE :ref)"
+        sql += """
+          AND (
+              p.oem_part_number ILIKE :ref
+              OR p.sku ILIKE :ref
+              OR EXISTS (
+                  SELECT 1 FROM part_cross_references cr
+                  WHERE cr.part_id = p.id AND cr.reference_number ILIKE :ref
+              )
+          )
+        """
         params["ref"] = f"%{ref.strip()}%"
 
-    sql += " ORDER BY p.sku ASC LIMIT 100"
+    sql += " ORDER BY p.sku ASC, t.slug ASC LIMIT 100"
     rows = (await db.execute(text(sql), params)).mappings().all()
-    return [dict(r) for r in rows]
+    return [FitmentSearchOut(**r) for r in rows]

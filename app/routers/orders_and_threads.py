@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -45,6 +46,42 @@ class OrderOut(BaseModel):
     customer_city: str | None = None
     notes: str | None = None
     reserved_warehouse_id: str | None = None
+    item_count: int = 0
+    created_at: str | None = None
+
+
+class OrderItemDetailOut(BaseModel):
+    id: str
+    part_id: str
+    sku: str
+    oem_part_number: str
+    part_name: str
+    unit_label: str
+    image_url: str | None = None
+    quantity: str
+    unit_price: str
+    line_total: str
+
+
+class OrderDetailOut(OrderOut):
+    created_at: str
+    reserved_warehouse_code: str | None = None
+    items: list[OrderItemDetailOut] = Field(default_factory=list)
+
+
+class PublicOrderVerifyOut(BaseModel):
+    verified: bool = True
+    order_id: str
+    order_number: str
+    tenant_slug: str
+    tenant_name: str
+    status: str
+    currency: str
+    total_amount: str
+    item_count: int
+    total_quantity: str
+    reserved_warehouse_code: str | None = None
+    created_at: str
 
 
 class ThreadMessageIn(BaseModel):
@@ -85,7 +122,9 @@ async def list_orders(
                     o.customer_phone,
                     o.customer_city,
                     o.notes,
-                    o.reserved_warehouse_id::text AS reserved_warehouse_id
+                    o.reserved_warehouse_id::text AS reserved_warehouse_id,
+                    (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+                    to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                 FROM orders o
                 JOIN tenants t ON t.id = o.tenant_id
                 WHERE t.slug = :tenant_slug AND t.is_active = TRUE
@@ -100,6 +139,157 @@ async def list_orders(
         .all()
     )
     return [OrderOut(**row) for row in rows]
+
+
+@router.get("/orders/{order_id}", response_model=OrderDetailOut)
+async def get_order_detail(
+    order_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OrderDetailOut:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    order_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT
+                    o.id,
+                    o.id::text AS id_str,
+                    t.slug AS tenant_slug,
+                    o.order_number,
+                    o.status::text AS status,
+                    o.currency,
+                    o.total_amount::text AS total_amount,
+                    o.customer_name,
+                    o.customer_phone,
+                    o.customer_city,
+                    o.notes,
+                    o.reserved_warehouse_id::text AS reserved_warehouse_id,
+                    w.code AS reserved_warehouse_code,
+                    to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+                FROM orders o
+                JOIN tenants t ON t.id = o.tenant_id
+                LEFT JOIN warehouses w ON w.id = o.reserved_warehouse_id
+                WHERE o.id::text = :order_id
+                  AND t.slug = :tenant_slug
+                  AND t.is_active = TRUE
+                """
+                ),
+                {"order_id": order_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not order_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found for tenant",
+        )
+
+    item_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT
+                    oi.id::text AS id,
+                    oi.part_id::text AS part_id,
+                    p.sku,
+                    p.oem_part_number,
+                    p.name AS part_name,
+                    p.unit_label,
+                    p.image_url,
+                    oi.quantity::numeric(14,3)::text AS quantity,
+                    oi.unit_price::numeric(14,2)::text AS unit_price,
+                    oi.line_total::numeric(14,2)::text AS line_total
+                FROM order_items oi
+                JOIN spare_parts p ON p.id = oi.part_id
+                WHERE oi.order_id = :order_uuid
+                ORDER BY p.sku ASC, oi.id ASC
+                """
+                ),
+                {"order_uuid": order_row["id"]},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    items = [OrderItemDetailOut(**r) for r in item_rows]
+    return OrderDetailOut(
+        id=order_row["id_str"],
+        tenant_slug=order_row["tenant_slug"],
+        order_number=order_row["order_number"],
+        status=order_row["status"],
+        currency=order_row["currency"],
+        total_amount=order_row["total_amount"],
+        customer_name=order_row["customer_name"],
+        customer_phone=order_row["customer_phone"],
+        customer_city=order_row["customer_city"],
+        notes=order_row["notes"],
+        reserved_warehouse_id=order_row["reserved_warehouse_id"],
+        reserved_warehouse_code=order_row["reserved_warehouse_code"],
+        item_count=len(items),
+        created_at=order_row["created_at"],
+        items=items,
+    )
+
+
+@router.get("/public/verify-order", response_model=PublicOrderVerifyOut)
+async def public_verify_order(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    ref: str = Query(..., min_length=2, max_length=120),
+) -> PublicOrderVerifyOut:
+    clean_ref = ref.strip()
+    if not clean_ref:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Order reference is required",
+        )
+
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT
+                    o.id::text AS order_id,
+                    o.order_number,
+                    t.slug AS tenant_slug,
+                    COALESCE(b.brand_name_ar, t.name) AS tenant_name,
+                    o.status::text AS status,
+                    o.currency,
+                    o.total_amount::numeric(14,2)::text AS total_amount,
+                    (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+                    COALESCE(
+                        (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id),
+                        0.000
+                    )::numeric(14,3)::text AS total_quantity,
+                    w.code AS reserved_warehouse_code,
+                    to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+                FROM orders o
+                JOIN tenants t ON t.id = o.tenant_id
+                LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+                LEFT JOIN warehouses w ON w.id = o.reserved_warehouse_id
+                WHERE t.is_active = TRUE
+                  AND (UPPER(o.order_number) = UPPER(:ref) OR o.id::text = :ref)
+                ORDER BY o.created_at DESC
+                LIMIT 1
+                """
+                ),
+                {"ref": clean_ref},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order reference not found",
+        )
+    return PublicOrderVerifyOut(verified=True, **row)
 
 
 @router.post("/orders", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
@@ -156,10 +346,23 @@ async def create_order(
             )
         reserved_wh_uuid = wh_row["id"]
 
+    # Consolidate duplicate part_ids in cart while preserving order
+    merged_quantities: dict[str, Decimal] = {}
+    for line in payload.items:
+        pid = line.part_id.strip()
+        qty = line.quantity.quantize(Decimal("0.001"))
+        next_qty = merged_quantities.get(pid, Decimal("0.000")) + qty
+        if next_qty > MAX_ORDER_QTY:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Line item quantity exceeds maximum supported quantity",
+            )
+        merged_quantities[pid] = next_qty
+
     computed_total = Decimal("0.00")
     line_records: list[tuple[str, Decimal, Decimal, Decimal]] = []
 
-    for line in payload.items:
+    for part_id_key, qty in merged_quantities.items():
         part = (
             (
                 await db.execute(
@@ -170,7 +373,7 @@ async def create_order(
                     WHERE id::text = :part_id AND tenant_id = :tenant_id
                     """
                     ),
-                    {"part_id": line.part_id, "tenant_id": tenant_uuid},
+                    {"part_id": part_id_key, "tenant_id": tenant_uuid},
                 )
             )
             .mappings()
@@ -180,10 +383,9 @@ async def create_order(
         if not part:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Part {line.part_id} not found in tenant catalog",
+                detail=f"Part {part_id_key} not found in tenant catalog",
             )
 
-        qty = line.quantity.quantize(Decimal("0.001"))
         unit_price = Decimal(str(part["unit_price"]))
         line_total = (qty * unit_price).quantize(Decimal("0.01"))
         computed_total += line_total
@@ -200,32 +402,40 @@ async def create_order(
     customer_phone = payload.customer_phone.strip() if payload.customer_phone else None
     customer_city = payload.customer_city.strip() if payload.customer_city else None
     notes = payload.notes.strip() if payload.notes else None
+    created_ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    await db.execute(
-        text(
-            """
-            INSERT INTO orders (
-                id, tenant_id, order_number, status, currency, total_amount,
-                customer_name, customer_phone, customer_city, notes, reserved_warehouse_id
+    row_created = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO orders (
+                    id, tenant_id, order_number, status, currency, total_amount,
+                    customer_name, customer_phone, customer_city, notes, reserved_warehouse_id
+                )
+                VALUES (
+                    :id, :tenant_id, :order_number, 'submitted', :currency, :total_amount,
+                    :customer_name, :customer_phone, :customer_city, :notes, :reserved_warehouse_id
+                )
+                RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+                """
+                ),
+                {
+                    "id": order_id,
+                    "tenant_id": tenant_uuid,
+                    "order_number": order_number,
+                    "currency": currency,
+                    "total_amount": computed_total.quantize(Decimal("0.01")),
+                    "customer_name": customer_name,
+                    "customer_phone": customer_phone,
+                    "customer_city": customer_city,
+                    "notes": notes,
+                    "reserved_warehouse_id": reserved_wh_uuid,
+                },
             )
-            VALUES (
-                :id, :tenant_id, :order_number, 'submitted', :currency, :total_amount,
-                :customer_name, :customer_phone, :customer_city, :notes, :reserved_warehouse_id
-            )
-            """
-        ),
-        {
-            "id": order_id,
-            "tenant_id": tenant_uuid,
-            "order_number": order_number,
-            "currency": currency,
-            "total_amount": computed_total.quantize(Decimal("0.01")),
-            "customer_name": customer_name,
-            "customer_phone": customer_phone,
-            "customer_city": customer_city,
-            "notes": notes,
-            "reserved_warehouse_id": reserved_wh_uuid,
-        },
+        )
+        .mappings()
+        .one()
     )
 
     for part_uuid_str, qty, price, line_total in line_records:
@@ -259,6 +469,8 @@ async def create_order(
         customer_city=customer_city,
         notes=notes,
         reserved_warehouse_id=str(reserved_wh_uuid) if reserved_wh_uuid else None,
+        item_count=len(line_records),
+        created_at=row_created["created_at"] or created_ts,
     )
 
 

@@ -93,6 +93,40 @@
       --badge: rgba(139, 92, 246, 0.16);
       --shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
     }
+    [data-contrast="high"] {
+      --bg: #000000;
+      --surface: #0a0a0a;
+      --surface-2: #141414;
+      --surface-elev: #1f1f1f;
+      --text: #ffffff;
+      --muted: #f1f5f9;
+      --border: #facc15;
+      --accent: #facc15;
+      --accent-hover: #fde047;
+      --accent-text: #000000;
+      --badge: rgba(250, 204, 21, 0.22);
+      --shadow: none;
+    }
+    [data-theme="light"][data-contrast="high"],
+    [data-theme="light_crisp"][data-contrast="high"],
+    [data-theme="warm_sand"][data-contrast="high"] {
+      --bg: #ffffff;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --surface-elev: #e2e8f0;
+      --text: #000000;
+      --muted: #0f172a;
+      --border: #000000;
+      --accent: #045d42;
+      --accent-hover: #023e2c;
+      --accent-text: #ffffff;
+      --badge: rgba(4, 93, 66, 0.16);
+      --shadow: none;
+    }
+    [data-contrast="high"] *:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
 
     * { box-sizing: border-box; }
     body {
@@ -229,21 +263,81 @@
     .thumb-wrap {
       position: relative; border-radius: 8px; overflow: hidden; background: var(--surface-2);
       display: flex; align-items: center; justify-content: center; border: 1px solid var(--border);
+      cursor: zoom-in;
     }
     .view-card .thumb-wrap { height: 150px; }
-    .view-list .thumb-wrap { width: 76px; height: 76px; flex: 0 0 76px; }
+    .view-list .thumb-wrap { width: 84px; height: 84px; flex: 0 0 84px; }
     .view-small_icons .thumb-wrap { height: 96px; }
     .view-medium_icons .thumb-wrap { height: 130px; }
     .view-large_icons .thumb-wrap { height: 220px; }
-    .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+    .thumb-wrap img {
+      width: 100%; height: 100%; object-fit: cover;
+      transition: transform 0.14s ease-out; will-change: transform;
+    }
 
-    @media (hover: hover) { .thumb-wrap:hover img { transform: scale(1.18); } }
+    @media (hover: hover) { .thumb-wrap:hover img { transform: scale(1.85); } }
     .hover-popover {
       display: none; position: fixed; z-index: 40; pointer-events: none;
-      width: 280px; height: 280px; border-radius: 12px; overflow: hidden;
+      width: 290px; height: 290px; border-radius: 12px; overflow: hidden;
       border: 2px solid var(--accent); background: var(--surface); box-shadow: 0 14px 36px rgba(0,0,0,0.45);
     }
-    .hover-popover img { width: 100%; height: 100%; object-fit: contain; }
+    .hover-popover img {
+      width: 100%; height: 100%; object-fit: cover;
+      transform: scale(1.55); transition: transform-origin 0.05s linear;
+    }
+
+    .view-mode-bar {
+      display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    }
+    .view-mode-btn {
+      padding: 5px 9px; font-size: 0.78rem; border-radius: 7px; border: 1px solid transparent;
+      background: transparent; color: var(--muted); display: inline-flex; align-items: center; gap: 4px;
+    }
+    .view-mode-btn.active {
+      background: var(--accent); color: var(--accent-text); font-weight: 700;
+    }
+
+    .cart-item {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+      padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem;
+    }
+    .qty-stepper {
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .qty-stepper button { padding: 3px 9px; font-weight: 800; }
+    .qty-stepper input { width: 64px; text-align: center; padding: 4px 6px; }
+
+    .order-detail-box {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+      padding: 9px 11px; font-size: 0.82rem; display: flex; flex-direction: column; gap: 5px;
+    }
+    .quick-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .quick-chip {
+      font-size: 0.75rem; padding: 4px 9px; border-radius: 999px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    }
+    .quick-chip:hover { border-color: var(--accent); background: var(--surface-elev); }
+    .msg-preview-img {
+      margin-top: 6px; max-width: 170px; max-height: 120px; border-radius: 8px;
+      border: 1px solid var(--border); cursor: zoom-in; display: block; object-fit: cover;
+    }
+    .lb-stage {
+      position: relative; overflow: hidden; border-radius: 10px; background: var(--surface-2);
+      border: 1px solid var(--border); height: min(58vh, 460px);
+      display: flex; align-items: center; justify-content: center; margin: 10px 0;
+      cursor: zoom-in;
+    }
+    .lb-stage.zoomed { cursor: grab; }
+    .lb-stage img {
+      max-width: 100%; max-height: 100%; margin: 0 !important; object-fit: contain;
+      transition: transform 0.12s ease-out; transform-origin: 50% 50%;
+    }
+    .lb-meta-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 8px; background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; font-size: 0.83rem;
+    }
 
     .badges { display: flex; flex-wrap: wrap; gap: 6px; }
     .badge {
@@ -308,14 +402,18 @@
 
     <div class="controls">
       <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
-      <button class="primary" id="openCreatePartBtn" type="button">+ إضافة قطعة</button>
+      <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()">🛒 السلة (<span id="headerCartCount">0</span>)</button>
+      <button id="openCreatePartBtn" type="button">+ إضافة قطعة</button>
+      <button id="highContrastBtn" type="button" aria-pressed="false" title="تبديل وضع التباين العالي">◐ تباين عالٍ</button>
       <button id="modeQuickBtn" type="button" title="تبديل الوضع النهاري / الليلي">☀ / 🌙</button>
       <select id="themeSelect" aria-label="السمة اللونية">
         <option value="trading_emerald">الزمردي الداكن (Trading Emerald)</option>
         <option value="light">الوضع النهاري الفاتح (Light)</option>
+        <option value="light_crisp">النهاري الناصع (Light Crisp)</option>
         <option value="dark">الوضع الليلي الداكن (Dark)</option>
         <option value="slate_dark">أزرق أردوازي داكن (Slate Dark)</option>
         <option value="warm_sand">رملي دافئ (Warm Sand)</option>
+        <option value="royal">الملكي البنفسجي (Royal)</option>
       </select>
       <button id="langBtn" type="button">EN</button>
     </div>
@@ -492,13 +590,20 @@
               <option value="refurbished">مجدد / موضب</option>
               <option value="used">مستعمل</option>
             </select>
-            <select id="viewSelect" aria-label="نمط العرض">
+            <select id="viewSelect" class="hidden" aria-label="نمط العرض">
               <option value="card">عرض البطاقات</option>
               <option value="list">عرض القائمة</option>
               <option value="small_icons">أيقونات صغيرة</option>
               <option value="medium_icons">أيقونات متوسطة</option>
               <option value="large_icons">أيقونات كبيرة</option>
             </select>
+            <div class="view-mode-bar" id="viewModeBar" role="group" aria-label="محدد نمط عرض الكتالوج">
+              <button type="button" class="view-mode-btn active" data-view="card" title="عرض البطاقات">▦ بطاقات</button>
+              <button type="button" class="view-mode-btn" data-view="list" title="عرض القائمة">☰ قائمة</button>
+              <button type="button" class="view-mode-btn" data-view="small_icons" title="أيقونات صغيرة">∷ صغيرة</button>
+              <button type="button" class="view-mode-btn" data-view="medium_icons" title="أيقونات متوسطة">⊞ متوسطة</button>
+              <button type="button" class="view-mode-btn" data-view="large_icons" title="أيقونات كبيرة">▣ كبيرة</button>
+            </div>
             <input id="searchInput" dir="auto" type="search" placeholder="رقم القطعة، OEM، الاسم، مرجع..." style="flex:1; min-width:180px;" />
             <button class="primary" id="searchBtn" type="button">بحث</button>
           </div>
@@ -519,6 +624,32 @@
       </div>
 
       <aside class="sidebar">
+        <div class="panel" id="portalCartPanel">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>🛒 سلة الطلب وإتمام الشراء</strong>
+            <button type="button" id="clearCartBtn" style="padding:4px 8px; font-size:0.78rem;">إفراغ</button>
+          </div>
+          <div id="cartItemsList" style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;"></div>
+          <div id="cartSubtotalBar" class="price" style="font-size:0.95rem;">الإجمالي: 0.00 YER</div>
+          <input id="cartCustomerName" dir="auto" type="text" placeholder="اسم العميل / الورشة / الجهة" />
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+            <input id="cartCustomerPhone" dir="auto" type="tel" placeholder="رقم الهاتف / واتساب" />
+            <input id="cartCustomerCity" dir="auto" type="text" placeholder="المدينة (صنعاء / عدن)" />
+          </div>
+          <textarea id="cartNotes" dir="auto" rows="2" placeholder="ملاحظات الطلب، رقم الشاصي VIN، أو قدرة المولد kVA..."></textarea>
+          <button class="primary" id="submitCartOrderBtn" type="button">إرسال الطلب المجمع الآن</button>
+          <div id="cartCheckoutFeedback" class="meta"></div>
+        </div>
+
+        <div class="panel">
+          <strong>التحقق العام من مرجع الطلب</strong>
+          <div style="display:flex; gap:6px;">
+            <input id="verifyOrderRefInput" dir="auto" type="text" placeholder="رقم الطلب (مثال: SP-... أو ORD-...)" style="flex:1;" />
+            <button type="button" id="verifyOrderBtn">تحقق</button>
+          </div>
+          <div id="verifyOrderResult" class="meta"></div>
+        </div>
+
         <div class="panel">
           <strong>مفتاح الكتابة للموظفين (X-API-Key)</strong>
           <input id="apiKeyInput" dir="auto" type="password" placeholder="أدخل API_WRITE_TOKEN لعمليات الإضافة والتعديل" />
@@ -530,9 +661,11 @@
           <select id="orderSelect" aria-label="الطلب">
             <option value="">اختر طلباً...</option>
           </select>
+          <div id="orderDetailBox" class="order-detail-box">
+            <span class="meta">اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز.</span>
+          </div>
           <div class="row-actions">
-            <button id="newOrderBtn" type="button">طلب سريع (1× أول قطعة)</button>
-            <select id="orderStatusSelect" aria-label="حالة الطلب">
+            <select id="orderStatusSelect" aria-label="حالة الطلب" style="flex:1;">
               <option value="confirmed">تأكيد الطلب وحجز المخزون (confirmed)</option>
               <option value="fulfilled">صرف وتسليم الطلب (fulfilled)</option>
               <option value="cancelled">إلغاء الطلب (cancelled)</option>
@@ -541,12 +674,26 @@
           </div>
           <div id="orderStatusFeedback" class="meta"></div>
           <div id="threadBox" class="thread-box"></div>
+          <div class="quick-chips" id="quickReplyChips" aria-label="ردود سريعة">
+            <button type="button" class="quick-chip" data-reply="هل القطعة متوفرة للتسليم الفوري؟">متوفرة للتسليم؟</button>
+            <button type="button" class="quick-chip" data-reply="يرجى تأكيد مطابقة رقم OEM / الشاصي">مطابقة OEM</button>
+            <button type="button" class="quick-chip" data-reply="هل تناسب مولد الديزل بالقدرة المطلوبة kVA؟">توافق kVA</button>
+            <button type="button" class="quick-chip" data-reply="تم تأكيد الطلب وحجز الكمية في المستودع">تم الحجز</button>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <label class="meta" for="threadRoleSelect">المرسل:</label>
+            <select id="threadRoleSelect" aria-label="صفة المرسل" style="flex:1;">
+              <option value="buyer">عميل / مشتري (buyer)</option>
+              <option value="seller">بائع المتجر (seller)</option>
+              <option value="staff">موظف المخزون (staff)</option>
+            </select>
+          </div>
           <textarea id="threadInput" dir="auto" rows="2" placeholder="استفسر عن التوافق أو قدرة الكيلو فولت أمبير أو أرفق ملاحظة..."></textarea>
           <input id="threadAttach" dir="auto" type="text" placeholder="رابط مرفق اختياري (/api/v1/media/...)" />
           <div class="row-actions">
             <button class="primary" id="sendThreadBtn" type="button">إرسال رسالة</button>
             <label class="badge" style="cursor:pointer; padding:7px 10px;">
-              إرفاق صورة للطلب
+              📷 إرفاق صورة للطلب
               <input id="threadPhotoInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
             </label>
           </div>
@@ -564,6 +711,10 @@
         <div class="row-actions">
           <button class="primary" type="button" onclick="document.getElementById('openCreatePartBtn').click()">+ إضافة صنف جديد</button>
           <button type="button" onclick="loadParts()">تحديث قائمة الأصناف</button>
+          <label class="check-label">
+            <input id="adminIncludeUnpublished" type="checkbox" onchange="loadParts()" />
+            <span>إظهار غير المنشور (للموظفين)</span>
+          </label>
         </div>
         <div id="itemsAdminList" style="display:flex; flex-direction:column; gap:8px; max-height:460px; overflow-y:auto;"></div>
       </div>
@@ -598,9 +749,11 @@
         <select id="tbAccent">
           <option value="trading_emerald">الزمردي الداكن (trading_emerald)</option>
           <option value="light">الوضع النهاري الفاتح (light)</option>
+          <option value="light_crisp">النهاري الناصع (light_crisp)</option>
           <option value="dark">الوضع الليلي الداكن (dark)</option>
           <option value="slate_dark">أزرق أردوازي داكن (slate_dark)</option>
           <option value="warm_sand">رملي دافئ (warm_sand)</option>
+          <option value="royal">الملكي البنفسجي (royal)</option>
         </select>
         <select id="tbPlanTier">
           <option value="starter">باقة البداية (Starter)</option>
@@ -743,12 +896,34 @@
   <div id="hoverPopover" class="hover-popover"><img id="hoverImg" alt="معاينة مكبرة" /></div>
 
   <dialog id="lightbox" class="modal-box">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
       <strong id="lbTitle">معاينة القطعة</strong>
-      <button id="closeLbBtn" type="button">إغلاق</button>
+      <div class="row-actions">
+        <button type="button" id="lbZoomOutBtn" title="تصغير">−</button>
+        <button type="button" id="lbZoomResetBtn" title="الحجم الأصلي">100%</button>
+        <button type="button" id="lbZoomInBtn" title="تكبير">+</button>
+        <a id="lbDownloadLink" href="#" download><button type="button">⬇ تحميل الصورة</button></a>
+        <button type="button" class="primary" id="lbAddCartBtn">+ أضف للسلة</button>
+        <button id="closeLbBtn" type="button">إغلاق</button>
+      </div>
     </div>
-    <img id="lbImg" alt="صورة القطعة الكاملة" />
-    <div id="lbMeta" class="meta"></div>
+    <div id="lbStage" class="lb-stage" title="مرر الفأرة أو استخدم عجلة التمرير للتكبير والتحريك">
+      <img id="lbImg" alt="صورة القطعة الكاملة" />
+    </div>
+    <div id="lbMeta" class="lb-meta-grid"></div>
+  </dialog>
+
+  <dialog id="cartDrawer" class="modal-box" style="max-width:560px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+      <strong>🛒 سلة المشتريات السريعة</strong>
+      <button type="button" onclick="document.getElementById('cartDrawer').close()">إغلاق</button>
+    </div>
+    <div id="drawerCartItems" style="display:flex; flex-direction:column; gap:8px; max-height:42vh; overflow-y:auto;"></div>
+    <div id="drawerCartTotal" class="price" style="margin:10px 0;">الإجمالي: 0.00 YER</div>
+    <div class="row-actions" style="justify-content:flex-end;">
+      <button type="button" onclick="clearCart()">إفراغ السلة</button>
+      <button type="button" class="primary" onclick="proceedFromDrawerToCheckout()">متابعة بيانات العميل وإرسال الطلب</button>
+    </div>
   </dialog>
 
   <dialog id="partFormModal" class="modal-box">
@@ -793,16 +968,28 @@
     const LS_VIEW = "spye_view_mode";
     const LS_THEME = "spye_theme_name";
     const LS_LANG = "spye_lang";
+    const LS_CONTRAST = "spye_high_contrast";
+    const LS_CART_PREFIX = "spye_cart_";
     const SS_API_KEY = "spye_api_key";
 
     const GRADE_AR = { oem: "أصلي (OEM)", aftermarket: "بديل تجاري", refurbished: "مجدد", used: "مستعمل" };
+    const ROLE_AR = { buyer: "عميل (Buyer)", seller: "بائع (Seller)", staff: "موظف (Staff)" };
     const ORDER_STATUS_AR = {
       draft: "مسودة", submitted: "مقدم", confirmed: "مؤكد ومحجوز",
       fulfilled: "تم الصرف والتسليم", cancelled: "ملغي",
     };
+    const VALID_NEXT_STATUSES = {
+      draft: ["confirmed", "cancelled"],
+      submitted: ["confirmed", "cancelled"],
+      confirmed: ["fulfilled", "cancelled"],
+      fulfilled: [],
+      cancelled: [],
+    };
 
     const viewSelect = document.getElementById("viewSelect");
+    const viewModeBar = document.getElementById("viewModeBar");
     const themeSelect = document.getElementById("themeSelect");
+    const highContrastBtn = document.getElementById("highContrastBtn");
     const modeQuickBtn = document.getElementById("modeQuickBtn");
     const tenantSelect = document.getElementById("tenantSelect");
     const marketplaceToggle = document.getElementById("marketplaceToggle");
@@ -822,11 +1009,17 @@
     const hoverPopover = document.getElementById("hoverPopover");
     const hoverImg = document.getElementById("hoverImg");
     const lightbox = document.getElementById("lightbox");
+    const lbStage = document.getElementById("lbStage");
+    const lbImg = document.getElementById("lbImg");
+    const cartDrawer = document.getElementById("cartDrawer");
     const partFormModal = document.getElementById("partFormModal");
     const orderSelect = document.getElementById("orderSelect");
+    const orderDetailBox = document.getElementById("orderDetailBox");
     const orderStatusSelect = document.getElementById("orderStatusSelect");
+    const updateOrderStatusBtn = document.getElementById("updateOrderStatusBtn");
     const orderStatusFeedback = document.getElementById("orderStatusFeedback");
     const threadBox = document.getElementById("threadBox");
+    const threadRoleSelect = document.getElementById("threadRoleSelect");
     const stockWhSelect = document.getElementById("stockWhSelect");
     const stockPartSelect = document.getElementById("stockPartSelect");
     const stockDeltaInput = document.getElementById("stockDeltaInput");
@@ -838,6 +1031,9 @@
     let currentParts = [];
     let tenantParts = [];
     let tenantsList = [];
+    let ordersCache = [];
+    let lbScale = 1;
+    let lbActivePartId = null;
     let toastTimer = null;
 
     function showToast(msg) {
@@ -850,6 +1046,7 @@
     function applyPrefs() {
       const savedView = localStorage.getItem(LS_VIEW) || "card";
       const savedLang = localStorage.getItem(LS_LANG) || "ar";
+      const highContrast = localStorage.getItem(LS_CONTRAST) === "1";
       const activeTenant = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
       const savedTheme = localStorage.getItem(LS_THEME) || (activeTenant && activeTenant.accent_theme) || "trading_emerald";
 
@@ -857,12 +1054,23 @@
       viewSelect.value = savedView;
       themeSelect.value = savedTheme;
       document.documentElement.setAttribute("data-theme", savedTheme);
+      if (highContrast) document.documentElement.setAttribute("data-contrast", "high");
+      else document.documentElement.removeAttribute("data-contrast");
+      highContrastBtn.setAttribute("aria-pressed", highContrast ? "true" : "false");
+      highContrastBtn.classList.toggle("primary", highContrast);
+
       document.documentElement.setAttribute("lang", savedLang);
       document.documentElement.setAttribute("dir", savedLang === "ar" ? "rtl" : "ltr");
       langBtn.textContent = savedLang === "ar" ? "EN" : "العربية";
       catalogGrid.className = `catalog view-${savedView}`;
       storefrontCatalog.className = `catalog view-${savedView}`;
       landingFeaturedCatalog.className = "catalog view-card";
+
+      if (viewModeBar) {
+        viewModeBar.querySelectorAll(".view-mode-btn").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-view") === savedView);
+        });
+      }
 
       if (activeTenant) {
         const titleTxt = savedLang === "ar" ? activeTenant.brand_name_ar : activeTenant.brand_name_en;
@@ -875,6 +1083,7 @@
         ].filter(Boolean).join(" · ");
         renderStorefrontHero(activeTenant);
       }
+      renderCartUI();
     }
 
     function renderStorefrontHero(t) {
@@ -1151,6 +1360,142 @@
       }
     });
 
+    function findPartById(partId) {
+      return currentParts.find((x) => x.id === partId) || tenantParts.find((x) => x.id === partId) || null;
+    }
+
+    function getCartKey(slug) {
+      return `${LS_CART_PREFIX}${slug || tenantSelect.value || "sanaa-auto-parts"}`;
+    }
+
+    function getCartItems(slug) {
+      try {
+        const raw = localStorage.getItem(getCartKey(slug));
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveCartItems(items, slug) {
+      localStorage.setItem(getCartKey(slug), JSON.stringify(items));
+      renderCartUI();
+    }
+
+    window.addToCart = async (partId, delta = 1) => {
+      const part = findPartById(partId);
+      if (!part) return;
+      const targetTenant = part.tenant_slug || tenantSelect.value;
+      if (targetTenant && tenantSelect.value !== targetTenant) {
+        tenantSelect.value = targetTenant;
+        fillBrandingForm();
+        applyPrefs();
+        await loadWarehouses();
+        await loadOrders();
+      }
+      const cart = getCartItems(targetTenant);
+      const existing = cart.find((c) => c.part_id === part.id);
+      if (existing) {
+        existing.quantity = Math.max(1, Number(existing.quantity || 1) + Number(delta));
+        existing.unit_price = part.unit_price;
+        existing.currency = part.currency;
+      } else {
+        cart.push({
+          part_id: part.id,
+          sku: part.sku,
+          name: part.name,
+          unit_price: part.unit_price,
+          currency: part.currency,
+          quantity: Math.max(1, Number(delta) || 1),
+        });
+      }
+      saveCartItems(cart, targetTenant);
+      showToast(`تمت إضافة ${part.sku} إلى سلة ${targetTenant}`);
+    };
+
+    window.stepCartQty = (partId, delta) => {
+      const cart = getCartItems();
+      const idx = cart.findIndex((c) => c.part_id === partId);
+      if (idx === -1) return;
+      const next = Number(cart[idx].quantity || 1) + Number(delta);
+      if (next <= 0) cart.splice(idx, 1);
+      else cart[idx].quantity = next;
+      saveCartItems(cart);
+    };
+
+    window.setCartQtyInput = (partId, val) => {
+      const num = Number(val);
+      const cart = getCartItems();
+      const idx = cart.findIndex((c) => c.part_id === partId);
+      if (idx === -1) return;
+      if (!Number.isFinite(num) || num <= 0) cart.splice(idx, 1);
+      else cart[idx].quantity = Math.round(num * 1000) / 1000;
+      saveCartItems(cart);
+    };
+
+    window.removeCartItem = (partId) => {
+      const cart = getCartItems().filter((c) => c.part_id !== partId);
+      saveCartItems(cart);
+    };
+
+    window.clearCart = () => {
+      saveCartItems([]);
+      showToast("تم إفراغ السلة");
+    };
+
+    window.openCartDrawer = () => {
+      renderCartUI();
+      cartDrawer.showModal();
+    };
+
+    window.proceedFromDrawerToCheckout = () => {
+      cartDrawer.close();
+      switchSection("portal");
+      document.getElementById("cartCustomerName").focus();
+    };
+
+    function renderCartUI() {
+      const cart = getCartItems();
+      const totalQty = cart.reduce((acc, c) => acc + Number(c.quantity || 0), 0);
+      const activeT = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
+      const currency = (cart[0] && cart[0].currency) || (activeT && activeT.default_currency) || "YER";
+      const totalAmt = cart.reduce((acc, c) => acc + Number(c.quantity || 0) * Number(c.unit_price || 0), 0);
+
+      const countEl = document.getElementById("headerCartCount");
+      if (countEl) countEl.textContent = String(totalQty);
+
+      const html = cart.length
+        ? cart.map((c) => `
+          <div class="cart-item">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <strong>${escapeHtml(c.sku)} — ${escapeHtml(c.name)}</strong>
+              <button type="button" title="إزالة" onclick="removeCartItem('${escapeHtml(c.part_id)}')" style="padding:2px 7px;">×</button>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div class="qty-stepper">
+                <button type="button" onclick="stepCartQty('${escapeHtml(c.part_id)}', -1)">−</button>
+                <input type="number" min="1" step="1" value="${escapeHtml(c.quantity)}" onchange="setCartQtyInput('${escapeHtml(c.part_id)}', this.value)" />
+                <button type="button" onclick="stepCartQty('${escapeHtml(c.part_id)}', 1)">+</button>
+              </div>
+              <span class="price" style="font-size:0.88rem;">${(Number(c.quantity) * Number(c.unit_price)).toFixed(2)} ${escapeHtml(c.currency)}</span>
+            </div>
+          </div>
+        `).join("")
+        : `<div class="meta">السلة فارغة حالياً — اضغط "+ أضف للسلة" من بطاقات القطع.</div>`;
+
+      const listEl = document.getElementById("cartItemsList");
+      if (listEl) listEl.innerHTML = html;
+      const drawerEl = document.getElementById("drawerCartItems");
+      if (drawerEl) drawerEl.innerHTML = html;
+
+      const summaryTxt = `الإجمالي (${cart.length} صنف): ${totalAmt.toFixed(2)} ${currency}`;
+      const subEl = document.getElementById("cartSubtotalBar");
+      if (subEl) subEl.textContent = summaryTxt;
+      const drSub = document.getElementById("drawerCartTotal");
+      if (drSub) drSub.textContent = summaryTxt;
+    }
+
     function hasActiveFitmentFilter() {
       return Boolean(
         fitMakeInput.value.trim() || fitModelInput.value.trim() ||
@@ -1169,9 +1514,17 @@
       if (verticalFilter.value) params.set("vertical", verticalFilter.value);
       if (gradeFilter.value) params.set("condition_grade", gradeFilter.value);
       if (marketplaceToggle.checked) params.set("marketplace", "true");
+      const incUnpub = document.getElementById("adminIncludeUnpublished")?.checked;
+      if (incUnpub) params.set("include_unpublished", "true");
 
       const res = await fetch(`/api/v1/parts?${params.toString()}`, { headers: authHeaders() });
       if (!res.ok) {
+        if (res.status === 401 && incUnpub) {
+          document.getElementById("adminIncludeUnpublished").checked = false;
+          showToast("يتطلب عرض غير المنشور إدخال مفتاح الموظف X-API-Key");
+          await loadParts();
+          return;
+        }
         statusBar.textContent = `تعذر تحميل القطع (رمز الخطأ ${res.status})`;
         return;
       }
@@ -1194,6 +1547,7 @@
       if (fitYearInput.value.trim()) params.set("year", fitYearInput.value.trim());
       if (fitEquipInput.value.trim()) params.set("equipment", fitEquipInput.value.trim());
       if (fitRefInput.value.trim()) params.set("ref", fitRefInput.value.trim());
+      if (marketplaceToggle.checked) params.set("marketplace", "true");
 
       const res = await fetch(`/api/v1/fitment/search?${params.toString()}`, { headers: authHeaders() });
       if (!res.ok) {
@@ -1201,37 +1555,19 @@
         return;
       }
       const matches = await res.json();
-      const byId = new Map(tenantParts.map((p) => [p.id, p]));
-      currentParts = matches.map((m) => {
-        const base = byId.get(m.part_id) || {};
-        return {
-          id: m.part_id,
-          tenant_slug: base.tenant_slug || tenantSelect.value,
-          sku: m.sku,
-          oem_part_number: m.oem_part_number,
-          name: m.name,
-          vertical: m.vertical,
-          condition_grade: m.condition_grade,
-          currency: m.currency,
-          unit_price: m.unit_price,
-          on_hand_qty: base.on_hand_qty ?? "-",
-          image_url: base.image_url || null,
-          fitment_summary: [
-            [m.make, m.model].filter(Boolean).join(" "),
-            (m.year_from || m.year_to) ? `السنوات: ${m.year_from || ""}-${m.year_to || ""}` : "",
-            m.equipment_spec || "",
-            m.matched_cross_ref ? `بديل: ${m.matched_cross_ref}` : "",
-          ].filter(Boolean).join(" · "),
-        };
-      });
-      statusBar.textContent = `نتائج التوافق والمراجع: ${currentParts.length} في ${tenantSelect.value}`;
+      currentParts = matches.map((m) => ({
+        ...m,
+        id: m.id || m.part_id,
+      }));
+      const scopeLabel = marketplaceToggle.checked ? "السوق المفتوح" : tenantSelect.value;
+      statusBar.textContent = `نتائج التوافق والمراجع (بدون تكرار): ${currentParts.length} في ${scopeLabel}`;
       renderParts();
     }
 
     function syncStockPartSelect() {
       const prev = stockPartSelect.value;
       stockPartSelect.innerHTML = `<option value="">اختر القطعة...</option>` + tenantParts.map(
-        (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)} (المخزون: ${escapeHtml(p.on_hand_qty)})</option>`
+        (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)} (المتاح: ${escapeHtml(p.available_qty || p.on_hand_qty)})</option>`
       ).join("");
       if (prev && tenantParts.some((p) => p.id === prev)) stockPartSelect.value = prev;
       else if (tenantParts[0]) stockPartSelect.value = tenantParts[0].id;
@@ -1253,9 +1589,12 @@
       if (!list.length) return `<div class="panel">لا توجد قطع غيار مطابقة للبحث.</div>`;
       return list.map((p) => {
         const imgSrc = p.image_url || "";
+        const avail = p.available_qty ?? p.on_hand_qty ?? "0.000";
+        const fitSummary = p.fitments_summary || p.fitment_summary || "";
+        const xrefs = Array.isArray(p.cross_refs) && p.cross_refs.length ? `بدائل: ${p.cross_refs.join("، ")}` : "";
         return `
           <article class="part-card" data-part-id="${escapeHtml(p.id)}">
-            <div class="thumb-wrap" data-img="${escapeHtml(imgSrc)}">
+            <div class="thumb-wrap" data-img="${escapeHtml(imgSrc)}" data-part-id="${escapeHtml(p.id)}">
               ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" />` : `<span class="meta">لا توجد صورة</span>`}
             </div>
             <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
@@ -1263,16 +1602,20 @@
                 <span class="badge">${escapeHtml(p.tenant_slug)}</span>
                 <span class="badge">${escapeHtml(p.sku)}</span>
                 <span class="badge">OEM: ${escapeHtml(p.oem_part_number)}</span>
+                ${p.brand ? `<span class="badge">${escapeHtml(p.brand)}</span>` : ""}
                 <span class="badge">${escapeHtml(formatGrade(p.condition_grade))}</span>
-                <span class="badge">المخزون: ${escapeHtml(p.on_hand_qty)}</span>
+                <span class="badge">متاح: ${escapeHtml(avail)}</span>
+                ${p.is_published === false ? `<span class="badge">غير منشور</span>` : ""}
               </div>
               <strong>${escapeHtml(p.name)}</strong>
-              ${p.fitment_summary ? `<div class="meta">${escapeHtml(p.fitment_summary)}</div>` : ""}
-              <div class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)}</div>
+              ${fitSummary ? `<div class="meta">${escapeHtml(fitSummary)}</div>` : ""}
+              ${xrefs ? `<div class="meta">${escapeHtml(xrefs)}</div>` : ""}
+              <div class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)} <span class="meta">/ ${escapeHtml(p.unit_label || "قطعة")}</span></div>
               <div class="actions">
-                <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل</button>
-                ${imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">عرض</button>` : ""}
+                <button type="button" class="primary" onclick="addToCart('${escapeHtml(p.id)}', 1)">+ أضف للسلة</button>
+                ${imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">🔍 معاينة</button>` : ""}
                 ${imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">تحميل</button></a>` : ""}
+                <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل</button>
                 <label class="badge" style="cursor:pointer;">
                   رفع صورة
                   <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadPartImg('${escapeHtml(p.id)}', this)" />
@@ -1292,15 +1635,28 @@
 
       document.querySelectorAll(".thumb-wrap").forEach((el) => {
         const url = el.getAttribute("data-img");
+        const pid = el.getAttribute("data-part-id");
+        const innerImg = el.querySelector("img");
         if (!url) return;
+        el.addEventListener("click", () => {
+          if (pid) openLightbox(pid);
+        });
         el.addEventListener("mousemove", (e) => {
           if (!window.matchMedia("(hover: hover)").matches) return;
+          const rect = el.getBoundingClientRect();
+          const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+          const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+          if (innerImg) innerImg.style.transformOrigin = `${xPct.toFixed(1)}% ${yPct.toFixed(1)}%`;
           hoverImg.src = url;
+          hoverImg.style.transformOrigin = `${xPct.toFixed(1)}% ${yPct.toFixed(1)}%`;
           hoverPopover.style.display = "block";
-          hoverPopover.style.left = `${Math.min(window.innerWidth - 300, Math.max(10, e.clientX + 18))}px`;
-          hoverPopover.style.top = `${Math.min(window.innerHeight - 300, Math.max(10, e.clientY + 18))}px`;
+          hoverPopover.style.left = `${Math.min(window.innerWidth - 310, Math.max(10, e.clientX + 18))}px`;
+          hoverPopover.style.top = `${Math.min(window.innerHeight - 310, Math.max(10, e.clientY + 18))}px`;
         });
-        el.addEventListener("mouseleave", () => { hoverPopover.style.display = "none"; });
+        el.addEventListener("mouseleave", () => {
+          if (innerImg) innerImg.style.transformOrigin = "50% 50%";
+          hoverPopover.style.display = "none";
+        });
       });
     }
 
@@ -1313,10 +1669,10 @@
       box.innerHTML = tenantParts.map((p) => `
         <div class="tenant-item">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <strong>${escapeHtml(p.sku)} — ${escapeHtml(p.name)}</strong>
+            <strong>${escapeHtml(p.sku)} — ${escapeHtml(p.name)} ${p.is_published === false ? "(غير منشور)" : ""}</strong>
             <span class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)}</span>
           </div>
-          <div class="meta">OEM: ${escapeHtml(p.oem_part_number)} · المخزون: ${escapeHtml(p.on_hand_qty)} · ${p.image_url ? "يوجد صورة" : "بدون صورة"}</div>
+          <div class="meta">OEM: ${escapeHtml(p.oem_part_number)} · الماركة: ${escapeHtml(p.brand || "-")} · المتاح: ${escapeHtml(p.available_qty || p.on_hand_qty)} (محجوز: ${escapeHtml(p.qty_reserved || "0.000")}) · ${p.image_url ? "يوجد صورة" : "بدون صورة"}</div>
           <div class="row-actions">
             <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل البيانات</button>
             <label class="badge" style="cursor:pointer;">
@@ -1349,7 +1705,7 @@
     });
 
     window.openEditPart = (partId) => {
-      const part = currentParts.find((x) => x.id === partId) || tenantParts.find((x) => x.id === partId);
+      const part = findPartById(partId);
       if (!part) return;
       document.getElementById("partFormTitle").textContent = `تعديل قطعة — ${part.sku}`;
       document.getElementById("editPartId").value = part.id;
@@ -1410,14 +1766,65 @@
       }
     });
 
+    function setLightboxZoom(nextScale) {
+      lbScale = Math.max(1, Math.min(3.5, Math.round(nextScale * 100) / 100));
+      lbImg.style.transform = `scale(${lbScale})`;
+      lbStage.classList.toggle("zoomed", lbScale > 1);
+      document.getElementById("lbZoomResetBtn").textContent = `${Math.round(lbScale * 100)}%`;
+      if (lbScale === 1) lbImg.style.transformOrigin = "50% 50%";
+    }
+
     window.openLightbox = (partId) => {
-      const part = currentParts.find((x) => x.id === partId) || tenantParts.find((x) => x.id === partId);
+      const part = findPartById(partId);
       if (!part || !part.image_url) return;
+      lbActivePartId = part.id;
       document.getElementById("lbTitle").textContent = `${part.sku} — ${part.name}`;
-      document.getElementById("lbImg").src = part.image_url;
-      document.getElementById("lbMeta").textContent = `OEM: ${part.oem_part_number} | الحالة: ${formatGrade(part.condition_grade)} | السعر: ${part.unit_price} ${part.currency}`;
+      lbImg.src = part.image_url;
+      document.getElementById("lbDownloadLink").href = `${part.image_url}?download=1`;
+      document.getElementById("lbAddCartBtn").classList.remove("hidden");
+      setLightboxZoom(1);
+      const xrefs = Array.isArray(part.cross_refs) && part.cross_refs.length ? part.cross_refs.join("، ") : "لا يوجد";
+      document.getElementById("lbMeta").innerHTML = `
+        <div><strong>SKU / OEM:</strong> ${escapeHtml(part.sku)} / ${escapeHtml(part.oem_part_number)}</div>
+        <div><strong>الماركة والحالة:</strong> ${escapeHtml(part.brand || "-")} · ${escapeHtml(formatGrade(part.condition_grade))}</div>
+        <div><strong>السعر والوحدة:</strong> <span class="price">${escapeHtml(part.unit_price)} ${escapeHtml(part.currency)}</span> / ${escapeHtml(part.unit_label || "قطعة")}</div>
+        <div><strong>الرصيد المتاح:</strong> ${escapeHtml(part.available_qty || part.on_hand_qty)} (إجمالي: ${escapeHtml(part.on_hand_qty)} · محجوز: ${escapeHtml(part.qty_reserved || "0.000")})</div>
+        <div style="grid-column: 1 / -1;"><strong>التوافق / قدرة kVA:</strong> ${escapeHtml(part.fitments_summary || "غير محدد")}</div>
+        <div style="grid-column: 1 / -1;"><strong>الأرقام البديلة (Cross-Refs):</strong> ${escapeHtml(xrefs)}${part.warranty_notes ? ` · <strong>الضمان:</strong> ${escapeHtml(part.warranty_notes)}` : ""}</div>
+      `;
       lightbox.showModal();
     };
+
+    window.openMediaAttachmentLightbox = (url, label) => {
+      if (!url) return;
+      lbActivePartId = null;
+      document.getElementById("lbTitle").textContent = label || "مرفق محادثة الطلب";
+      lbImg.src = url;
+      document.getElementById("lbDownloadLink").href = `${url}?download=1`;
+      document.getElementById("lbAddCartBtn").classList.add("hidden");
+      setLightboxZoom(1);
+      document.getElementById("lbMeta").innerHTML = `<div><strong>المرفق:</strong> ${escapeHtml(url)}</div>`;
+      lightbox.showModal();
+    };
+
+    document.getElementById("lbZoomInBtn").addEventListener("click", () => setLightboxZoom(lbScale + 0.5));
+    document.getElementById("lbZoomOutBtn").addEventListener("click", () => setLightboxZoom(lbScale - 0.5));
+    document.getElementById("lbZoomResetBtn").addEventListener("click", () => setLightboxZoom(1));
+    document.getElementById("lbAddCartBtn").addEventListener("click", () => {
+      if (lbActivePartId) addToCart(lbActivePartId, 1);
+    });
+    lbStage.addEventListener("click", () => setLightboxZoom(lbScale > 1 ? 1 : 2));
+    lbStage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      setLightboxZoom(lbScale + (e.deltaY < 0 ? 0.25 : -0.25));
+    }, { passive: false });
+    lbStage.addEventListener("mousemove", (e) => {
+      if (lbScale <= 1) return;
+      const rect = lbStage.getBoundingClientRect();
+      const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+      const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+      lbImg.style.transformOrigin = `${xPct.toFixed(1)}% ${yPct.toFixed(1)}%`;
+    });
 
     window.uploadPartImg = async (partId, inputEl) => {
       const file = inputEl.files?.[0];
@@ -1463,24 +1870,72 @@
       }
     });
 
+    function syncOrderTransitionOptions(currentStatus) {
+      const allowed = VALID_NEXT_STATUSES[currentStatus] || [];
+      const labels = {
+        confirmed: "تأكيد الطلب وحجز المخزون (confirmed)",
+        fulfilled: "صرف وتسليم الطلب (fulfilled)",
+        cancelled: "إلغاء الطلب (cancelled)",
+      };
+      if (!allowed.length) {
+        orderStatusSelect.innerHTML = `<option value="">حالة نهائية (${escapeHtml(formatOrderStatus(currentStatus))})</option>`;
+        orderStatusSelect.disabled = true;
+        updateOrderStatusBtn.disabled = true;
+      } else {
+        orderStatusSelect.innerHTML = allowed.map(
+          (st) => `<option value="${st}">${labels[st] || st}</option>`
+        ).join("");
+        orderStatusSelect.disabled = false;
+        updateOrderStatusBtn.disabled = false;
+      }
+    }
+
+    async function loadOrderDetail(oid) {
+      if (!oid) {
+        orderDetailBox.innerHTML = `<span class="meta">اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز.</span>`;
+        orderStatusSelect.disabled = false;
+        updateOrderStatusBtn.disabled = false;
+        return;
+      }
+      const res = await fetch(`/api/v1/orders/${oid}`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const d = await res.json();
+      syncOrderTransitionOptions(d.status);
+      const itemsHtml = (d.items || []).map(
+        (it) => `<div>• <strong>${escapeHtml(it.quantity)}×</strong> ${escapeHtml(it.sku)} — ${escapeHtml(it.part_name)} (${escapeHtml(it.line_total)} ${escapeHtml(d.currency)})</div>`
+      ).join("");
+      orderDetailBox.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <strong>${escapeHtml(d.order_number)}</strong>
+          <span class="badge">${escapeHtml(formatOrderStatus(d.status))}</span>
+        </div>
+        <div class="meta">العميل: <strong>${escapeHtml(d.customer_name || "غير محدد")}</strong> · الهاتف: <strong>${escapeHtml(d.customer_phone || "-")}</strong> · المدينة: <strong>${escapeHtml(d.customer_city || "-")}</strong></div>
+        ${d.reserved_warehouse_code ? `<div class="meta">المستودع المحجوز: <strong>${escapeHtml(d.reserved_warehouse_code)}</strong></div>` : ""}
+        ${d.notes ? `<div class="meta">ملاحظات: ${escapeHtml(d.notes)}</div>` : ""}
+        <div style="border-top:1px solid var(--border); padding-top:4px;">${itemsHtml || "-"}</div>
+        <div class="meta">التاريخ: ${escapeHtml(d.created_at)} · الإجمالي: <strong>${escapeHtml(d.total_amount)} ${escapeHtml(d.currency)}</strong></div>
+      `;
+    }
+
     async function loadOrders() {
       const res = await fetch("/api/v1/orders", { headers: authHeaders() });
       if (!res.ok) return;
-      const orders = await res.json();
+      ordersCache = await res.json();
       const prev = orderSelect.value;
-      orderSelect.innerHTML = `<option value="">اختر طلباً...</option>` + orders.map(
+      orderSelect.innerHTML = `<option value="">اختر طلباً...</option>` + ordersCache.map(
         (o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.order_number)} — ${escapeHtml(formatOrderStatus(o.status))} (${escapeHtml(o.total_amount)} ${escapeHtml(o.currency)})</option>`
       ).join("");
-      if (prev && orders.some((o) => o.id === prev)) orderSelect.value = prev;
-      else if (orders[0]) orderSelect.value = orders[0].id;
+      if (prev && ordersCache.some((o) => o.id === prev)) orderSelect.value = prev;
+      else if (ordersCache[0]) orderSelect.value = ordersCache[0].id;
+      await loadOrderDetail(orderSelect.value);
       await loadThreads();
     }
 
     document.getElementById("updateOrderStatusBtn").addEventListener("click", async () => {
       const oid = orderSelect.value;
       const nextStatus = orderStatusSelect.value;
-      if (!oid) {
-        orderStatusFeedback.textContent = "يرجى اختيار طلب أولاً.";
+      if (!oid || !nextStatus) {
+        orderStatusFeedback.textContent = "يرجى اختيار طلب وحالة انتقال متاحة.";
         return;
       }
       const res = await fetch(`/api/v1/orders/${oid}/status`, {
@@ -1505,41 +1960,96 @@
       const res = await fetch(`/api/v1/orders/${oid}/threads`, { headers: authHeaders() });
       if (!res.ok) return;
       const msgs = await res.json();
-      threadBox.innerHTML = msgs.map((m) => `
-        <div class="msg">
-          <div class="meta"><strong>${escapeHtml(m.sender_role)}</strong> · ${escapeHtml(m.created_at)}</div>
-          <div>${escapeHtml(m.body)}</div>
-          ${m.attachment_url ? `<div class="meta"><a href="${escapeHtml(m.attachment_url)}" target="_blank">عرض المرفق</a> · <a href="${escapeHtml(m.attachment_url)}?download=1">تحميل</a></div>` : ""}
-        </div>
-      `).join("") || `<div class="meta">لا توجد رسائل بعد.</div>`;
+      threadBox.innerHTML = msgs.map((m) => {
+        const isImg = m.attachment_url && /\.(png|jpe?g|webp)$/i.test(m.attachment_url);
+        return `
+          <div class="msg">
+            <div class="meta"><strong>${escapeHtml(ROLE_AR[m.sender_role] || m.sender_role)}</strong> · ${escapeHtml(m.created_at)}</div>
+            <div>${escapeHtml(m.body)}</div>
+            ${isImg ? `<img class="msg-preview-img" src="${escapeHtml(m.attachment_url)}" alt="مرفق الطلب" onclick="openMediaAttachmentLightbox('${escapeHtml(m.attachment_url)}', '${escapeHtml(m.body)}')" />` : ""}
+            ${m.attachment_url ? `<div class="meta" style="margin-top:4px;"><a href="${escapeHtml(m.attachment_url)}" target="_blank">عرض المرفق</a> · <a href="${escapeHtml(m.attachment_url)}?download=1">تحميل</a></div>` : ""}
+          </div>
+        `;
+      }).join("") || `<div class="meta">لا توجد رسائل بعد.</div>`;
+      threadBox.scrollTop = threadBox.scrollHeight;
     }
 
-    document.getElementById("newOrderBtn").addEventListener("click", async () => {
-      const targetPart = tenantParts[0] || currentParts[0];
-      if (!targetPart) return;
+    document.getElementById("clearCartBtn").addEventListener("click", clearCart);
+
+    document.getElementById("submitCartOrderBtn").addEventListener("click", async () => {
+      const feedbackEl = document.getElementById("cartCheckoutFeedback");
+      const cart = getCartItems();
+      if (!cart.length) {
+        feedbackEl.textContent = "يرجى إضافة قطعة واحدة على الأقل إلى السلة أولاً.";
+        return;
+      }
+      const activeT = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
+      const currency = (cart[0] && cart[0].currency) || (activeT && activeT.default_currency) || "YER";
+      const payload = {
+        currency,
+        customer_name: document.getElementById("cartCustomerName").value.trim() || null,
+        customer_phone: document.getElementById("cartCustomerPhone").value.trim() || null,
+        customer_city: document.getElementById("cartCustomerCity").value.trim() || null,
+        notes: document.getElementById("cartNotes").value.trim() || null,
+        items: cart.map((c) => ({ part_id: c.part_id, quantity: String(c.quantity) })),
+      };
+      feedbackEl.textContent = "جاري إرسال الطلب...";
       const res = await fetch("/api/v1/orders", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ currency: targetPart.currency, items: [{ part_id: targetPart.id, quantity: "1" }] }),
+        body: JSON.stringify(payload),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const created = await res.json();
-        showToast("تم إنشاء طلب جديد");
+        saveCartItems([]);
+        document.getElementById("cartNotes").value = "";
+        feedbackEl.textContent = `تم إنشاء الطلب بنجاح! رقم المرجع: ${data.order_number}`;
+        document.getElementById("verifyOrderRefInput").value = data.order_number;
+        showToast(`تم إرسال الطلب ${data.order_number}`);
         await loadOrders();
-        orderSelect.value = created.id;
+        orderSelect.value = data.id;
+        await loadOrderDetail(data.id);
         await loadThreads();
+      } else {
+        feedbackEl.textContent = data.detail || `فشل إرسال الطلب (رمز ${res.status})`;
       }
+    });
+
+    document.getElementById("verifyOrderBtn").addEventListener("click", async () => {
+      const ref = document.getElementById("verifyOrderRefInput").value.trim();
+      const resBox = document.getElementById("verifyOrderResult");
+      if (!ref) {
+        resBox.textContent = "أدخل رقم الطلب للتحقق.";
+        return;
+      }
+      const res = await fetch(`/api/v1/public/verify-order?ref=${encodeURIComponent(ref)}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        resBox.innerHTML = `✅ موثق: <strong>${escapeHtml(data.order_number)}</strong> · المتجر: ${escapeHtml(data.tenant_name)} · الحالة: <strong>${escapeHtml(formatOrderStatus(data.status))}</strong> · الأصناف: ${data.item_count} · الإجمالي: ${escapeHtml(data.total_amount)} ${escapeHtml(data.currency)}`;
+      } else {
+        resBox.textContent = data.detail || "لم يتم العثور على الطلب.";
+      }
+    });
+
+    document.querySelectorAll("#quickReplyChips .quick-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const txt = chip.getAttribute("data-reply") || "";
+        const inp = document.getElementById("threadInput");
+        inp.value = inp.value.trim() ? `${inp.value.trim()} — ${txt}` : txt;
+        inp.focus();
+      });
     });
 
     document.getElementById("sendThreadBtn").addEventListener("click", async () => {
       const oid = orderSelect.value;
       const body = document.getElementById("threadInput").value.trim();
       const attachment_url = document.getElementById("threadAttach").value.trim() || null;
+      const sender_role = threadRoleSelect.value || "buyer";
       if (!oid || !body) return;
       const res = await fetch(`/api/v1/orders/${oid}/threads`, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ sender_role: "buyer", body, attachment_url }),
+        body: JSON.stringify({ sender_role, body, attachment_url }),
       });
       if (res.ok) {
         document.getElementById("threadInput").value = "";
@@ -1554,7 +2064,7 @@
       const file = e.target.files?.[0];
       if (!oid || !file) return;
       const fd = new FormData();
-      fd.append("sender_role", "buyer");
+      fd.append("sender_role", threadRoleSelect.value || "buyer");
       fd.append("body", document.getElementById("threadInput").value.trim() || "صورة مرفقة للطلب");
       fd.append("file", file);
       const res = await fetch(`/api/v1/orders/${oid}/threads/attachment`, {
@@ -1598,11 +2108,30 @@
     marketplaceToggle.addEventListener("change", loadParts);
     verticalFilter.addEventListener("change", loadParts);
     gradeFilter.addEventListener("change", loadParts);
-    orderSelect.addEventListener("change", loadThreads);
+    orderSelect.addEventListener("change", async () => {
+      orderStatusFeedback.textContent = "";
+      await loadOrderDetail(orderSelect.value);
+      await loadThreads();
+    });
+
+    viewModeBar.querySelectorAll(".view-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-view") || "card";
+        viewSelect.value = mode;
+        localStorage.setItem(LS_VIEW, mode);
+        applyPrefs();
+      });
+    });
 
     viewSelect.addEventListener("change", () => {
       localStorage.setItem(LS_VIEW, viewSelect.value);
       applyPrefs();
+    });
+    highContrastBtn.addEventListener("click", () => {
+      const next = localStorage.getItem(LS_CONTRAST) === "1" ? "0" : "1";
+      localStorage.setItem(LS_CONTRAST, next);
+      applyPrefs();
+      showToast(next === "1" ? "تم تفعيل وضع التباين العالي" : "تم إيقاف وضع التباين العالي");
     });
     themeSelect.addEventListener("change", () => {
       localStorage.setItem(LS_THEME, themeSelect.value);

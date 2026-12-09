@@ -216,12 +216,20 @@ class PartOut(BaseModel):
     tenant_slug: str
     sku: str
     oem_part_number: str
+    brand: str | None = None
     name: str
     vertical: str
     condition_grade: str
+    unit_label: str = Field(default="piece")
     currency: str = Field(default="YER")
     unit_price: str
+    warranty_notes: str | None = None
+    is_published: bool = True
     on_hand_qty: str
+    qty_reserved: str = Field(default="0.000")
+    available_qty: str = Field(default="0.000")
+    fitments_summary: str | None = None
+    cross_refs: list[str] = Field(default_factory=list)
     image_url: str | None = None
 
 
@@ -260,8 +268,19 @@ async def list_parts(
     vertical: str | None = Query(default=None),
     condition_grade: str | None = Query(default=None),
     marketplace: bool = Query(default=False),
+    include_unpublished: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> list[PartOut]:
+    if include_unpublished:
+        await verify_api_token(
+            x_api_key=x_api_key,
+            x_admin_key=x_admin_key,
+            authorization=authorization,
+        )
+
     if vertical is not None and vertical not in ALLOWED_VERTICALS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid vertical")
     if condition_grade is not None and condition_grade not in ALLOWED_GRADES:
@@ -276,18 +295,69 @@ async def list_parts(
             t.slug AS tenant_slug,
             p.sku,
             p.oem_part_number,
+            p.brand,
             p.name,
             p.vertical::text AS vertical,
             p.condition_grade::text AS condition_grade,
+            p.unit_label,
             p.currency,
             p.unit_price::text AS unit_price,
-            COALESCE(SUM(s.qty_on_hand), 0)::text AS on_hand_qty,
+            p.warranty_notes,
+            p.is_published,
+            COALESCE(st.on_hand_qty, 0.000)::numeric(14,3)::text AS on_hand_qty,
+            COALESCE(st.qty_reserved, 0.000)::numeric(14,3)::text AS qty_reserved,
+            GREATEST(
+                COALESCE(st.on_hand_qty, 0.000) - COALESCE(st.qty_reserved, 0.000),
+                0.000
+            )::numeric(14,3)::text AS available_qty,
+            (
+                SELECT STRING_AGG(
+                    CONCAT_WS(
+                        ' ',
+                        NULLIF(CONCAT_WS(' ', f.make, f.model), ''),
+                        CASE
+                            WHEN f.year_from IS NOT NULL OR f.year_to IS NOT NULL
+                            THEN '(' || COALESCE(f.year_from::text, '') || '-' || COALESCE(f.year_to::text, '') || ')'
+                            ELSE NULL
+                        END,
+                        CASE
+                            WHEN f.equipment_spec IS NOT NULL AND f.equipment_spec <> ''
+                            THEN '[' || f.equipment_spec || ']'
+                            ELSE NULL
+                        END
+                    ),
+                    ' · '
+                    ORDER BY f.make NULLS LAST, f.model NULLS LAST, f.year_from NULLS LAST
+                )
+                FROM part_fitments f
+                WHERE f.part_id = p.id
+            ) AS fitments_summary,
+            COALESCE(
+                ARRAY(
+                    SELECT cr.reference_number
+                    FROM part_cross_references cr
+                    WHERE cr.part_id = p.id
+                    ORDER BY cr.reference_number ASC
+                ),
+                ARRAY[]::text[]
+            ) AS cross_refs,
             p.image_url
         FROM spare_parts p
         JOIN tenants t ON t.id = p.tenant_id
-        LEFT JOIN warehouse_stock s ON s.part_id = p.id AND s.tenant_id = p.tenant_id
+        LEFT JOIN (
+            SELECT
+                part_id,
+                tenant_id,
+                SUM(qty_on_hand) AS on_hand_qty,
+                SUM(qty_reserved) AS qty_reserved
+            FROM warehouse_stock
+            GROUP BY part_id, tenant_id
+        ) st ON st.part_id = p.id AND st.tenant_id = p.tenant_id
         WHERE t.is_active = TRUE
-          AND p.is_published = TRUE
+          AND (
+              p.is_published = TRUE
+              OR (:include_unpublished = TRUE AND t.slug = :tenant_slug)
+          )
           AND (
               (:marketplace = TRUE AND t.marketplace_opt_in = TRUE)
               OR (:marketplace = FALSE AND t.slug = :tenant_slug)
@@ -296,6 +366,7 @@ async def list_parts(
     params: dict[str, object] = {
         "tenant_slug": tenant_slug,
         "marketplace": marketplace,
+        "include_unpublished": include_unpublished,
         "limit": limit,
     }
 
@@ -312,6 +383,7 @@ async def list_parts(
           AND (
               p.sku ILIKE :pattern
               OR p.oem_part_number ILIKE :pattern
+              OR COALESCE(p.brand, '') ILIKE :pattern
               OR p.name ILIKE :pattern
               OR EXISTS (
                   SELECT 1 FROM part_cross_references cr
@@ -327,7 +399,6 @@ async def list_parts(
         params["pattern"] = f"%{q.strip()}%"
 
     sql += """
-        GROUP BY p.id, t.slug
         ORDER BY p.updated_at DESC
         LIMIT :limit
     """
