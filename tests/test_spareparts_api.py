@@ -384,7 +384,7 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
                     "payment_method": "bank_transfer",
                     "reference_no": f"KRM-{uuid.uuid4().hex[:8].upper()}",
                     "payer_name": "مؤسسة الاختبار",
-                    "proof_url": "/api/v1/media/proof.png",
+                    "proof_url": f"/api/v1/media/{temp_slug}/0123456789ab.png",
                     "notes": "Annual enterprise upgrade",
                 },
             )
@@ -392,7 +392,18 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
             pay_data = pay_res.json()
             assert pay_data["billing_cycle"] == "yearly"
             assert pay_data["payer_name"] == "مؤسسة الاختبار"
-            assert pay_data["reviewed_at"] is not None
+            assert pay_data["status"] == "pending"
+            assert pay_data["reviewed_at"] is None
+
+            review_res = await client.post(
+                f"/api/v1/saas/payments/{pay_data['id']}/review",
+                headers=admin_headers,
+                json={"status": "approved", "notes": "Proof verified"},
+            )
+            assert review_res.status_code == 200
+            assert review_res.json()["status"] == "approved"
+            assert review_res.json()["reviewed_at"] is not None
+            assert review_res.json()["notes"] == "Proof verified"
 
             # Verify tenant subscription_expires_at updated and GET routes work without DDL commits
             tenants_list = await client.get("/api/v1/tenants")
@@ -595,6 +606,193 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
 
 
 @pytest.mark.asyncio
+async def test_saas_plans_quotas_and_payment_review_workflow(monkeypatch) -> None:
+    from app.plans import PLAN_LIMITS
+
+    temp_slug = f"b4-billing-{uuid.uuid4().hex[:6]}"
+    admin_headers = {"X-API-Key": TEST_ADMIN_TOKEN}
+    staff_headers = {"X-Tenant-Slug": temp_slug, "X-API-Key": TEST_STAFF_TOKEN}
+    monkeypatch.setitem(PLAN_LIMITS, "starter", {"parts": 0, "warehouses": 1})
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8010") as client:
+            plans_res = await client.get("/api/v1/saas/plans")
+            assert plans_res.status_code == 200
+            plans = {plan["plan_tier"]: plan for plan in plans_res.json()}
+            assert plans["starter"]["limits"] == {"parts": 500, "warehouses": 1}
+            assert set(plans["pro"]["prices"]) == {"monthly", "annual"}
+
+            create_tenant = await client.post(
+                "/api/v1/tenants",
+                headers=admin_headers,
+                json={"slug": temp_slug, "name": "B4 Billing Test", "plan_tier": "starter"},
+            )
+            assert create_tenant.status_code == 201
+            assert create_tenant.json()["plan_limits"]["parts"] == 0
+            assert create_tenant.json()["usage"]["warehouses"] == {
+                "used": 1,
+                "limit": 1,
+                "remaining": 0,
+            }
+
+            quota_part = await client.post(
+                "/api/v1/parts",
+                headers=staff_headers,
+                json={
+                    "sku": "B4-OVER-LIMIT",
+                    "oem_part_number": "OEM-B4-OVER-LIMIT",
+                    "name": "Quota Test Part",
+                    "unit_price": "1.00",
+                },
+            )
+            assert quota_part.status_code == 403
+            assert quota_part.json()["detail"]["code"] == "quota_exceeded"
+            quota_warehouse = await client.post(
+                "/api/v1/warehouses",
+                headers=staff_headers,
+                json={"code": "WH-OVER", "name": "Over quota warehouse"},
+            )
+            assert quota_warehouse.status_code == 403
+            assert quota_warehouse.json()["detail"]["resource"] == "warehouses"
+
+            forbidden_plan_change = await client.patch(
+                f"/api/v1/tenants/{temp_slug}/branding",
+                headers=staff_headers,
+                json={
+                    "brand_name_ar": "اختبار",
+                    "brand_name_en": "Test",
+                    "plan_tier": "pro",
+                },
+            )
+            assert forbidden_plan_change.status_code == 403
+
+            bad_proof = await client.post(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                json={
+                    "tenant_slug": temp_slug,
+                    "plan_tier": "pro",
+                    "billing_cycle": "annual",
+                    "reference_no": "B4-BAD-PROOF",
+                    "proof_url": "javascript:alert(1)",
+                },
+            )
+            assert bad_proof.status_code == 422
+
+            payment_payload = {
+                "tenant_slug": temp_slug,
+                "plan_tier": "pro",
+                "billing_cycle": "annual",
+                "amount": "420000.00",
+                "currency": "YER",
+                "payment_method": "bank_transfer",
+                "reference_no": f"B4-{uuid.uuid4().hex[:8].upper()}",
+                "payer_name": "Billing Test",
+                "proof_url": f"/api/v1/media/{temp_slug}/0123456789ab.png",
+                "notes": "Payment submitted",
+            }
+            unauth_payment = await client.post("/api/v1/saas/payments", json=payment_payload)
+            assert unauth_payment.status_code == 401
+
+            submitted = await client.post(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                json=payment_payload,
+            )
+            assert submitted.status_code == 201
+            pending = submitted.json()
+            assert pending["status"] == "pending"
+            assert pending["reviewed_at"] is None
+
+            unauth_list = await client.get("/api/v1/saas/payments")
+            assert unauth_list.status_code == 401
+            staff_without_scope = await client.get(
+                "/api/v1/saas/payments",
+                headers={"X-API-Key": TEST_STAFF_TOKEN},
+            )
+            assert staff_without_scope.status_code == 400
+            staff_list = await client.get(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                params={"tenant_slug": temp_slug},
+            )
+            assert staff_list.status_code == 200
+            assert any(row["id"] == pending["id"] for row in staff_list.json())
+            cross_tenant_list = await client.get(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                params={"tenant_slug": "sanaa-auto-parts"},
+            )
+            assert cross_tenant_list.status_code == 403
+            cross_tenant_submission = await client.post(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                json={**payment_payload, "tenant_slug": "sanaa-auto-parts"},
+            )
+            assert cross_tenant_submission.status_code == 403
+
+            staff_review = await client.post(
+                f"/api/v1/saas/payments/{pending['id']}/review",
+                headers=staff_headers,
+                json={"status": "approved"},
+            )
+            assert staff_review.status_code == 403
+            approved = await client.post(
+                f"/api/v1/saas/payments/{pending['id']}/review",
+                headers=admin_headers,
+                json={"status": "approved", "notes": "Verified by admin"},
+            )
+            assert approved.status_code == 200
+            assert approved.json()["status"] == "approved"
+            assert approved.json()["reviewed_at"] is not None
+            assert approved.json()["notes"] == "Verified by admin"
+            tenant_after_approval = next(
+                row
+                for row in (await client.get("/api/v1/tenants")).json()
+                if row["tenant_slug"] == temp_slug
+            )
+            assert tenant_after_approval["plan_tier"] == "pro"
+            assert tenant_after_approval["billing_cycle"] == "annual"
+            assert tenant_after_approval["subscription_expires_at"] is not None
+
+            rejected_submission = await client.post(
+                "/api/v1/saas/payments",
+                headers=staff_headers,
+                json={**payment_payload, "reference_no": f"B4-{uuid.uuid4().hex[:8].upper()}"},
+            )
+            assert rejected_submission.status_code == 201
+            rejected = await client.post(
+                f"/api/v1/saas/payments/{rejected_submission.json()['id']}/review",
+                headers=admin_headers,
+                json={"status": "rejected", "notes": "Proof not legible"},
+            )
+            assert rejected.status_code == 200
+            assert rejected.json()["status"] == "rejected"
+            assert rejected.json()["reviewed_at"] is not None
+            assert rejected.json()["notes"] == "Proof not legible"
+            tenant_after_rejection = next(
+                row
+                for row in (await client.get("/api/v1/tenants")).json()
+                if row["tenant_slug"] == temp_slug
+            )
+            assert (
+                tenant_after_rejection["subscription_expires_at"]
+                == tenant_after_approval["subscription_expires_at"]
+            )
+    finally:
+        async with SessionLocal() as db:
+            await db.execute(
+                text("DELETE FROM saas_payments WHERE tenant_slug = :slug"),
+                {"slug": temp_slug},
+            )
+            await db.execute(
+                text("DELETE FROM tenants WHERE slug = :slug"),
+                {"slug": temp_slug},
+            )
+            await db.commit()
+
+
+@pytest.mark.asyncio
 async def test_b2_rich_parts_unpublished_gate_and_deduplicated_fitment_marketplace() -> None:
     temp_slug = f"b2-fit-{uuid.uuid4().hex[:6]}"
     admin_headers = {"X-API-Key": TEST_ADMIN_TOKEN}
@@ -781,7 +979,12 @@ async def test_b2_multi_item_order_detail_public_verify_and_strict_state_machine
             await client.post(
                 "/api/v1/tenants",
                 headers=admin_headers,
-                json={"slug": temp_slug, "name": "B2 Orders ERP", "default_currency": "YER"},
+                json={
+                    "slug": temp_slug,
+                    "name": "B2 Orders ERP",
+                    "default_currency": "YER",
+                    "plan_tier": "pro",
+                },
             )
             wh_b_res = await client.post(
                 "/api/v1/warehouses",

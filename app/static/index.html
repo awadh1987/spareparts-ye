@@ -807,7 +807,7 @@
   <section id="sec-tenants_admin" class="container hidden">
     <div class="admin-grid">
       <div class="panel">
-        <strong>تخصيص هوية المستأجر والباقة والسوق المفتوح</strong>
+        <strong>تخصيص هوية المستأجر والسوق المفتوح</strong>
         <input id="tbBrandAr" dir="auto" type="text" placeholder="الاسم التجاري بالعربية" />
         <input id="tbBrandEn" dir="auto" type="text" placeholder="الاسم التجاري بالإنجليزية / Brand EN" />
         <input id="tbTaglineAr" dir="auto" type="text" placeholder="وصف المتجر في الواجهة (Tagline)" />
@@ -827,18 +827,7 @@
           <option value="warm_sand">رملي دافئ (warm_sand)</option>
           <option value="royal">الملكي البنفسجي (royal)</option>
         </select>
-        <select id="tbPlanTier">
-          <option value="starter">باقة البداية (Starter)</option>
-          <option value="pro">الباقة الاحترافية (Pro)</option>
-          <option value="enterprise">باقة المؤسسات والمولدات (Enterprise)</option>
-        </select>
-        <select id="tbPaymentMethod">
-          <option value="kuraimi">بنك الكريمي (Kuraimi)</option>
-          <option value="jawali">محفظة جوالي (Jawali)</option>
-          <option value="onecash">ون كاش (OneCash)</option>
-          <option value="bank_transfer">تحويل بنكي (Bank Transfer)</option>
-          <option value="card_usd">بطاقة دولية (USD Card)</option>
-        </select>
+        <div id="tbSubscriptionSummary" class="meta"></div>
         <label class="check-label">
           <input id="tbMarketplace" type="checkbox" />
           <span>المشاركة في السوق المفتوح (marketplace_opt_in)</span>
@@ -879,33 +868,11 @@
 
   <!-- 6. SAAS TIERS & PAYMENTS -->
   <section id="sec-plans" class="container hidden">
-    <div class="tier-grid">
-      <div class="tier-card">
-        <span class="badge" style="width:max-content;">Starter · البداية</span>
-        <strong>باقة المتجر الواحد</strong>
-        <div class="tier-price"><span class="localized-money" data-amount="15000" data-currency="YER">15,000 YER</span> <span class="meta">/ شهرياً (أو <span class="localized-money" data-amount="29" data-currency="USD">$29</span>)</span></div>
-        <div class="meta">حتى 500 صنف · مستودع واحد · واجهة متجر مخصصة · طلبات ومحادثات بالصور.</div>
-        <button type="button" onclick="prefillPayment('starter', '15000.00', 'YER')">اختيار باقة Starter</button>
-      </div>
-      <div class="tier-card featured">
-        <span class="badge" style="width:max-content;">Pro · الأكثر طلباً</span>
-        <strong>الباقة الاحترافية والسوق المفتوح</strong>
-        <div class="tier-price"><span class="localized-money" data-amount="35000" data-currency="YER">35,000 YER</span> <span class="meta">/ شهرياً (أو <span class="localized-money" data-amount="69" data-currency="USD">$69</span>)</span></div>
-        <div class="meta">حتى 5,000 صنف · 5 مستودعات · الظهور في السوق المفتوح · بحث التوافق والبدائل OEM.</div>
-        <button class="primary" type="button" onclick="prefillPayment('pro', '35000.00', 'YER')">اختيار باقة Pro</button>
-      </div>
-      <div class="tier-card">
-        <span class="badge" style="width:max-content;">Enterprise · المؤسسات</span>
-        <strong>باقة الوكالات والمولدات الصناعية</strong>
-        <div class="tier-price"><span class="localized-money" data-amount="149" data-currency="USD">$149 USD</span> <span class="meta">/ شهرياً</span></div>
-        <div class="meta">أصناف ومستودعات غير محدودة · دعم فلاتر ومولدات kVA · ربط API ومفاتيح موظفين مخصصة.</div>
-        <button type="button" onclick="prefillPayment('enterprise', '149.00', 'USD')">اختيار باقة Enterprise</button>
-      </div>
-    </div>
+    <div class="tier-grid" id="saasPlanCards"></div>
 
     <div class="admin-grid">
       <div class="panel">
-        <strong>تسجيل دفعة اشتراك وتفعيل الباقة</strong>
+        <strong data-i18n="billing.submitTitle">إرسال إثبات دفع الاشتراك للمراجعة</strong>
         <div class="badges">
           <span class="badge">بنك الكريمي (Kuraimi)</span>
           <span class="badge">جوالي (Jawali)</span>
@@ -917,6 +884,10 @@
           <option value="starter">Starter</option>
           <option value="pro" selected>Pro</option>
           <option value="enterprise">Enterprise</option>
+        </select>
+        <select id="payCycleSelect" aria-label="دورة الفوترة" data-i18n-attr="aria-label" data-i18n-aria-label="billing.cycle">
+          <option value="monthly" data-i18n="billing.monthly">شهري</option>
+          <option value="annual" data-i18n="billing.annual">سنوي</option>
         </select>
         <input id="payAmountInput" dir="auto" type="number" step="0.01" value="35000.00" placeholder="المبلغ" />
         <select id="payCurrencySelect">
@@ -931,12 +902,15 @@
           <option value="card_usd">بطاقة دولية (Card USD)</option>
         </select>
         <input id="payRefInput" dir="auto" type="text" placeholder="رقم الحوالة / المرجع البنكي (مثال: KRM-984210)" />
-        <button class="primary" id="recordPaymentBtn" type="button">تأكيد السداد وتفعيل الباقة</button>
+        <input id="payPayerInput" dir="auto" type="text" maxlength="160" placeholder="اسم صاحب الحوالة" data-i18n-attr="placeholder" data-i18n-placeholder="billing.payer" />
+        <input id="payProofInput" dir="auto" type="url" maxlength="500" placeholder="رابط إثبات الدفع الآمن (HTTPS)" data-i18n-attr="placeholder" data-i18n-placeholder="billing.proof" />
+        <textarea id="payNotesInput" dir="auto" rows="2" maxlength="2000" placeholder="ملاحظات إضافية" data-i18n-attr="placeholder" data-i18n-placeholder="billing.notes"></textarea>
+        <button class="primary" id="recordPaymentBtn" type="button" data-i18n="billing.submit">إرسال للمراجعة</button>
         <div id="paymentStatus" class="meta"></div>
       </div>
 
       <div class="panel">
-        <strong>سجل مدفوعات واشتراكات المستأجرين</strong>
+        <strong data-i18n="billing.historyTitle">سجل الدفعات ومراجعات الاشتراك</strong>
         <div id="paymentsList" style="display:flex; flex-direction:column; gap:8px; max-height:360px; overflow-y:auto;"></div>
       </div>
     </div>
@@ -1219,6 +1193,27 @@
       "store.search.placeholder": "Search part number, OEM or name",
       "store.search.vertical": "Vertical",
       "store.search.submit": "Search & filter",
+      "billing.submitTitle": "Submit subscription payment proof for review",
+      "billing.cycle": "Billing cycle",
+      "billing.monthly": "Monthly",
+      "billing.annual": "Annual",
+      "billing.payer": "Payer name",
+      "billing.proof": "Secure payment proof URL (HTTPS)",
+      "billing.notes": "Additional notes",
+      "billing.submit": "Submit for review",
+      "billing.historyTitle": "Payment and subscription review history",
+      "billing.select": "Choose plan",
+      "billing.limit.parts": "Parts",
+      "billing.limit.warehouses": "Warehouses",
+      "billing.unlimited": "Unlimited",
+      "billing.perMonth": "per month",
+      "billing.perYear": "per year",
+      "billing.pending": "Pending review",
+      "billing.approved": "Approved",
+      "billing.rejected": "Rejected",
+      "billing.approve": "Approve",
+      "billing.reject": "Reject",
+      "billing.reviewNotes": "Review notes",
       "catalog.marketplace": "Marketplace (all participating stores)",
       "catalog.search.placeholder": "Part number, OEM, name or reference…",
       "catalog.search.submit": "Search",
@@ -1318,6 +1313,8 @@
     let lbScale = 1;
     let lbActivePartId = null;
     let toastTimer = null;
+    let saasPlansCache = [];
+    let paymentsAdminMode = false;
 
     window.applyTranslations = (lang) => {
       const previousLang = currentLang;
@@ -1372,11 +1369,16 @@
         renderTenantCards();
       }
       const activeTenant = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
-      if (activeTenant) renderStorefrontHero(activeTenant);
+      if (activeTenant) {
+        renderStorefrontHero(activeTenant);
+        fillBrandingForm();
+      }
+      if (saasPlansCache.length) renderSaasPlans();
       renderParts();
       renderCartUI();
       if (previousLang !== currentLang && ordersCache.length) loadOrders();
       if (previousLang !== currentLang && tenantsList.length) loadPlatformSummary();
+      if (previousLang !== currentLang && !document.getElementById("sec-plans").classList.contains("hidden")) loadPayments();
     };
 
     function formatMoney(amount, currency = "YER") {
@@ -1523,7 +1525,10 @@
         history.replaceState(null, "", `#${section}`);
       }
       if (section === "landing" || section === "platform_admin") loadPlatformSummary();
-      if (section === "plans") loadPayments();
+      if (section === "plans") {
+        loadPayments();
+        loadSaasPlans();
+      }
     };
 
     window.openMarketplaceCatalog = async () => {
@@ -1625,8 +1630,8 @@
       document.getElementById("tbPhone").value = t.phone || "";
       document.getElementById("tbCurrency").value = t.default_currency || "YER";
       document.getElementById("tbAccent").value = t.accent_theme || "trading_emerald";
-      document.getElementById("tbPlanTier").value = t.plan_tier || "pro";
-      document.getElementById("tbPaymentMethod").value = t.payment_method || "kuraimi";
+      document.getElementById("tbSubscriptionSummary").innerHTML =
+        `${currentLang === "ar" ? "الباقة" : "Plan"}: <bdi dir="ltr">${escapeHtml(t.plan_tier || "pro")}</bdi> · ${currentLang === "ar" ? "الفوترة" : "Billing"}: <bdi dir="ltr">${escapeHtml(t.billing_cycle || "monthly")}</bdi> · ${currentLang === "ar" ? "الحالة" : "Status"}: ${escapeHtml(t.billing_status || "active")} · ${currentLang === "ar" ? "الانتهاء" : "Expires"}: <bdi dir="ltr">${escapeHtml(t.subscription_expires_at || (currentLang === "ar" ? "غير محدد" : "Not set"))}</bdi>`;
       document.getElementById("tbMarketplace").checked = Boolean(t.marketplace_opt_in);
       document.getElementById("tbActive").checked = Boolean(t.is_active);
     }
@@ -1643,6 +1648,8 @@
             <span class="badge">${escapeHtml(t.city || "-")}</span>
             <span class="badge">${t.is_active ? (currentLang === "ar" ? "نشط" : "Active") : (currentLang === "ar" ? "موقوف" : "Suspended")}</span>
             <span class="badge">${t.marketplace_opt_in ? (currentLang === "ar" ? "السوق المفتوح" : "Marketplace") : (currentLang === "ar" ? "متجر خاص" : "Private store")}</span>
+            <span class="badge">${currentLang === "ar" ? "الأصناف" : "Parts"}: <bdi dir="ltr">${t.usage?.parts?.used ?? 0}/${t.usage?.parts?.limit ?? (currentLang === "ar" ? "غير محدود" : "Unlimited")}</bdi></span>
+            <span class="badge">${currentLang === "ar" ? "المستودعات" : "Warehouses"}: <bdi dir="ltr">${t.usage?.warehouses?.used ?? 0}/${t.usage?.warehouses?.limit ?? (currentLang === "ar" ? "غير محدود" : "Unlimited")}</bdi></span>
           </div>
           <div class="row-actions" style="margin-top:4px;">
             <button class="primary" type="button" onclick="openTenantStorefront('${escapeHtml(t.tenant_slug)}')">${currentLang === "ar" ? "زيارة واجهة المتجر" : "Visit storefront"}</button>
@@ -1667,54 +1674,176 @@
       document.getElementById("platformKpis").innerHTML = kpiHtml;
     }
 
-    window.prefillPayment = (tier, amount, currency) => {
+    function billingText(key, fallbackAr) {
+      return currentLang === "en" ? (I18N_EN[key] || fallbackAr) : fallbackAr;
+    }
+
+    function planPrice(plan, cycle, currency) {
+      const price = plan.prices?.[cycle];
+      if (!price) return null;
+      if (price.currency === currency) return { currency, amount: price.amount };
+      if (price.alternate_currency === currency) {
+        return { currency, amount: price.alternate_amount };
+      }
+      return { currency: price.currency, amount: price.amount };
+    }
+
+    function updatePaymentPrice() {
+      const tier = document.getElementById("payTierSelect").value;
+      const cycle = document.getElementById("payCycleSelect").value;
+      const currencySelect = document.getElementById("payCurrencySelect");
+      const plan = saasPlansCache.find((item) => item.plan_tier === tier);
+      if (!plan) return;
+      const price = planPrice(plan, cycle, currencySelect.value);
+      if (!price) return;
+      currencySelect.value = price.currency;
+      document.getElementById("payAmountInput").value = price.amount;
+    }
+
+    function renderSaasPlans() {
+      const cards = document.getElementById("saasPlanCards");
+      cards.innerHTML = saasPlansCache.map((plan, index) => {
+        const cycle = document.getElementById("payCycleSelect").value;
+        const price = planPrice(plan, cycle, "YER") || planPrice(plan, cycle, "USD");
+        const altCurrency = price?.currency === "YER" ? "USD" : "YER";
+        const alternate = price ? planPrice(plan, cycle, altCurrency) : null;
+        const limitLabel = (label, value) =>
+          `${billingText(label === "Parts" ? "billing.limit.parts" : "billing.limit.warehouses", label)}: ${value == null ? billingText("billing.unlimited", "غير محدود") : value}`;
+        const cycleLabel = cycle === "annual"
+          ? billingText("billing.perYear", "سنوياً")
+          : billingText("billing.perMonth", "شهرياً");
+        return `
+          <div class="tier-card ${index === 1 ? "featured" : ""}">
+            <span class="badge" style="width:max-content;">${escapeHtml(currentLang === "ar" ? plan.name_ar : plan.name_en)}</span>
+            <strong>${escapeHtml(currentLang === "ar" ? plan.name_ar : plan.name_en)}</strong>
+            <div class="tier-price"><bdi dir="ltr">${escapeHtml(price ? formatMoney(price.amount, price.currency) : "—")}</bdi> <span class="meta">/ ${cycleLabel}${alternate ? ` · <bdi dir="ltr">${escapeHtml(formatMoney(alternate.amount, alternate.currency))}</bdi>` : ""}</span></div>
+            <div class="meta">${escapeHtml(limitLabel("Parts", plan.limits.parts))} · ${escapeHtml(limitLabel("Warehouses", plan.limits.warehouses))}</div>
+            <button type="button" class="${index === 1 ? "primary" : ""}" data-plan-tier="${escapeHtml(plan.plan_tier)}">${billingText("billing.select", "اختيار الباقة")}</button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function loadSaasPlans() {
+      const res = await fetch("/api/v1/saas/plans");
+      if (!res.ok) {
+        document.getElementById("saasPlanCards").textContent =
+          currentLang === "ar" ? "تعذر تحميل الباقات." : "Could not load plans.";
+        return;
+      }
+      saasPlansCache = await res.json();
+      renderSaasPlans();
+      updatePaymentPrice();
+    }
+
+    window.prefillPayment = (tier) => {
       document.getElementById("payTierSelect").value = tier;
-      document.getElementById("payAmountInput").value = amount;
-      document.getElementById("payCurrencySelect").value = currency;
+      updatePaymentPrice();
       switchSection("plans");
-      showToast(`تم تحديد باقة ${tier.toUpperCase()}`);
+      document.getElementById("payRefInput").focus();
     };
 
+    document.getElementById("saasPlanCards").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-plan-tier]");
+      if (button) window.prefillPayment(button.dataset.planTier);
+    });
+
+    document.getElementById("payTierSelect").addEventListener("change", updatePaymentPrice);
+    document.getElementById("payCycleSelect").addEventListener("change", () => {
+      updatePaymentPrice();
+      renderSaasPlans();
+    });
+    document.getElementById("payCurrencySelect").addEventListener("change", updatePaymentPrice);
+
     async function loadPayments() {
-      const res = await fetch("/api/v1/saas/payments");
-      if (!res.ok) return;
+      const headers = authHeaders();
+      const listEl = document.getElementById("paymentsList");
+      const authRes = await fetch("/api/v1/auth/verify", { headers });
+      if (!authRes.ok) {
+        listEl.textContent = currentLang === "ar"
+          ? "أدخل مفتاح موظف أو مدير في بوابة الطلبات لعرض سجل الدفعات."
+          : "Enter a staff or admin key in the orders portal to view payment history.";
+        return;
+      }
+      paymentsAdminMode = Boolean((await authRes.json()).is_admin);
+      const endpoint = paymentsAdminMode
+        ? "/api/v1/saas/payments"
+        : `/api/v1/saas/payments?tenant_slug=${encodeURIComponent(tenantSelect.value)}`;
+      const res = await fetch(endpoint, { headers });
+      if (!res.ok) {
+        listEl.textContent = currentLang === "ar" ? "تعذر تحميل سجل الدفعات." : "Could not load payments.";
+        return;
+      }
       const rows = await res.json();
-      document.getElementById("paymentsList").innerHTML = rows.map((r) => `
+      listEl.innerHTML = rows.map((r) => `
         <div class="tenant-item">
           <div style="display:flex; justify-content:space-between;">
-            <strong>${escapeHtml(r.tenant_slug)} — ${escapeHtml(r.plan_tier.toUpperCase())}</strong>
-            <span class="price">${escapeHtml(formatMoney(r.amount, r.currency))}</span>
+            <strong><bdi dir="ltr">${escapeHtml(r.tenant_slug)}</bdi> — ${escapeHtml(r.plan_tier.toUpperCase())}</strong>
+            <span class="price"><bdi dir="ltr">${escapeHtml(formatMoney(r.amount, r.currency))}</bdi></span>
           </div>
-          <div class="meta">الوسيلة: ${escapeHtml(r.payment_method)} · المرجع: ${escapeHtml(r.reference_no)} · ${escapeHtml(r.status)}</div>
+          <div class="meta">${currentLang === "ar" ? "الوسيلة" : "Method"}: ${escapeHtml(r.payment_method)} · ${currentLang === "ar" ? "المرجع" : "Reference"}: <bdi dir="ltr">${escapeHtml(r.reference_no)}</bdi> · ${escapeHtml(billingText(`billing.${r.status}`, r.status))}</div>
+          ${r.payer_name ? `<div class="meta">${currentLang === "ar" ? "الدافع" : "Payer"}: ${escapeHtml(r.payer_name)}</div>` : ""}
+          ${r.proof_url ? `<div class="meta"><a href="${escapeHtml(r.proof_url)}" target="_blank" rel="noopener noreferrer">${currentLang === "ar" ? "عرض إثبات الدفع" : "View payment proof"}</a></div>` : ""}
+          ${r.notes ? `<div class="meta">${escapeHtml(r.notes)}</div>` : ""}
+          ${paymentsAdminMode && r.status === "pending" ? `<div class="row-actions"><button type="button" data-review-payment="${escapeHtml(r.id)}" data-review-status="approved">${billingText("billing.approve", "موافقة")}</button><button type="button" data-review-payment="${escapeHtml(r.id)}" data-review-status="rejected">${billingText("billing.reject", "رفض")}</button></div>` : ""}
         </div>
-      `).join("") || `<div class="meta">لا توجد مدفوعات مسجلة بعد.</div>`;
+      `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد مدفوعات مسجلة بعد." : "No payments have been submitted."}</div>`;
     }
 
     document.getElementById("recordPaymentBtn").addEventListener("click", async () => {
       const statusEl = document.getElementById("paymentStatus");
-      statusEl.textContent = "جاري تسجيل الدفعة...";
+      statusEl.textContent = currentLang === "ar" ? "جارٍ إرسال إثبات الدفع..." : "Submitting payment proof…";
       const res = await fetch("/api/v1/saas/payments", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           tenant_slug: tenantSelect.value,
           plan_tier: document.getElementById("payTierSelect").value,
+          billing_cycle: document.getElementById("payCycleSelect").value,
           amount: document.getElementById("payAmountInput").value.trim(),
           currency: document.getElementById("payCurrencySelect").value,
           payment_method: document.getElementById("payMethodSelect").value,
           reference_no: document.getElementById("payRefInput").value.trim(),
+          payer_name: document.getElementById("payPayerInput").value.trim() || null,
+          proof_url: document.getElementById("payProofInput").value.trim() || null,
+          notes: document.getElementById("payNotesInput").value.trim() || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        statusEl.textContent = `تم تسجيل السداد وتفعيل باقة ${data.plan_tier.toUpperCase()} للمتجر ${data.tenant_slug}.`;
+        statusEl.textContent = currentLang === "ar"
+          ? `تم إرسال طلب باقة ${data.plan_tier.toUpperCase()} للمتجر ${data.tenant_slug} وهو بانتظار المراجعة.`
+          : `Plan ${data.plan_tier.toUpperCase()} for ${data.tenant_slug} was submitted for review.`;
         document.getElementById("payRefInput").value = "";
-        showToast("تم تسجيل الدفعة وتفعيل الباقة");
+        document.getElementById("payPayerInput").value = "";
+        document.getElementById("payProofInput").value = "";
+        document.getElementById("payNotesInput").value = "";
+        showToast(currentLang === "ar" ? "تم إرسال الدفعة للمراجعة" : "Payment submitted for review");
         await loadPayments();
-        await loadTenants();
       } else {
-        statusEl.textContent = data.detail || `فشل تسجيل الدفعة (رمز ${res.status})`;
+        statusEl.textContent = typeof data.detail === "string"
+          ? data.detail
+          : `Request failed (${res.status})`;
       }
+    });
+
+    document.getElementById("paymentsList").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-review-payment]");
+      if (!button || !paymentsAdminMode) return;
+      const notes = window.prompt(currentLang === "ar" ? "ملاحظات المراجعة (اختياري)" : "Review notes (optional)") || "";
+      const res = await fetch(`/api/v1/saas/payments/${encodeURIComponent(button.dataset.reviewPayment)}/review`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ status: button.dataset.reviewStatus, notes }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(typeof data.detail === "string" ? data.detail : `Review failed (${res.status})`);
+        return;
+      }
+      await loadPayments();
+      await loadTenants();
+      showToast(currentLang === "ar" ? "تم حفظ قرار مراجعة الدفع" : "Payment review saved");
     });
 
     document.getElementById("saveBrandingBtn").addEventListener("click", async () => {
@@ -1732,8 +1861,6 @@
           phone: document.getElementById("tbPhone").value.trim() || null,
           default_currency: document.getElementById("tbCurrency").value,
           accent_theme: document.getElementById("tbAccent").value,
-          plan_tier: document.getElementById("tbPlanTier").value,
-          payment_method: document.getElementById("tbPaymentMethod").value,
           marketplace_opt_in: document.getElementById("tbMarketplace").checked,
           is_active: document.getElementById("tbActive").checked,
         }),

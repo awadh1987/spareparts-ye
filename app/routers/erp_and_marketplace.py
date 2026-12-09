@@ -24,6 +24,7 @@ from app.media import (
     validate_and_detect_image,
     validate_tenant_slug,
 )
+from app.plans import enforce_tenant_write_quota
 from app.routers.orders_and_threads import MAX_MONEY_AMOUNT, ThreadMessageOut
 
 router = APIRouter(prefix="/api/v1", tags=["erp-and-marketplace"])
@@ -175,6 +176,7 @@ async def create_warehouse(
     )
     if not tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    await enforce_tenant_write_quota(db, tenant["id"], "warehouses")
 
     code = payload.code.strip().upper()
     existing = (
@@ -252,6 +254,7 @@ async def create_part(
     )
     if not tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    await enforce_tenant_write_quota(db, tenant["id"], "parts")
 
     currency = validate_currency(
         payload.currency,

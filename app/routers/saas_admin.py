@@ -3,22 +3,36 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.branding import parse_hex_color, resolve_branding_asset
-from app.main import get_db, require_admin_token, require_staff_token, settings, validate_currency
+from app.main import (
+    AuthVerifyOut,
+    get_db,
+    require_admin_token,
+    require_staff_token,
+    settings,
+    validate_currency,
+)
 from app.media import (
     MAX_IMAGE_BYTES,
+    SAFE_FILENAME_RE,
     build_storage_filename,
     validate_and_detect_image,
     validate_tenant_slug,
+)
+from app.plans import (
+    PLAN_CATALOG,
+    next_subscription_expiry,
+    plan_capacity,
+    plan_limits_for,
 )
 from app.routers.orders_and_threads import MAX_MONEY_AMOUNT
 
@@ -36,15 +50,9 @@ ALLOWED_ACCENTS = {
     "royal",
 }
 ALLOWED_TIERS = {"starter", "pro", "enterprise"}
-ALLOWED_BILLING_CYCLES = {"monthly", "quarterly", "yearly"}
+ALLOWED_BILLING_CYCLES = {"monthly", "quarterly", "annual", "yearly"}
 ALLOWED_BILLING_STATUSES = {"active", "trial", "past_due", "suspended", "cancelled"}
 ALLOWED_PAY_METHODS = {"kuraimi", "jawali", "onecash", "bank_transfer", "card_usd", "cash"}
-
-CYCLE_DAYS = {
-    "monthly": 30,
-    "quarterly": 90,
-    "yearly": 365,
-}
 
 
 def _parse_optional_timestamptz(raw: str | None) -> datetime | None:
@@ -100,6 +108,8 @@ class TenantBrandingOut(BaseModel):
     billing_status: str = "active"
     payment_method: str = "kuraimi"
     subscription_expires_at: str | None = None
+    plan_limits: dict[str, int | None] = Field(default_factory=dict)
+    usage: dict[str, dict[str, int | None]] = Field(default_factory=dict)
     default_currency: str = "YER"
     marketplace_opt_in: bool = True
     is_active: bool = True
@@ -149,7 +159,7 @@ class TenantCreateIn(BaseModel):
 
 
 class PaymentRecordIn(BaseModel):
-    tenant_slug: str
+    tenant_slug: str = Field(min_length=2, max_length=63)
     plan_tier: str = "pro"
     billing_cycle: str = "monthly"
     amount: Decimal = Field(
@@ -164,6 +174,32 @@ class PaymentRecordIn(BaseModel):
     payer_name: str | None = Field(default=None, max_length=160)
     proof_url: str | None = Field(default=None, max_length=500)
     notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("reference_no")
+    @classmethod
+    def normalize_reference(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("reference_no must not be blank")
+        return cleaned
+
+    @field_validator("proof_url")
+    @classmethod
+    def validate_proof_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        cleaned = value.strip()
+        if cleaned.startswith("https://"):
+            return cleaned
+        if cleaned.startswith("/api/v1/media/"):
+            parts = cleaned.removeprefix("/api/v1/media/").split("/")
+            if (
+                len(parts) == 2
+                and SLUG_RE.fullmatch(parts[0])
+                and SAFE_FILENAME_RE.fullmatch(parts[1])
+            ):
+                return cleaned
+        raise ValueError("proof_url must be an HTTPS URL or a tenant media URL")
 
 
 class PaymentRecordOut(BaseModel):
@@ -181,6 +217,19 @@ class PaymentRecordOut(BaseModel):
     notes: str | None = None
     reviewed_at: str | None = None
     created_at: str
+
+
+class PaymentReviewIn(BaseModel):
+    status: Literal["approved", "rejected"]
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class SaasPlanOut(BaseModel):
+    plan_tier: str
+    name_en: str
+    name_ar: str
+    limits: dict[str, int | None]
+    prices: dict[str, dict[str, str]]
 
 
 class PlatformSummaryOut(BaseModel):
@@ -203,12 +252,20 @@ class TenantLogoUploadOut(BaseModel):
 
 def _build_tenant_branding_out(row: Mapping[str, object]) -> TenantBrandingOut:
     data = dict(row)
+    parts_used = int(data.pop("parts_used", 0) or 0)
+    warehouses_used = int(data.pop("warehouses_used", 0) or 0)
     raw_logo = str(data.get("logo_url") or "").strip() or None
     raw_favicon = str(data.get("favicon_url") or "").strip() or raw_logo
     logo_href, _ = resolve_branding_asset(raw_logo, media_root=settings.media_root)
     favicon_href, _ = resolve_branding_asset(raw_favicon, media_root=settings.media_root)
     data["logo_url"] = logo_href
     data["favicon_url"] = favicon_href
+    plan_limits = plan_limits_for(str(data.get("plan_tier") or "pro"))
+    data["plan_limits"] = plan_limits
+    data["usage"] = {
+        "parts": plan_capacity(parts_used, plan_limits["parts"]),
+        "warehouses": plan_capacity(warehouses_used, plan_limits["warehouses"]),
+    }
     return TenantBrandingOut(**data)
 
 
@@ -238,7 +295,9 @@ TENANT_BRANDING_SELECT_SQL = """
         END AS subscription_expires_at,
         t.default_currency,
         t.marketplace_opt_in,
-        t.is_active
+        t.is_active,
+        (SELECT count(*) FROM spare_parts p WHERE p.tenant_id = t.id)::int AS parts_used,
+        (SELECT count(*) FROM warehouses w WHERE w.tenant_id = t.id)::int AS warehouses_used
     FROM tenants t
     LEFT JOIN tenant_branding b ON b.tenant_id = t.id
 """
@@ -267,6 +326,11 @@ async def platform_summary(db: Annotated[AsyncSession, Depends(get_db)]) -> Plat
         .one()
     )
     return PlatformSummaryOut(**row)
+
+
+@router.get("/saas/plans", response_model=list[SaasPlanOut])
+async def list_saas_plans() -> list[SaasPlanOut]:
+    return [SaasPlanOut(plan_tier=tier, **definition) for tier, definition in PLAN_CATALOG.items()]
 
 
 @router.get("/tenants", response_model=list[TenantBrandingOut])
@@ -402,6 +466,7 @@ async def create_tenant(
 async def update_tenant_branding(
     tenant_slug: str,
     payload: TenantBrandingUpdateIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TenantBrandingOut:
     slug = tenant_slug.strip().lower()
@@ -427,7 +492,8 @@ async def update_tenant_branding(
                     """
                     SELECT t.id, t.name,
                            b.tagline_en, b.logo_url, b.favicon_url, b.whatsapp,
-                           b.brand_color, b.billing_cycle, b.subscription_expires_at
+                           b.brand_color, b.plan_tier, b.billing_cycle, b.billing_status,
+                           b.payment_method, b.subscription_expires_at
                     FROM tenants t
                     LEFT JOIN tenant_branding b ON b.tenant_id = t.id
                     WHERE t.slug = :slug
@@ -443,6 +509,18 @@ async def update_tenant_branding(
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     fields_set = payload.model_fields_set
+    billing_fields = {
+        "plan_tier",
+        "billing_cycle",
+        "billing_status",
+        "payment_method",
+        "subscription_expires_at",
+    }
+    if not auth.is_admin and fields_set.intersection(billing_fields):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can change subscription billing state",
+        )
     next_tagline_en = (
         (payload.tagline_en.strip() if payload.tagline_en else None)
         if "tagline_en" in fields_set
@@ -468,6 +546,19 @@ async def update_tenant_branding(
         payload.billing_cycle
         if "billing_cycle" in fields_set
         else (tenant["billing_cycle"] or "monthly")
+    )
+    next_plan_tier = (
+        payload.plan_tier if "plan_tier" in fields_set else (tenant["plan_tier"] or "pro")
+    )
+    next_billing_status = (
+        payload.billing_status
+        if "billing_status" in fields_set
+        else (tenant["billing_status"] or "active")
+    )
+    next_payment_method = (
+        payload.payment_method
+        if "payment_method" in fields_set
+        else (tenant["payment_method"] or "kuraimi")
     )
     next_expires_at = (
         expires_at if "subscription_expires_at" in fields_set else tenant["subscription_expires_at"]
@@ -538,10 +629,10 @@ async def update_tenant_branding(
             "whatsapp": next_whatsapp,
             "brand_color": next_brand_color,
             "accent": payload.accent_theme,
-            "tier": payload.plan_tier,
+            "tier": next_plan_tier,
             "bcycle": next_billing_cycle,
-            "bstatus": payload.billing_status,
-            "pm": payload.payment_method,
+            "bstatus": next_billing_status,
+            "pm": next_payment_method,
             "expires_at": next_expires_at,
         },
     )
@@ -633,13 +724,32 @@ async def upload_tenant_logo(
 
 @router.get("/saas/payments", response_model=list[PaymentRecordOut])
 async def list_saas_payments(
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    tenant_slug: str | None = Query(default=None, min_length=2, max_length=63),
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
 ) -> list[PaymentRecordOut]:
+    if not auth.is_admin and not tenant_slug:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="tenant_slug is required for staff payment listing",
+        )
+    slug = tenant_slug.strip().lower() if tenant_slug else None
+    if slug:
+        slug = validate_tenant_slug(slug)
+    if not auth.is_admin:
+        header_slug = validate_tenant_slug(x_tenant_slug or "")
+        if slug != header_slug:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Staff may only list payments for the selected tenant",
+            )
+    where_clause = "WHERE tenant_slug = :tenant_slug" if slug else ""
     rows = (
         (
             await db.execute(
                 text(
-                    """
+                    f"""
                 SELECT
                     id::text AS id,
                     tenant_slug,
@@ -660,10 +770,12 @@ async def list_saas_payments(
                     END AS reviewed_at,
                     created_at::text AS created_at
                 FROM saas_payments
+                {where_clause}
                 ORDER BY created_at DESC
                 LIMIT 50
                 """
-                )
+                ),
+                {"tenant_slug": slug} if slug else {},
             )
         )
         .mappings()
@@ -676,11 +788,12 @@ async def list_saas_payments(
     "/saas/payments",
     response_model=PaymentRecordOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_admin_token)],
 )
 async def record_saas_payment(
     payload: PaymentRecordIn,
     db: Annotated[AsyncSession, Depends(get_db)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
 ) -> PaymentRecordOut:
     if payload.plan_tier not in ALLOWED_TIERS:
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
@@ -691,7 +804,21 @@ async def record_saas_payment(
 
     currency = validate_currency(payload.currency)
     amount = payload.amount.quantize(Decimal("0.01"))
-    slug = payload.tenant_slug.strip().lower()
+    slug = validate_tenant_slug(payload.tenant_slug)
+    if not auth.is_admin:
+        header_slug = validate_tenant_slug(x_tenant_slug or "")
+        if slug != header_slug:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Staff may only submit payments for the selected tenant",
+            )
+    if payload.proof_url and payload.proof_url.startswith("/api/v1/media/"):
+        proof_slug = payload.proof_url.removeprefix("/api/v1/media/").split("/", 1)[0]
+        if proof_slug != slug:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payment proof media must belong to the payment tenant",
+            )
 
     tenant = (
         (await db.execute(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug}))
@@ -702,9 +829,6 @@ async def record_saas_payment(
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     pid = uuid.uuid4()
-    now_utc = datetime.now(UTC)
-    next_expiry = now_utc + timedelta(days=CYCLE_DAYS[payload.billing_cycle])
-
     row = (
         (
             await db.execute(
@@ -713,12 +837,12 @@ async def record_saas_payment(
                 INSERT INTO saas_payments (
                     id, tenant_slug, plan_tier, billing_cycle, amount, currency,
                     payment_method, reference_no, payer_name, proof_url, status,
-                    notes, reviewed_at
+                    notes
                 )
                 VALUES (
                     :id, :slug, :tier, :bcycle, :amt, :curr,
-                    :pm, :ref, :payer_name, :proof_url, 'paid',
-                    :notes, :reviewed_at
+                    :pm, :ref, :payer_name, :proof_url, 'pending',
+                    :notes
                 )
                 RETURNING
                     id::text AS id,
@@ -733,7 +857,7 @@ async def record_saas_payment(
                     proof_url,
                     status,
                     notes,
-                    to_char(reviewed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
+                    NULL AS reviewed_at,
                     created_at::text AS created_at
                 """
                 ),
@@ -749,7 +873,6 @@ async def record_saas_payment(
                     "payer_name": payload.payer_name.strip() if payload.payer_name else None,
                     "proof_url": payload.proof_url.strip() if payload.proof_url else None,
                     "notes": payload.notes.strip() if payload.notes else None,
-                    "reviewed_at": now_utc,
                 },
             )
         )
@@ -757,26 +880,141 @@ async def record_saas_payment(
         .one()
     )
 
-    await db.execute(
-        text(
-            """
-            UPDATE tenant_branding
-            SET plan_tier = :tier,
-                billing_cycle = :bcycle,
-                billing_status = 'active',
-                payment_method = :pm,
-                subscription_expires_at = :expires_at,
-                updated_at = now()
-            WHERE tenant_id = :tid
-            """
-        ),
-        {
-            "tier": payload.plan_tier,
-            "bcycle": payload.billing_cycle,
-            "pm": payload.payment_method,
-            "expires_at": next_expiry,
-            "tid": tenant["id"],
-        },
+    await db.commit()
+    return PaymentRecordOut(**row)
+
+
+@router.post(
+    "/saas/payments/{payment_id}/review",
+    response_model=PaymentRecordOut,
+    dependencies=[Depends(require_admin_token)],
+)
+async def review_saas_payment(
+    payment_id: str,
+    payload: PaymentReviewIn,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PaymentRecordOut:
+    payment = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT id, tenant_slug, plan_tier, billing_cycle, payment_method, status
+                    FROM saas_payments
+                    WHERE id::text = :payment_id
+                    FOR UPDATE
+                    """
+                ),
+                {"payment_id": payment_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not payment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment not found")
+    if payment["status"] != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only pending payments can be reviewed",
+        )
+
+    now_utc = datetime.now(UTC)
+    if payload.status == "approved":
+        tenant = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT t.id, b.subscription_expires_at
+                        FROM tenants t
+                        LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+                        WHERE t.slug = :slug
+                        FOR UPDATE OF t
+                        """
+                    ),
+                    {"slug": payment["tenant_slug"]},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not tenant:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Payment tenant not found",
+            )
+        expiry = next_subscription_expiry(
+            tenant["subscription_expires_at"],
+            str(payment["billing_cycle"]),
+            now=now_utc,
+        )
+        await db.execute(
+            text(
+                """
+                INSERT INTO tenant_branding (
+                    tenant_id, brand_name_ar, brand_name_en, plan_tier,
+                    billing_cycle, billing_status, payment_method,
+                    subscription_expires_at, updated_at
+                )
+                SELECT id, name, slug, :tier, :billing_cycle, 'active', :payment_method, :expires_at, now()
+                FROM tenants
+                WHERE id = :tenant_id
+                ON CONFLICT (tenant_id) DO UPDATE
+                SET plan_tier = EXCLUDED.plan_tier,
+                    billing_cycle = EXCLUDED.billing_cycle,
+                    billing_status = 'active',
+                    payment_method = EXCLUDED.payment_method,
+                    subscription_expires_at = EXCLUDED.subscription_expires_at,
+                    updated_at = now()
+                """
+            ),
+            {
+                "tenant_id": tenant["id"],
+                "tier": payment["plan_tier"],
+                "billing_cycle": payment["billing_cycle"],
+                "payment_method": payment["payment_method"],
+                "expires_at": expiry,
+            },
+        )
+
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                    UPDATE saas_payments
+                    SET status = :review_status,
+                        reviewed_at = :reviewed_at,
+                        notes = COALESCE(:notes, notes)
+                    WHERE id = :payment_id
+                    RETURNING
+                        id::text AS id,
+                        tenant_slug,
+                        plan_tier,
+                        billing_cycle,
+                        amount::text AS amount,
+                        currency,
+                        payment_method,
+                        reference_no,
+                        payer_name,
+                        proof_url,
+                        status,
+                        notes,
+                        to_char(reviewed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
+                        created_at::text AS created_at
+                    """
+                ),
+                {
+                    "review_status": payload.status,
+                    "reviewed_at": now_utc,
+                    "notes": payload.notes.strip() if payload.notes else None,
+                    "payment_id": payment["id"],
+                },
+            )
+        )
+        .mappings()
+        .one()
     )
     await db.commit()
     return PaymentRecordOut(**row)
