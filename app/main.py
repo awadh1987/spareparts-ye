@@ -6,9 +6,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,9 +21,32 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from app.branding import (
+    DEFAULT_SITE_ORIGIN,
+    format_currency,
+    render_index_html_for_tenant,
+)
+from app.media import SLUG_RE
+
 ALLOWED_CURRENCIES = {"YER", "USD", "SAR"}
 ALLOWED_VERTICALS = {"auto_vehicle", "industrial_generator_machinery"}
 ALLOWED_GRADES = {"oem", "aftermarket", "refurbished", "used"}
+
+__all__ = [
+    "ALLOWED_CURRENCIES",
+    "ALLOWED_GRADES",
+    "ALLOWED_VERTICALS",
+    "SessionLocal",
+    "app",
+    "engine",
+    "format_currency",
+    "get_db",
+    "require_admin_token",
+    "require_staff_token",
+    "require_tenant_id",
+    "settings",
+    "validate_currency",
+]
 
 
 def validate_currency(raw_currency: str | None, fallback: str = "YER") -> str:
@@ -235,10 +258,113 @@ class PartOut(BaseModel):
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
+STOREFRONT_TENANT_SQL = """
+    SELECT
+        t.slug AS tenant_slug,
+        t.name AS tenant_name,
+        COALESCE(b.brand_name_ar, t.name) AS brand_name_ar,
+        COALESCE(b.brand_name_en, t.slug) AS brand_name_en,
+        b.tagline_ar,
+        b.tagline_en,
+        b.logo_url,
+        b.favicon_url,
+        b.city,
+        b.brand_color,
+        COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
+        t.default_currency
+    FROM tenants t
+    LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+    WHERE t.slug = :slug
+      AND t.is_active = TRUE
+"""
+
+
+def _request_origin(request: Request) -> str:
+    proto = (
+        (request.headers.get("x-forwarded-proto") or request.url.scheme or "https")
+        .split(",")[0]
+        .strip()
+    )
+    host = (
+        (
+            request.headers.get("x-forwarded-host")
+            or request.headers.get("host")
+            or request.url.netloc
+        )
+        .split(",")[0]
+        .strip()
+    )
+    if not host:
+        return DEFAULT_SITE_ORIGIN
+    return f"{proto}://{host}"
+
+
+async def _fetch_active_tenant_branding(
+    db: AsyncSession, raw_slug: str
+) -> dict[str, object] | None:
+    cleaned = raw_slug.strip().lower()
+    if not SLUG_RE.fullmatch(cleaned):
+        return None
+    row = (await db.execute(text(STOREFRONT_TENANT_SQL), {"slug": cleaned})).mappings().first()
+    return dict(row) if row else None
+
+
+@app.get("/robots.txt", include_in_schema=False)
+async def robots_txt(request: Request) -> PlainTextResponse:
+    origin = _request_origin(request)
+    content = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Allow: /store/\n"
+        "Allow: /static/\n"
+        "Disallow: /api/v1/auth/\n"
+        "Disallow: /api/v1/orders\n"
+        "Disallow: /api/v1/saas/\n"
+        f"Sitemap: {origin}/sitemap.xml\n"
+    )
+    return PlainTextResponse(content=content, media_type="text/plain; charset=utf-8")
+
 
 @app.get("/", include_in_schema=False)
-async def catalog_ui() -> FileResponse:
-    return FileResponse(path=STATIC_INDEX, media_type="text/html; charset=utf-8")
+async def catalog_ui(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    tenant: str | None = Query(default=None),
+) -> HTMLResponse:
+    template_html = STATIC_INDEX.read_text(encoding="utf-8")
+    if tenant and tenant.strip():
+        tenant_row = await _fetch_active_tenant_branding(db, tenant)
+        if tenant_row:
+            rendered = render_index_html_for_tenant(
+                template_html,
+                tenant_row,
+                base_origin=_request_origin(request),
+                media_root=settings.media_root,
+            )
+            return HTMLResponse(content=rendered, media_type="text/html; charset=utf-8")
+    return HTMLResponse(content=template_html, media_type="text/html; charset=utf-8")
+
+
+@app.get("/store/{tenant_slug}", include_in_schema=False)
+async def tenant_storefront_ui(
+    tenant_slug: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HTMLResponse:
+    tenant_row = await _fetch_active_tenant_branding(db, tenant_slug)
+    if not tenant_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant storefront not found",
+        )
+    template_html = STATIC_INDEX.read_text(encoding="utf-8")
+    rendered = render_index_html_for_tenant(
+        template_html,
+        tenant_row,
+        base_origin=_request_origin(request),
+        media_root=settings.media_root,
+    )
+    return HTMLResponse(content=rendered, media_type="text/html; charset=utf-8")
 
 
 @app.get("/healthz")

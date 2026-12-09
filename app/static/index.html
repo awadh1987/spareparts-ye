@@ -13,10 +13,63 @@
   <meta property="og:image:height" content="256" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>spareparts-ye.online — منصة SaaS لأسواق وموارد قطع الغيار والمولدات</title>
+  <script>
+    (() => {
+      try {
+        const root = document.documentElement;
+        const allowedThemes = new Set([
+          "trading_emerald", "light", "light_crisp", "dark", "slate_dark", "warm_sand", "royal",
+        ]);
+        const theme = localStorage.getItem("spye_theme_name") || root.dataset.tenantTheme || "trading_emerald";
+        const lang = localStorage.getItem("spye_lang") === "en" ? "en" : "ar";
+        root.dataset.theme = allowedThemes.has(theme) ? theme : "trading_emerald";
+        root.lang = lang;
+        root.dir = lang === "ar" ? "rtl" : "ltr";
+        if (localStorage.getItem("spye_high_contrast") === "1") {
+          root.dataset.contrast = "high";
+        }
+
+        const color = root.dataset.tenantAccent;
+        if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color || "")) {
+          const hex = color.slice(1).length === 3
+            ? color.slice(1).split("").map((part) => part + part).join("")
+            : color.slice(1);
+          const channels = hex.match(/.{2}/g).map((part) => parseInt(part, 16));
+          const [red, green, blue] = channels;
+          const linear = channels.map((channel) => {
+            const value = channel / 255;
+            return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+          const text = luminance > 0.45 ? "#09131a" : "#ffffff";
+          const factor = text === "#ffffff" ? 1.12 : 0.86;
+          const hover = [red, green, blue]
+            .map((channel) => Math.max(0, Math.min(255, Math.round(channel * factor)))
+              .toString(16).padStart(2, "0"))
+            .join("");
+          root.style.setProperty("--tenant-accent", `#${hex}`);
+          root.style.setProperty("--accent", `#${hex}`);
+          root.style.setProperty("--accent-hover", `#${hover}`);
+          root.style.setProperty("--accent-text", text);
+          root.style.setProperty("--badge", `rgba(${red}, ${green}, ${blue}, 0.16)`);
+        }
+        if (lang === "en") root.classList.add("i18n-pending");
+        document.addEventListener("DOMContentLoaded", () => {
+          try {
+            if (typeof window.applyTranslations === "function") window.applyTranslations(lang);
+          } finally {
+            root.classList.remove("i18n-pending");
+          }
+        }, { once: true });
+      } catch (error) {
+        console.error("Could not initialize storefront preferences", error);
+      }
+    })();
+  </script>
   <link
     id="faviconLink"
     rel="icon"
-    type="image/svg+xml"
+    type="image/webp"
     href="/static/logo.webp"
   />
   <style>
@@ -127,6 +180,7 @@
       outline: 3px solid var(--accent);
       outline-offset: 2px;
     }
+    html.i18n-pending body { visibility: hidden; }
 
     * { box-sizing: border-box; }
     body {
@@ -382,18 +436,18 @@
   <div class="ticker-bar">
     <div>
       <span class="live-dot"></span>
-      <strong>spareparts-ye.online</strong> — السوق المفتوح والمنصة السحابية لقطع غيار السيارات والمولدات
+      <strong>spareparts-ye.online</strong> — <span data-i18n="ticker.marketplace">السوق المفتوح والمنصة السحابية لقطع غيار السيارات والمولدات</span>
     </div>
     <div class="row-actions" style="gap:10px;">
-      <span>العملات: YER · USD · SAR</span>
-      <span>السداد: الكريمي · جوالي · ون كاش · تحويل بنكي</span>
-      <button type="button" style="padding:3px 9px; font-size:0.78rem;" onclick="openMarketplaceCatalog()">السوق المفتوح</button>
+      <span data-i18n="ticker.currencies">العملات: YER · USD · SAR</span>
+      <span data-i18n="ticker.payments">السداد: الكريمي · جوالي · ون كاش · تحويل بنكي</span>
+      <button type="button" style="padding:3px 9px; font-size:0.78rem;" onclick="openMarketplaceCatalog()" data-i18n="ticker.marketplaceButton">السوق المفتوح</button>
     </div>
   </div>
 
   <header>
     <div class="brand" onclick="switchSection('landing')">
-      <img class="logo-svg" src="/static/logo.webp" alt="Spare Parts Yemen Logo" style="border-radius:8px; object-fit:contain; background:#ffffff; padding:2px;" />
+      <img id="brandLogo" class="logo-svg" src="/static/logo.webp" alt="Spare Parts Yemen Logo" style="border-radius:8px; object-fit:contain; background:#ffffff; padding:2px;" />
       <div>
         <div id="brandTitle">spareparts-ye.online</div>
         <div class="meta" id="brandSubtitle">منصة SaaS لأسواق وموارد قطع الغيار والمولدات</div>
@@ -402,9 +456,9 @@
 
     <div class="controls">
       <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
-      <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()">🛒 السلة (<span id="headerCartCount">0</span>)</button>
-      <button id="openCreatePartBtn" type="button">+ إضافة قطعة</button>
-      <button id="highContrastBtn" type="button" aria-pressed="false" title="تبديل وضع التباين العالي">◐ تباين عالٍ</button>
+      <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()"><span data-i18n="header.cart">🛒 السلة</span> (<span id="headerCartCount">0</span>)</button>
+      <button id="openCreatePartBtn" type="button" data-i18n="header.addPart">+ إضافة قطعة</button>
+      <button id="highContrastBtn" type="button" aria-pressed="false" title="تبديل وضع التباين العالي" data-i18n="header.contrast">◐ تباين عالٍ</button>
       <button id="modeQuickBtn" type="button" title="تبديل الوضع النهاري / الليلي">☀ / 🌙</button>
       <select id="themeSelect" aria-label="السمة اللونية">
         <option value="trading_emerald">الزمردي الداكن (Trading Emerald)</option>
@@ -420,13 +474,13 @@
   </header>
 
   <nav class="nav-tabs" aria-label="أقسام المنصة">
-    <button class="tab-btn active" data-section="landing" type="button">الصفحة الرئيسية للمنصة</button>
-    <button class="tab-btn" data-section="storefront" type="button">واجهة المتجر المستأجر</button>
-    <button class="tab-btn" data-section="portal" type="button">بوابة العملاء والكتالوج</button>
-    <button class="tab-btn" data-section="items_admin" type="button">لوحة تحكم الأصناف والمخزون</button>
-    <button class="tab-btn" data-section="tenants_admin" type="button">المستأجرون والهوية</button>
-    <button class="tab-btn" data-section="plans" type="button">الباقات والمدفوعات</button>
-    <button class="tab-btn" data-section="platform_admin" type="button">إدارة المنصة SaaS Admin</button>
+    <button class="tab-btn active" data-section="landing" type="button" data-i18n="nav.home">الصفحة الرئيسية للمنصة</button>
+    <button class="tab-btn" data-section="storefront" type="button" data-i18n="nav.storefront">واجهة المتجر المستأجر</button>
+    <button class="tab-btn" data-section="portal" type="button" data-i18n="nav.portal">بوابة العملاء والكتالوج</button>
+    <button class="tab-btn" data-section="items_admin" type="button" data-i18n="nav.items">لوحة تحكم الأصناف والمخزون</button>
+    <button class="tab-btn" data-section="tenants_admin" type="button" data-i18n="nav.tenants">المستأجرون والهوية</button>
+    <button class="tab-btn" data-section="plans" type="button" data-i18n="nav.plans">الباقات والمدفوعات</button>
+    <button class="tab-btn" data-section="platform_admin" type="button" data-i18n="nav.admin">إدارة المنصة SaaS Admin</button>
   </nav>
 
   <!-- 1. SAAS LANDING PAGE -->
@@ -434,31 +488,31 @@
     <div class="hero">
       <div style="display:flex; flex-direction:column; gap:14px;">
         <div class="badges">
-          <span class="badge">منصة سحابية متعددة المستأجرين SaaS</span>
-          <span class="badge">السيارات · المولدات · المعدات الصناعية</span>
-          <span class="badge">توافق القطع · أرقام OEM · قدرة kVA</span>
+          <span class="badge" data-i18n="landing.badge.saas">منصة سحابية متعددة المستأجرين SaaS</span>
+          <span class="badge" data-i18n="landing.badge.verticals">السيارات · المولدات · المعدات الصناعية</span>
+          <span class="badge" data-i18n="landing.badge.search">توافق القطع · أرقام OEM · قدرة kVA</span>
         </div>
-        <h1 style="margin:0; font-size:1.85rem; line-height:1.35;">منصة قطع الغيار والمولدات والمعدات الصناعية في اليمن</h1>
-        <p class="meta" style="margin:0; font-size:0.97rem; line-height:1.75;">
+        <h1 style="margin:0; font-size:1.85rem; line-height:1.35;" data-i18n="landing.title">منصة قطع الغيار والمولدات والمعدات الصناعية في اليمن</h1>
+        <p class="meta" style="margin:0; font-size:0.97rem; line-height:1.75;" data-i18n="landing.description">
           أطلق متجرك المستقل بهوية تجارية مخصصة أو ابحث في السوق المفتوح عن قطع غيار السيارات والمولدات
           برقم القطعة الأصلي OEM أو التوافق أو قدرة الكيلو فولت أمبير (kVA)، مع حجز فوري للمخزون ومتابعة الطلبات بالصور.
         </p>
 
         <div class="quick-search-box" aria-label="بحث سريع في الكتالوج والسوق المفتوح">
-          <input id="heroQuickQuery" dir="auto" type="search" placeholder="ابحث برقم OEM أو SKU أو اسم القطعة (مثال: 26560145، Hilux)..." style="flex:1; min-width:210px;" />
-          <select id="heroQuickVertical" aria-label="اختيار القطاع">
-            <option value="">كل القطاعات</option>
-            <option value="auto_vehicle">السيارات والمركبات</option>
-            <option value="industrial_generator_machinery">المولدات والمعدات</option>
+          <input id="heroQuickQuery" dir="auto" type="search" placeholder="ابحث برقم OEM أو SKU أو اسم القطعة (مثال: 26560145، Hilux)..." data-i18n-attr="placeholder" data-i18n-placeholder="landing.search.placeholder" style="flex:1; min-width:210px;" />
+          <select id="heroQuickVertical" aria-label="اختيار القطاع" data-i18n-attr="aria-label" data-i18n-aria-label="landing.search.vertical">
+            <option value="" data-i18n="landing.search.all">كل القطاعات</option>
+            <option value="auto_vehicle" data-i18n="landing.search.auto">السيارات والمركبات</option>
+            <option value="industrial_generator_machinery" data-i18n="landing.search.industry">المولدات والمعدات</option>
           </select>
-          <button class="primary" type="button" onclick="runHeroQuickSearch()">بحث الآن</button>
+          <button class="primary" type="button" onclick="runHeroQuickSearch()" data-i18n="landing.search.submit">بحث الآن</button>
         </div>
 
         <div class="row-actions">
-          <button class="primary" type="button" onclick="openMarketplaceCatalog()">تصفح السوق المفتوح</button>
-          <button type="button" onclick="switchSection('storefront')">واجهة المتجر المختار</button>
-          <button type="button" onclick="switchSection('plans')">الباقات والاشتراكات</button>
-          <button type="button" onclick="switchSection('tenants_admin')">إنشاء متجر جديد</button>
+          <button class="primary" type="button" onclick="openMarketplaceCatalog()" data-i18n="landing.marketplace">تصفح السوق المفتوح</button>
+          <button type="button" onclick="switchSection('storefront')" data-i18n="landing.store">واجهة المتجر المختار</button>
+          <button type="button" onclick="switchSection('plans')" data-i18n="landing.plans">الباقات والاشتراكات</button>
+          <button type="button" onclick="switchSection('tenants_admin')" data-i18n="landing.create">إنشاء متجر جديد</button>
         </div>
       </div>
       <div class="kpi-grid" id="landingKpis"></div>
@@ -466,80 +520,80 @@
 
     <div class="feature-grid">
       <div class="feature-card">
-        <div class="badges"><span class="badge">القطاع الأول</span></div>
-        <strong>قطع غيار السيارات والمركبات</strong>
-        <div class="meta">فلاتر الزيت والهواء، الفحمات، والبكرات مع مطابقة الشركة الصانعة والطراز وسنة الصنع وأرقام OEM.</div>
-        <div class="actions"><button type="button" onclick="filterByVerticalFromLanding('auto_vehicle')">استعراض قطع السيارات</button></div>
+        <div class="badges"><span class="badge" data-i18n="landing.feature.badge.auto">القطاع الأول</span></div>
+        <strong data-i18n="landing.feature.auto.title">قطع غيار السيارات والمركبات</strong>
+        <div class="meta" data-i18n="landing.feature.auto.body">فلاتر الزيت والهواء، الفحمات، والبكرات مع مطابقة الشركة الصانعة والطراز وسنة الصنع وأرقام OEM.</div>
+        <div class="actions"><button type="button" onclick="filterByVerticalFromLanding('auto_vehicle')" data-i18n="landing.feature.auto.button">استعراض قطع السيارات</button></div>
       </div>
       <div class="feature-card">
-        <div class="badges"><span class="badge">القطاع الثاني</span></div>
-        <strong>المولدات والمعدات الصناعية</strong>
-        <div class="meta">فلاتر الوقود والهواء والمستلزمات لمحركات بيركنز وكاتربيلر ومولدات الديزل حسب قدرة kVA.</div>
-        <div class="actions"><button type="button" onclick="filterByVerticalFromLanding('industrial_generator_machinery')">استعراض قطع المولدات</button></div>
+        <div class="badges"><span class="badge" data-i18n="landing.feature.badge.industry">القطاع الثاني</span></div>
+        <strong data-i18n="landing.feature.industry.title">المولدات والمعدات الصناعية</strong>
+        <div class="meta" data-i18n="landing.feature.industry.body">فلاتر الوقود والهواء والمستلزمات لمحركات بيركنز وكاتربيلر ومولدات الديزل حسب قدرة kVA.</div>
+        <div class="actions"><button type="button" onclick="filterByVerticalFromLanding('industrial_generator_machinery')" data-i18n="landing.feature.industry.button">استعراض قطع المولدات</button></div>
       </div>
       <div class="feature-card">
-        <div class="badges"><span class="badge">المخزون والطلبات</span></div>
-        <strong>مستودعات وحجز فوري للكميات</strong>
-        <div class="meta">تسوية الأرصدة في المستودعات وحجز المخزون عند تأكيد الطلبات مع محادثات ومرفقات صور.</div>
-        <div class="actions"><button type="button" onclick="switchSection('items_admin')">إدارة الأصناف والمخزون</button></div>
+        <div class="badges"><span class="badge" data-i18n="landing.feature.badge.stock">المخزون والطلبات</span></div>
+        <strong data-i18n="landing.feature.stock.title">مستودعات وحجز فوري للكميات</strong>
+        <div class="meta" data-i18n="landing.feature.stock.body">تسوية الأرصدة في المستودعات وحجز المخزون عند تأكيد الطلبات مع محادثات ومرفقات صور.</div>
+        <div class="actions"><button type="button" onclick="switchSection('items_admin')" data-i18n="landing.feature.stock.button">إدارة الأصناف والمخزون</button></div>
       </div>
       <div class="feature-card">
-        <div class="badges"><span class="badge">هوية واشتراك SaaS</span></div>
-        <strong>واجهة مستقلة وباقات مرنة</strong>
-        <div class="meta">إدارة هوية كل متجر، العملة، خيار السوق المفتوح، وتسجيل اشتراكات الكريمي وجوالي وون كاش.</div>
-        <div class="actions"><button type="button" onclick="switchSection('plans')">الباقات والمدفوعات</button></div>
+        <div class="badges"><span class="badge" data-i18n="landing.feature.badge.branding">هوية واشتراك SaaS</span></div>
+        <strong data-i18n="landing.feature.branding.title">واجهة مستقلة وباقات مرنة</strong>
+        <div class="meta" data-i18n="landing.feature.branding.body">إدارة هوية كل متجر، العملة، خيار السوق المفتوح، وتسجيل اشتراكات الكريمي وجوالي وون كاش.</div>
+        <div class="actions"><button type="button" onclick="switchSection('plans')" data-i18n="landing.feature.branding.button">الباقات والمدفوعات</button></div>
       </div>
     </div>
 
     <div class="panel" style="margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <strong>مختارات من الكتالوج والصور المرفوعة</strong>
-        <button type="button" onclick="switchSection('portal')">عرض الكتالوج الكامل</button>
+        <strong data-i18n="landing.featured">مختارات من الكتالوج والصور المرفوعة</strong>
+        <button type="button" onclick="switchSection('portal')" data-i18n="landing.fullCatalog">عرض الكتالوج الكامل</button>
       </div>
       <div id="landingFeaturedCatalog" class="catalog view-card"></div>
     </div>
 
     <div class="panel" style="margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <strong>واجهات المتاجر المستأجرة النشطة (Tenants Storefronts)</strong>
-        <button class="primary" type="button" onclick="switchSection('tenants_admin')">+ تسجيل متجر جديد</button>
+        <strong data-i18n="landing.tenants">واجهات المتاجر المستأجرة النشطة (Tenants Storefronts)</strong>
+        <button class="primary" type="button" onclick="switchSection('tenants_admin')" data-i18n="landing.newTenant">+ تسجيل متجر جديد</button>
       </div>
       <div class="admin-grid" id="landingTenantsList"></div>
     </div>
 
     <div class="panel" style="margin-bottom:20px;">
-      <strong>كيف تبدأ على منصة spareparts-ye.online؟</strong>
+      <strong data-i18n="landing.steps">كيف تبدأ على منصة spareparts-ye.online؟</strong>
       <div class="steps-grid">
         <div class="tenant-item">
           <span class="step-num">1</span>
-          <strong>أنشئ حساب المستأجر وهويته</strong>
-          <div class="meta">حدد الاسم التجاري، المدينة، العملة (YER/USD)، والسمة اللونية من تبويب المستأجرون والهوية.</div>
+          <strong data-i18n="landing.step.one.title">أنشئ حساب المستأجر وهويته</strong>
+          <div class="meta" data-i18n="landing.step.one.body">حدد الاسم التجاري، المدينة، العملة (YER/USD)، والسمة اللونية من تبويب المستأجرون والهوية.</div>
         </div>
         <div class="tenant-item">
           <span class="step-num">2</span>
-          <strong>أضف الأصناف والصور والمخزون</strong>
-          <div class="meta">سجّل أرقام SKU وOEM، ارفع صور القطع الواضحة، واضبط أرصدة المستودعات.</div>
+          <strong data-i18n="landing.step.two.title">أضف الأصناف والصور والمخزون</strong>
+          <div class="meta" data-i18n="landing.step.two.body">سجّل أرقام SKU وOEM، ارفع صور القطع الواضحة، واضبط أرصدة المستودعات.</div>
         </div>
         <div class="tenant-item">
           <span class="step-num">3</span>
-          <strong>فعّل باقتك والسوق المفتوح</strong>
-          <div class="meta">اختر باقة Starter أو Pro أو Enterprise وسجّل مرجع الدفع لتظهر منتجاتك للعملاء.</div>
+          <strong data-i18n="landing.step.three.title">فعّل باقتك والسوق المفتوح</strong>
+          <div class="meta" data-i18n="landing.step.three.body">اختر باقة Starter أو Pro أو Enterprise وسجّل مرجع الدفع لتظهر منتجاتك للعملاء.</div>
         </div>
       </div>
     </div>
 
     <div class="panel">
-      <strong>الأسئلة الشائعة (FAQ)</strong>
+      <strong data-i18n="landing.faq.title">الأسئلة الشائعة (FAQ)</strong>
       <details class="faq-item" open>
-        <summary>كيف يعمل السوق المفتوح (Marketplace) مقارنة بواجهة المتجر المستقلة؟</summary>
-        <div class="meta" style="margin-top:6px;">يمكن لكل متجر إدارة واجهته الخاصة (`واجهة المتجر المستأجر`) والظهور كذلك في البحث الموحد للسوق المفتوح عند تفعيل `marketplace_opt_in`.</div>
+        <summary data-i18n="landing.faq.marketplace">كيف يعمل السوق المفتوح (Marketplace) مقارنة بواجهة المتجر المستقلة؟</summary>
+        <div class="meta" style="margin-top:6px;" data-i18n="landing.faq.marketplace.body">يمكن لكل متجر إدارة واجهته الخاصة (`واجهة المتجر المستأجر`) والظهور كذلك في البحث الموحد للسوق المفتوح عند تفعيل `marketplace_opt_in`.</div>
       </details>
       <details class="faq-item">
-        <summary>هل يمكن البحث حسب قدرة المولد (kVA) أو الرقم البديل للقطعة؟</summary>
-        <div class="meta" style="margin-top:6px;">نعم، تتيح بوابة الكتالوج البحث حسب الشركة الصانعة، الطراز، سنة الصنع، قدرة المعدة/المولد، والأرقام البديلة OEM/SKU.</div>
+        <summary data-i18n="landing.faq.fitment">هل يمكن البحث حسب قدرة المولد (kVA) أو الرقم البديل للقطعة؟</summary>
+        <div class="meta" style="margin-top:6px;" data-i18n="landing.faq.fitment.body">نعم، تتيح بوابة الكتالوج البحث حسب الشركة الصانعة، الطراز، سنة الصنع، قدرة المعدة/المولد، والأرقام البديلة OEM/SKU.</div>
       </details>
       <details class="faq-item">
-        <summary>ما العملات ووسائل السداد المدعومة لاشتراكات المنصة؟</summary>
+        <summary data-i18n="landing.faq.payments">ما العملات ووسائل السداد المدعومة لاشتراكات المنصة؟</summary>
         <div class="meta" style="margin-top:6px;">تدعم المنصة الريال اليمني (YER) والدولار (USD) والريال السعودي (SAR)، مع تسجيل مراجع الدفع عبر الكريمي، جوالي، ون كاش، والتحويل البنكي.</div>
       </details>
     </div>
@@ -553,17 +607,35 @@
         <h2 id="tenantHeroTitle" style="margin:0; font-size:1.65rem;"></h2>
         <p id="tenantHeroTagline" class="meta" style="margin:0; font-size:0.95rem;"></p>
         <div class="row-actions">
-          <button class="primary" type="button" onclick="switchSection('portal')">فتح بوابة الطلبات والكتالوج الكامل</button>
-          <button type="button" onclick="switchSection('items_admin')">إدارة أصناف هذا المتجر</button>
+          <button class="primary" type="button" onclick="switchSection('portal')" data-i18n="store.openPortal">فتح بوابة الطلبات والكتالوج الكامل</button>
+          <button type="button" onclick="switchSection('items_admin')" data-i18n="store.manage">إدارة أصناف هذا المتجر</button>
         </div>
       </div>
       <div class="panel" style="margin:0;">
-        <strong>معلومات التواصل والاشتراك</strong>
+        <strong data-i18n="store.contact">معلومات التواصل والاشتراك</strong>
         <div id="tenantHeroContact" class="meta"></div>
       </div>
     </div>
     <div class="panel">
-      <strong>كتالوج قطع الغيار الخاصة بهذا المتجر</strong>
+      <strong data-i18n="store.catalog">كتالوج قطع الغيار الخاصة بهذا المتجر</strong>
+      <div class="filter-toolbar" aria-label="بحث وتصفية كتالوج المتجر">
+        <div class="row-actions">
+          <input id="storefrontSearchInput" dir="auto" type="search" placeholder="ابحث برقم القطعة أو OEM أو الاسم" data-i18n-attr="placeholder" data-i18n-placeholder="store.search.placeholder" style="flex:1; min-width:180px;" />
+          <select id="storefrontVerticalFilter" aria-label="القطاع" data-i18n-attr="aria-label" data-i18n-aria-label="store.search.vertical">
+            <option value="" data-i18n="catalog.vertical.all">جميع القطاعات</option>
+            <option value="auto_vehicle" data-i18n="catalog.vertical.auto">السيارات والمركبات</option>
+            <option value="industrial_generator_machinery" data-i18n="catalog.vertical.industry">المولدات والمعدات الصناعية</option>
+          </select>
+          <select id="storefrontGradeFilter" aria-label="حالة القطعة" data-i18n-attr="aria-label" data-i18n-aria-label="store.search.grade">
+            <option value="" data-i18n="catalog.grade.all">جميع الحالات</option>
+            <option value="oem" data-i18n="catalog.grade.oem">أصلي وكالة (OEM)</option>
+            <option value="aftermarket" data-i18n="catalog.grade.aftermarket">بديل تجاري (Aftermarket)</option>
+            <option value="refurbished" data-i18n="catalog.grade.refurbished">مجدد / موضب</option>
+            <option value="used" data-i18n="catalog.grade.used">مستعمل</option>
+          </select>
+          <button class="primary" id="storefrontSearchBtn" type="button" data-i18n="store.search.submit">بحث وتصفية</button>
+        </div>
+      </div>
       <div id="storefrontCatalog" class="catalog view-card"></div>
     </div>
   </section>
@@ -576,19 +648,19 @@
           <div class="row-actions">
             <label class="check-label">
               <input id="marketplaceToggle" type="checkbox" />
-              <span>السوق المفتوح (جميع المتاجر المشاركة)</span>
+              <span data-i18n="catalog.marketplace">السوق المفتوح (جميع المتاجر المشاركة)</span>
             </label>
             <select id="verticalFilter" aria-label="القطاع">
               <option value="">جميع القطاعات</option>
-              <option value="auto_vehicle">السيارات والمركبات</option>
-              <option value="industrial_generator_machinery">المولدات والمعدات الصناعية</option>
+              <option value="auto_vehicle" data-i18n="catalog.vertical.auto">السيارات والمركبات</option>
+              <option value="industrial_generator_machinery" data-i18n="catalog.vertical.industry">المولدات والمعدات الصناعية</option>
             </select>
             <select id="gradeFilter" aria-label="حالة القطعة">
               <option value="">جميع الحالات</option>
-              <option value="oem">أصلي وكالة (OEM)</option>
-              <option value="aftermarket">بديل تجاري (Aftermarket)</option>
-              <option value="refurbished">مجدد / موضب</option>
-              <option value="used">مستعمل</option>
+              <option value="oem" data-i18n="catalog.grade.oem">أصلي وكالة (OEM)</option>
+              <option value="aftermarket" data-i18n="catalog.grade.aftermarket">بديل تجاري (Aftermarket)</option>
+              <option value="refurbished" data-i18n="catalog.grade.refurbished">مجدد / موضب</option>
+              <option value="used" data-i18n="catalog.grade.used">مستعمل</option>
             </select>
             <select id="viewSelect" class="hidden" aria-label="نمط العرض">
               <option value="card">عرض البطاقات</option>
@@ -598,102 +670,102 @@
               <option value="large_icons">أيقونات كبيرة</option>
             </select>
             <div class="view-mode-bar" id="viewModeBar" role="group" aria-label="محدد نمط عرض الكتالوج">
-              <button type="button" class="view-mode-btn active" data-view="card" title="عرض البطاقات">▦ بطاقات</button>
-              <button type="button" class="view-mode-btn" data-view="list" title="عرض القائمة">☰ قائمة</button>
-              <button type="button" class="view-mode-btn" data-view="small_icons" title="أيقونات صغيرة">∷ صغيرة</button>
-              <button type="button" class="view-mode-btn" data-view="medium_icons" title="أيقونات متوسطة">⊞ متوسطة</button>
-              <button type="button" class="view-mode-btn" data-view="large_icons" title="أيقونات كبيرة">▣ كبيرة</button>
+              <button type="button" class="view-mode-btn active" data-view="card" title="عرض البطاقات">▦ <span data-i18n="catalog.view.card">بطاقات</span></button>
+              <button type="button" class="view-mode-btn" data-view="list" title="عرض القائمة">☰ <span data-i18n="catalog.view.list">قائمة</span></button>
+              <button type="button" class="view-mode-btn" data-view="small_icons" title="أيقونات صغيرة">∷ <span data-i18n="catalog.view.small">صغيرة</span></button>
+              <button type="button" class="view-mode-btn" data-view="medium_icons" title="أيقونات متوسطة">⊞ <span data-i18n="catalog.view.medium">متوسطة</span></button>
+              <button type="button" class="view-mode-btn" data-view="large_icons" title="أيقونات كبيرة">▣ <span data-i18n="catalog.view.large">كبيرة</span></button>
             </div>
-            <input id="searchInput" dir="auto" type="search" placeholder="رقم القطعة، OEM، الاسم، مرجع..." style="flex:1; min-width:180px;" />
-            <button class="primary" id="searchBtn" type="button">بحث</button>
+            <input id="searchInput" dir="auto" type="search" placeholder="رقم القطعة، OEM، الاسم، مرجع..." data-i18n-attr="placeholder" data-i18n-placeholder="catalog.search.placeholder" style="flex:1; min-width:180px;" />
+            <button class="primary" id="searchBtn" type="button" data-i18n="catalog.search.submit">بحث</button>
           </div>
           <div class="fitment-bar" aria-label="بحث التوافق والمراجع البديلة">
-            <input id="fitMakeInput" dir="auto" type="text" placeholder="الشركة الصانعة (Toyota / Perkins)" />
-            <input id="fitModelInput" dir="auto" type="text" placeholder="الطراز / المحرك (Hilux / 1104D-44)" />
-            <input id="fitYearInput" dir="auto" type="number" min="1950" max="2035" placeholder="سنة الصنع (2020)" />
-            <input id="fitEquipInput" dir="auto" type="text" placeholder="القدرة / المعدة (100 kVA)" />
-            <input id="fitRefInput" dir="auto" type="text" placeholder="رقم بديل / OEM / SKU" />
+            <input id="fitMakeInput" dir="auto" type="text" placeholder="الشركة الصانعة (Toyota / Perkins)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.fit.make" />
+            <input id="fitModelInput" dir="auto" type="text" placeholder="الطراز / المحرك (Hilux / 1104D-44)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.fit.model" />
+            <input id="fitYearInput" dir="auto" type="number" min="1950" max="2035" placeholder="سنة الصنع (2020)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.fit.year" />
+            <input id="fitEquipInput" dir="auto" type="text" placeholder="القدرة / المعدة (100 kVA)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.fit.equipment" />
+            <input id="fitRefInput" dir="auto" type="text" placeholder="رقم بديل / OEM / SKU" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.fit.ref" />
             <div style="display:flex; gap:6px;">
-              <button class="primary" id="fitSearchBtn" type="button">بحث التوافق</button>
-              <button id="fitClearBtn" type="button">إعادة ضبط</button>
+              <button class="primary" id="fitSearchBtn" type="button" data-i18n="catalog.fitment.submit">بحث التوافق</button>
+              <button id="fitClearBtn" type="button" data-i18n="catalog.fitment.clear">إعادة ضبط</button>
             </div>
           </div>
         </div>
-        <div id="statusBar" class="meta" style="margin-bottom:10px;">جاري تحميل الكتالوج...</div>
+        <div id="statusBar" class="meta" style="margin-bottom:10px;" data-i18n="catalog.loading">جاري تحميل الكتالوج...</div>
         <div id="catalogGrid" class="catalog view-card"></div>
       </div>
 
       <aside class="sidebar">
         <div class="panel" id="portalCartPanel">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <strong>🛒 سلة الطلب وإتمام الشراء</strong>
-            <button type="button" id="clearCartBtn" style="padding:4px 8px; font-size:0.78rem;">إفراغ</button>
+            <strong data-i18n="orders.cart">🛒 سلة الطلب وإتمام الشراء</strong>
+            <button type="button" id="clearCartBtn" style="padding:4px 8px; font-size:0.78rem;" data-i18n="orders.clear">إفراغ</button>
           </div>
           <div id="cartItemsList" style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;"></div>
           <div id="cartSubtotalBar" class="price" style="font-size:0.95rem;">الإجمالي: 0.00 YER</div>
-          <input id="cartCustomerName" dir="auto" type="text" placeholder="اسم العميل / الورشة / الجهة" />
+          <input id="cartCustomerName" dir="auto" type="text" placeholder="اسم العميل / الورشة / الجهة" data-i18n-attr="placeholder" data-i18n-placeholder="orders.customerName" />
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-            <input id="cartCustomerPhone" dir="auto" type="tel" placeholder="رقم الهاتف / واتساب" />
-            <input id="cartCustomerCity" dir="auto" type="text" placeholder="المدينة (صنعاء / عدن)" />
+            <input id="cartCustomerPhone" dir="auto" type="tel" placeholder="رقم الهاتف / واتساب" data-i18n-attr="placeholder" data-i18n-placeholder="orders.phone" />
+            <input id="cartCustomerCity" dir="auto" type="text" placeholder="المدينة (صنعاء / عدن)" data-i18n-attr="placeholder" data-i18n-placeholder="orders.city" />
           </div>
-          <textarea id="cartNotes" dir="auto" rows="2" placeholder="ملاحظات الطلب، رقم الشاصي VIN، أو قدرة المولد kVA..."></textarea>
-          <button class="primary" id="submitCartOrderBtn" type="button">إرسال الطلب المجمع الآن</button>
+          <textarea id="cartNotes" dir="auto" rows="2" placeholder="ملاحظات الطلب، رقم الشاصي VIN، أو قدرة المولد kVA..." data-i18n-attr="placeholder" data-i18n-placeholder="orders.notes"></textarea>
+          <button class="primary" id="submitCartOrderBtn" type="button" data-i18n="orders.submit">إرسال الطلب المجمع الآن</button>
           <div id="cartCheckoutFeedback" class="meta"></div>
         </div>
 
         <div class="panel">
-          <strong>التحقق العام من مرجع الطلب</strong>
+          <strong data-i18n="orders.verifyTitle">التحقق العام من مرجع الطلب</strong>
           <div style="display:flex; gap:6px;">
-            <input id="verifyOrderRefInput" dir="auto" type="text" placeholder="رقم الطلب (مثال: SP-... أو ORD-...)" style="flex:1;" />
-            <button type="button" id="verifyOrderBtn">تحقق</button>
+            <input id="verifyOrderRefInput" dir="auto" type="text" placeholder="رقم الطلب (مثال: SP-... أو ORD-...)" data-i18n-attr="placeholder" data-i18n-placeholder="orders.reference" style="flex:1;" />
+            <button type="button" id="verifyOrderBtn" data-i18n="orders.verify">تحقق</button>
           </div>
           <div id="verifyOrderResult" class="meta"></div>
         </div>
 
         <div class="panel">
-          <strong>مفتاح الكتابة للموظفين (X-API-Key)</strong>
+          <strong data-i18n="orders.apiKey">مفتاح الكتابة للموظفين (X-API-Key)</strong>
           <input id="apiKeyInput" dir="auto" type="password" placeholder="أدخل API_WRITE_TOKEN لعمليات الإضافة والتعديل" />
-          <div class="meta">يُحفظ في جلسة المتصفح عند تفعيل الحماية على الخادم.</div>
+          <div class="meta" data-i18n="orders.apiKey.desc">يُحفظ في جلسة المتصفح عند تفعيل الحماية على الخادم.</div>
         </div>
 
         <div class="panel">
-          <strong>إدارة الطلبات ومحادثة القطعة</strong>
-          <select id="orderSelect" aria-label="الطلب">
-            <option value="">اختر طلباً...</option>
+          <strong data-i18n="orders.manage">إدارة الطلبات ومحادثة القطعة</strong>
+          <select id="orderSelect" aria-label="الطلب" data-i18n-attr="aria-label" data-i18n-aria-label="orders.manage">
+            <option value="" data-i18n="orders.choose">اختر طلباً...</option>
           </select>
           <div id="orderDetailBox" class="order-detail-box">
-            <span class="meta">اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز.</span>
+            <span class="meta" data-i18n="orders.noSelection">اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز.</span>
           </div>
           <div class="row-actions">
-            <select id="orderStatusSelect" aria-label="حالة الطلب" style="flex:1;">
+            <select id="orderStatusSelect" aria-label="حالة الطلب" data-i18n-attr="aria-label" data-i18n-aria-label="orders.orderStatus" style="flex:1;">
               <option value="confirmed">تأكيد الطلب وحجز المخزون (confirmed)</option>
               <option value="fulfilled">صرف وتسليم الطلب (fulfilled)</option>
               <option value="cancelled">إلغاء الطلب (cancelled)</option>
             </select>
-            <button class="primary" id="updateOrderStatusBtn" type="button">تحديث الحالة</button>
+            <button class="primary" id="updateOrderStatusBtn" type="button" data-i18n="orders.update">تحديث الحالة</button>
           </div>
           <div id="orderStatusFeedback" class="meta"></div>
           <div id="threadBox" class="thread-box"></div>
-          <div class="quick-chips" id="quickReplyChips" aria-label="ردود سريعة">
-            <button type="button" class="quick-chip" data-reply="هل القطعة متوفرة للتسليم الفوري؟">متوفرة للتسليم؟</button>
-            <button type="button" class="quick-chip" data-reply="يرجى تأكيد مطابقة رقم OEM / الشاصي">مطابقة OEM</button>
-            <button type="button" class="quick-chip" data-reply="هل تناسب مولد الديزل بالقدرة المطلوبة kVA؟">توافق kVA</button>
-            <button type="button" class="quick-chip" data-reply="تم تأكيد الطلب وحجز الكمية في المستودع">تم الحجز</button>
+          <div class="quick-chips" id="quickReplyChips" aria-label="ردود سريعة" data-i18n-attr="aria-label" data-i18n-aria-label="orders.quickReplies">
+            <button type="button" class="quick-chip" data-reply="هل القطعة متوفرة للتسليم الفوري؟" data-i18n="orders.reply.available">متوفرة للتسليم؟</button>
+            <button type="button" class="quick-chip" data-reply="يرجى تأكيد مطابقة رقم OEM / الشاصي" data-i18n="orders.reply.oem">مطابقة OEM</button>
+            <button type="button" class="quick-chip" data-reply="هل تناسب مولد الديزل بالقدرة المطلوبة kVA؟" data-i18n="orders.reply.kva">توافق kVA</button>
+            <button type="button" class="quick-chip" data-reply="تم تأكيد الطلب وحجز الكمية في المستودع" data-i18n="orders.reply.reserved">تم الحجز</button>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
-            <label class="meta" for="threadRoleSelect">المرسل:</label>
+            <label class="meta" for="threadRoleSelect" data-i18n="orders.sender">المرسل:</label>
             <select id="threadRoleSelect" aria-label="صفة المرسل" style="flex:1;">
-              <option value="buyer">عميل / مشتري (buyer)</option>
-              <option value="seller">بائع المتجر (seller)</option>
-              <option value="staff">موظف المخزون (staff)</option>
+              <option value="buyer" data-i18n="orders.buyer">عميل / مشتري (buyer)</option>
+              <option value="seller" data-i18n="orders.seller">بائع المتجر (seller)</option>
+              <option value="staff" data-i18n="orders.staff">موظف المخزون (staff)</option>
             </select>
           </div>
-          <textarea id="threadInput" dir="auto" rows="2" placeholder="استفسر عن التوافق أو قدرة الكيلو فولت أمبير أو أرفق ملاحظة..."></textarea>
-          <input id="threadAttach" dir="auto" type="text" placeholder="رابط مرفق اختياري (/api/v1/media/...)" />
+          <textarea id="threadInput" dir="auto" rows="2" placeholder="استفسر عن التوافق أو قدرة الكيلو فولت أمبير أو أرفق ملاحظة..." data-i18n-attr="placeholder" data-i18n-placeholder="orders.thread.placeholder"></textarea>
+          <input id="threadAttach" dir="auto" type="text" placeholder="رابط مرفق اختياري (/api/v1/media/...)" data-i18n-attr="placeholder" data-i18n-placeholder="orders.attachment.placeholder" />
           <div class="row-actions">
-            <button class="primary" id="sendThreadBtn" type="button">إرسال رسالة</button>
+            <button class="primary" id="sendThreadBtn" type="button" data-i18n="orders.send">إرسال رسالة</button>
             <label class="badge" style="cursor:pointer; padding:7px 10px;">
-              📷 إرفاق صورة للطلب
+              <span data-i18n="orders.attachPhoto">📷 إرفاق صورة للطلب</span>
               <input id="threadPhotoInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
             </label>
           </div>
@@ -811,21 +883,21 @@
       <div class="tier-card">
         <span class="badge" style="width:max-content;">Starter · البداية</span>
         <strong>باقة المتجر الواحد</strong>
-        <div class="tier-price">15,000 YER <span class="meta">/ شهرياً (أو $29)</span></div>
+        <div class="tier-price"><span class="localized-money" data-amount="15000" data-currency="YER">15,000 YER</span> <span class="meta">/ شهرياً (أو <span class="localized-money" data-amount="29" data-currency="USD">$29</span>)</span></div>
         <div class="meta">حتى 500 صنف · مستودع واحد · واجهة متجر مخصصة · طلبات ومحادثات بالصور.</div>
         <button type="button" onclick="prefillPayment('starter', '15000.00', 'YER')">اختيار باقة Starter</button>
       </div>
       <div class="tier-card featured">
         <span class="badge" style="width:max-content;">Pro · الأكثر طلباً</span>
         <strong>الباقة الاحترافية والسوق المفتوح</strong>
-        <div class="tier-price">35,000 YER <span class="meta">/ شهرياً (أو $69)</span></div>
+        <div class="tier-price"><span class="localized-money" data-amount="35000" data-currency="YER">35,000 YER</span> <span class="meta">/ شهرياً (أو <span class="localized-money" data-amount="69" data-currency="USD">$69</span>)</span></div>
         <div class="meta">حتى 5,000 صنف · 5 مستودعات · الظهور في السوق المفتوح · بحث التوافق والبدائل OEM.</div>
         <button class="primary" type="button" onclick="prefillPayment('pro', '35000.00', 'YER')">اختيار باقة Pro</button>
       </div>
       <div class="tier-card">
         <span class="badge" style="width:max-content;">Enterprise · المؤسسات</span>
         <strong>باقة الوكالات والمولدات الصناعية</strong>
-        <div class="tier-price">$149 USD <span class="meta">/ شهرياً</span></div>
+        <div class="tier-price"><span class="localized-money" data-amount="149" data-currency="USD">$149 USD</span> <span class="meta">/ شهرياً</span></div>
         <div class="meta">أصناف ومستودعات غير محدودة · دعم فلاتر ومولدات kVA · ربط API ومفاتيح موظفين مخصصة.</div>
         <button type="button" onclick="prefillPayment('enterprise', '149.00', 'USD')">اختيار باقة Enterprise</button>
       </div>
@@ -897,68 +969,68 @@
 
   <dialog id="lightbox" class="modal-box">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-      <strong id="lbTitle">معاينة القطعة</strong>
+      <strong id="lbTitle" data-i18n="modal.preview">معاينة القطعة</strong>
       <div class="row-actions">
-        <button type="button" id="lbZoomOutBtn" title="تصغير">−</button>
+        <button type="button" id="lbZoomOutBtn" title="تصغير" data-i18n-attr="title" data-i18n-title="modal.zoomOut">−</button>
         <button type="button" id="lbZoomResetBtn" title="الحجم الأصلي">100%</button>
-        <button type="button" id="lbZoomInBtn" title="تكبير">+</button>
-        <a id="lbDownloadLink" href="#" download><button type="button">⬇ تحميل الصورة</button></a>
-        <button type="button" class="primary" id="lbAddCartBtn">+ أضف للسلة</button>
-        <button id="closeLbBtn" type="button">إغلاق</button>
+        <button type="button" id="lbZoomInBtn" title="تكبير" data-i18n-attr="title" data-i18n-title="modal.zoomIn">+</button>
+        <a id="lbDownloadLink" href="#" download><button type="button" data-i18n="modal.download">⬇ تحميل الصورة</button></a>
+        <button type="button" class="primary" id="lbAddCartBtn" data-i18n="modal.addCart">+ أضف للسلة</button>
+        <button id="closeLbBtn" type="button" data-i18n="modal.close">إغلاق</button>
       </div>
     </div>
-    <div id="lbStage" class="lb-stage" title="مرر الفأرة أو استخدم عجلة التمرير للتكبير والتحريك">
-      <img id="lbImg" alt="صورة القطعة الكاملة" />
+    <div id="lbStage" class="lb-stage" title="مرر الفأرة أو استخدم عجلة التمرير للتكبير والتحريك" data-i18n-attr="title" data-i18n-title="modal.zoomHelp">
+      <img id="lbImg" alt="صورة القطعة الكاملة" data-i18n-attr="alt" data-i18n-alt="modal.imageAlt" />
     </div>
     <div id="lbMeta" class="lb-meta-grid"></div>
   </dialog>
 
   <dialog id="cartDrawer" class="modal-box" style="max-width:560px;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-      <strong>🛒 سلة المشتريات السريعة</strong>
-      <button type="button" onclick="document.getElementById('cartDrawer').close()">إغلاق</button>
+      <strong data-i18n="modal.cart">🛒 سلة المشتريات السريعة</strong>
+      <button type="button" onclick="document.getElementById('cartDrawer').close()" data-i18n="modal.close">إغلاق</button>
     </div>
     <div id="drawerCartItems" style="display:flex; flex-direction:column; gap:8px; max-height:42vh; overflow-y:auto;"></div>
     <div id="drawerCartTotal" class="price" style="margin:10px 0;">الإجمالي: 0.00 YER</div>
     <div class="row-actions" style="justify-content:flex-end;">
-      <button type="button" onclick="clearCart()">إفراغ السلة</button>
-      <button type="button" class="primary" onclick="proceedFromDrawerToCheckout()">متابعة بيانات العميل وإرسال الطلب</button>
+      <button type="button" onclick="clearCart()" data-i18n="modal.clearCart">إفراغ السلة</button>
+      <button type="button" class="primary" onclick="proceedFromDrawerToCheckout()" data-i18n="modal.checkout">متابعة بيانات العميل وإرسال الطلب</button>
     </div>
   </dialog>
 
   <dialog id="partFormModal" class="modal-box">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <strong id="partFormTitle">إضافة قطعة غيار جديدة</strong>
-      <button id="closePartFormBtn" type="button">إغلاق</button>
+      <strong id="partFormTitle" data-i18n="modal.newPart">إضافة قطعة غيار جديدة</strong>
+      <button id="closePartFormBtn" type="button" data-i18n="modal.close">إغلاق</button>
     </div>
     <form id="partForm">
       <input type="hidden" id="editPartId" />
       <div class="form-grid">
-        <input id="pfSku" dir="auto" type="text" placeholder="رمز المخزون SKU (مثال: TOY-90915-YZZD4)" required />
-        <input id="pfOem" dir="auto" type="text" placeholder="رقم القطعة الأصلي OEM" required />
-        <input id="pfBrand" dir="auto" type="text" placeholder="الماركة (مثال: Toyota، Perkins)" />
-        <input id="pfName" dir="auto" type="text" placeholder="اسم القطعة" required />
+        <input id="pfSku" dir="auto" type="text" placeholder="رمز المخزون SKU (مثال: TOY-90915-YZZD4)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.sku" required />
+        <input id="pfOem" dir="auto" type="text" placeholder="رقم القطعة الأصلي OEM" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.oem" required />
+        <input id="pfBrand" dir="auto" type="text" placeholder="الماركة (مثال: Toyota، Perkins)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.brand" />
+        <input id="pfName" dir="auto" type="text" placeholder="اسم القطعة" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.name" required />
         <select id="pfVertical">
-          <option value="auto_vehicle">السيارات والمركبات (auto_vehicle)</option>
-          <option value="industrial_generator_machinery">المولدات والمعدات الصناعية (industrial_generator_machinery)</option>
+          <option value="auto_vehicle" data-i18n="catalog.form.vertical.auto">السيارات والمركبات (auto_vehicle)</option>
+          <option value="industrial_generator_machinery" data-i18n="catalog.form.vertical.industry">المولدات والمعدات الصناعية (industrial_generator_machinery)</option>
         </select>
         <select id="pfGrade">
-          <option value="oem">أصلي وكالة (oem)</option>
-          <option value="aftermarket">بديل تجاري (aftermarket)</option>
-          <option value="refurbished">مجدد / موضب (refurbished)</option>
-          <option value="used">مستعمل (used)</option>
+          <option value="oem" data-i18n="catalog.form.grade.oem">أصلي وكالة (oem)</option>
+          <option value="aftermarket" data-i18n="catalog.form.grade.aftermarket">بديل تجاري (aftermarket)</option>
+          <option value="refurbished" data-i18n="catalog.form.grade.refurbished">مجدد / موضب (refurbished)</option>
+          <option value="used" data-i18n="catalog.form.grade.used">مستعمل (used)</option>
         </select>
-        <input id="pfUnit" dir="auto" type="text" value="قطعة" placeholder="الوحدة (قطعة، طقم)" />
-        <input id="pfCurrency" dir="auto" type="text" value="YER" placeholder="العملة (YER، USD)" />
-        <input id="pfPrice" dir="auto" type="number" step="0.01" min="0" placeholder="سعر الوحدة" required />
-        <input id="pfWarranty" dir="auto" type="text" placeholder="ملاحظات الضمان" />
+        <input id="pfUnit" dir="auto" type="text" value="قطعة" placeholder="الوحدة (قطعة، طقم)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.unit" />
+        <input id="pfCurrency" dir="auto" type="text" value="YER" placeholder="العملة (YER، USD)" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.currency" />
+        <input id="pfPrice" dir="auto" type="number" step="0.01" min="0" placeholder="سعر الوحدة" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.price" required />
+        <input id="pfWarranty" dir="auto" type="text" placeholder="ملاحظات الضمان" data-i18n-attr="placeholder" data-i18n-placeholder="catalog.form.warranty" />
       </div>
       <label class="check-label" style="margin-bottom:10px;">
         <input id="pfPublished" type="checkbox" checked />
-        <span>منشور في الكتالوج والسوق (is_published)</span>
+        <span data-i18n="catalog.form.published">منشور في الكتالوج والسوق (is_published)</span>
       </label>
       <div style="display:flex; gap:8px; justify-content:flex-end;">
-        <button type="submit" class="primary" id="savePartBtn">حفظ القطعة</button>
+        <button type="submit" class="primary" id="savePartBtn" data-i18n="modal.savePart">حفظ القطعة</button>
       </div>
       <div id="partFormStatus" class="meta" style="margin-top:8px;"></div>
     </form>
@@ -972,6 +1044,216 @@
     const LS_CART_PREFIX = "spye_cart_";
     const SS_API_KEY = "spye_api_key";
 
+    const I18N_EN = {
+      "nav.home": "Platform home",
+      "nav.storefront": "Tenant storefront",
+      "nav.portal": "Customer portal & catalog",
+      "nav.items": "Parts & inventory",
+      "nav.tenants": "Tenants & branding",
+      "nav.plans": "Plans & payments",
+      "nav.admin": "SaaS administration",
+      "header.cart": "Cart",
+      "header.addPart": "+ Add part",
+      "header.contrast": "◐ High contrast",
+      "landing.badge.saas": "Multi-tenant cloud platform (SaaS)",
+      "landing.badge.verticals": "Automotive · generators · industrial equipment",
+      "landing.badge.search": "Part fitment · OEM numbers · kVA capacity",
+      "landing.title": "Spare parts, generators and industrial equipment in Yemen",
+      "landing.description": "Launch your own branded store or search the marketplace for automotive and generator parts by OEM number, fitment or kVA capacity, with live stock reservation and order tracking.",
+      "landing.search.placeholder": "Search OEM, SKU or part name (e.g. 26560145, Hilux)…",
+      "landing.search.vertical": "Choose a vertical",
+      "landing.search.all": "All verticals",
+      "landing.search.auto": "Automotive & vehicles",
+      "landing.search.industry": "Generators & equipment",
+      "landing.search.submit": "Search now",
+      "landing.marketplace": "Browse marketplace",
+      "landing.store": "Selected storefront",
+      "landing.plans": "Plans & subscriptions",
+      "landing.create": "Create a store",
+      "landing.featured": "Featured catalog & uploaded images",
+      "landing.fullCatalog": "View full catalog",
+      "landing.tenants": "Active tenant storefronts",
+      "landing.newTenant": "+ Register a store",
+      "landing.steps": "Getting started",
+      "landing.feature.auto.title": "Automotive & vehicle spare parts",
+      "landing.feature.auto.body": "Oil and air filters, brake pads and pulleys, matched by manufacturer, model, year and OEM numbers.",
+      "landing.feature.auto.button": "Browse automotive parts",
+      "landing.feature.industry.title": "Generators & industrial equipment",
+      "landing.feature.industry.body": "Fuel and air filters for Perkins and Caterpillar engines and diesel generators by kVA rating.",
+      "landing.feature.industry.button": "Browse generator parts",
+      "landing.feature.stock.title": "Warehouses & live stock reservation",
+      "landing.feature.stock.body": "Reconcile warehouse balances and reserve stock when orders are confirmed, with conversations and image attachments.",
+      "landing.feature.stock.button": "Manage parts & inventory",
+      "landing.feature.branding.title": "SaaS branding & subscriptions",
+      "landing.feature.branding.body": "Manage each store's identity, currency and marketplace access, and record subscription payments.",
+      "landing.feature.branding.button": "Plans & payments",
+      "landing.feature.badge.auto": "Automotive",
+      "landing.feature.badge.industry": "Industrial",
+      "landing.feature.badge.stock": "Inventory & orders",
+      "landing.feature.badge.branding": "Branding & SaaS",
+      "landing.step.one.title": "Create a tenant and its brand",
+      "landing.step.one.body": "Set the business name, city, currency (YER/USD) and theme in Tenants & Branding.",
+      "landing.step.two.title": "Add parts, images and stock",
+      "landing.step.two.body": "Record SKU and OEM numbers, upload clear part images and set warehouse balances.",
+      "landing.step.three.title": "Activate a plan and marketplace",
+      "landing.step.three.body": "Choose a plan and record its payment reference to publish products to customers.",
+      "landing.faq.title": "Frequently asked questions",
+      "landing.faq.marketplace": "How does the marketplace differ from an independent storefront?",
+      "landing.faq.marketplace.body": "Each store manages its own storefront and can also appear in unified marketplace search when marketplace participation is enabled.",
+      "landing.faq.fitment": "Can I search by generator kVA or an alternative part number?",
+      "landing.faq.fitment.body": "Yes. Search by manufacturer, model, year, equipment capacity and alternative OEM/SKU references.",
+      "landing.faq.payments": "Which currencies and payment methods are supported?",
+      "landing.faq.payments.body": "The platform supports YER, USD and SAR, and records payments through local wallets, Kuraimi and bank transfer.",
+      "landing.catalog": "Catalog",
+      "store.search.grade": "Part condition",
+      "catalog.vertical.all": "All verticals",
+      "catalog.grade.all": "All conditions",
+      "catalog.vertical.auto": "Automotive & vehicles",
+      "catalog.vertical.industry": "Generators & industrial equipment",
+      "catalog.grade.oem": "Genuine (OEM)",
+      "catalog.grade.aftermarket": "Aftermarket",
+      "catalog.grade.refurbished": "Refurbished",
+      "catalog.grade.used": "Used",
+      "catalog.view.card": "Cards",
+      "catalog.view.list": "List",
+      "catalog.fit.make": "Manufacturer (Toyota / Perkins)",
+      "catalog.fit.model": "Model / engine (Hilux / 1104D-44)",
+      "catalog.fit.year": "Year (2020)",
+      "catalog.fit.equipment": "Capacity / equipment (100 kVA)",
+      "catalog.fit.ref": "Alternative / OEM / SKU number",
+      "catalog.fitment.submit": "Search fitment",
+      "catalog.fitment.clear": "Reset",
+      "orders.verifyTitle": "Public order reference verification",
+      "orders.verify": "Verify",
+      "orders.management": "Order management & part conversation",
+      "orders.apiKey": "Staff write key (X-API-Key)",
+      "orders.statusUpdate": "Update status",
+      "orders.threadSend": "Send message",
+      "modal.download": "⬇ Download image",
+      "modal.addCart": "+ Add to cart",
+      "modal.zoomOut": "Zoom out",
+      "modal.zoomIn": "Zoom in",
+      "modal.addNewPart": "Add a new spare part",
+      "modal.newPart": "Add a new spare part",
+      "modal.partTitle": "Add a new spare part",
+      "modal.close": "Close",
+      "orders.customerName": "Customer / workshop / organization",
+      "orders.phone": "Phone / WhatsApp",
+      "orders.city": "City (Sana'a / Aden)",
+      "orders.notes": "Order notes, VIN or generator kVA capacity…",
+      "orders.submit": "Submit order",
+      "orders.choose": "Choose an order…",
+      "orders.emptyCart": "Your cart is empty — use “+ Add to cart” on a part card.",
+      "orders.total": "Total",
+      "orders.update": "Update status",
+      "orders.send": "Send message",
+      "catalog.filter": "Search and filter",
+      "catalog.noneParts": "No parts are registered for this tenant.",
+      "catalog.loading": "Loading catalog…",
+      "orders.noSelection": "Select an order to view customer, items and reservation status.",
+      "store.noPhone": "Not provided",
+      "store.contact.payment": "Payment method",
+      "store.contact.billing": "Subscription status",
+      "orders.clear": "Empty",
+      "orders.apiKey.desc": "Stored in this browser session when server protection is enabled.",
+      "orders.orderStatus": "Order status",
+      "orders.quickReplies": "Quick replies",
+      "orders.reply.available": "Available for immediate delivery?",
+      "orders.reply.oem": "Confirm OEM / VIN compatibility",
+      "orders.reply.kva": "Fit the required generator kVA?",
+      "orders.reply.reserved": "Order confirmed and quantity reserved",
+      "orders.sender": "Sender:",
+      "orders.buyer": "Buyer (buyer)",
+      "orders.seller": "Store seller (seller)",
+      "orders.staff": "Inventory staff (staff)",
+      "orders.thread.placeholder": "Ask about fitment, kVA capacity or add a note…",
+      "orders.attachment.placeholder": "Optional attachment URL (/api/v1/media/…)",
+      "orders.attachPhoto": "📷 Attach an order image",
+      "catalog.view.small": "∷ Small",
+      "catalog.view.medium": "⊞ Medium",
+      "catalog.view.large": "▣ Large",
+      "orders.reference": "Order number (e.g. SP-… or ORD-…)",
+      "orders.loading": "Choose an order to view its details.",
+      "modal.cartEmpty": "Your cart is empty.",
+      "landing.kpi.tenants": "Total stores (tenants)",
+      "landing.kpi.marketplace": "Marketplace stores",
+      "landing.kpi.parts": "Published parts",
+      "landing.kpi.orders": "Orders · imaged parts",
+      "landing.noTenants": "No active stores.",
+      "catalog.searchingFitment": "Searching fitment and alternative references…",
+      "catalog.fitmentResults": "Fitment and reference results (deduplicated)",
+      "orders.status.draft": "Draft",
+      "orders.status.submitted": "Submitted",
+      "orders.status.confirmed": "Confirmed & reserved",
+      "orders.status.fulfilled": "Fulfilled",
+      "orders.status.cancelled": "Cancelled",
+      "orders.verify.failed": "Order not found.",
+      "orders.verify.enter": "Enter an order number to verify.",
+      "orders.submit.empty": "Add at least one part to the cart first.",
+      "catalog.form.sku": "Inventory SKU (e.g. TOY-90915-YZZD4)",
+      "catalog.form.oem": "Original equipment part number (OEM)",
+      "catalog.form.name": "Part name",
+      "catalog.form.brand": "Brand (e.g. Toyota, Perkins)",
+      "catalog.form.vertical.auto": "Automotive & vehicles (auto_vehicle)",
+      "catalog.form.vertical.industry": "Generators & industrial equipment",
+      "catalog.form.grade.oem": "Genuine (OEM)",
+      "catalog.form.grade.aftermarket": "Aftermarket",
+      "catalog.form.grade.refurbished": "Refurbished",
+      "catalog.form.grade.used": "Used",
+      "catalog.form.unit": "Unit (piece, set)",
+      "catalog.form.currency": "Currency (YER, USD)",
+      "catalog.form.price": "Unit price",
+      "catalog.form.warranty": "Warranty notes",
+      "catalog.form.published": "Published in catalog and marketplace",
+      "modal.imageAlt": "Full-size part image",
+      "modal.zoomHelp": "Hover or use the scroll wheel to zoom and pan",
+      "modal.attachment": "Order conversation attachment",
+      "ticker.marketplace": "Open marketplace and cloud platform for automotive and generator parts",
+      "ticker.currencies": "Currencies: YER · USD · SAR",
+      "ticker.payments": "Payments: Kuraimi · Jawali · OneCash · Bank transfer",
+      "ticker.marketplaceButton": "Open marketplace",
+      "store.openPortal": "Open orders & full catalog",
+      "store.manage": "Manage this store's parts",
+      "store.contact": "Contact & subscription details",
+      "store.catalog": "This store's parts catalog",
+      "store.search.placeholder": "Search part number, OEM or name",
+      "store.search.vertical": "Vertical",
+      "store.search.submit": "Search & filter",
+      "catalog.marketplace": "Marketplace (all participating stores)",
+      "catalog.search.placeholder": "Part number, OEM, name or reference…",
+      "catalog.search.submit": "Search",
+      "catalog.loadingParts": "Loading parts…",
+      "catalog.none": "No parts match your search.",
+      "catalog.noImage": "No image",
+      "catalog.addCart": "+ Add to cart",
+      "catalog.preview": "🔍 Preview",
+      "catalog.download": "Download",
+      "catalog.edit": "Edit",
+      "catalog.upload": "Upload image",
+      "catalog.available": "Available",
+      "catalog.alternatives": "Alternatives",
+      "orders.cart": "🛒 Order cart & checkout",
+      "orders.manage": "Orders & part conversation",
+      "modal.preview": "Part preview",
+      "modal.cart": "🛒 Quick shopping cart",
+      "modal.clearCart": "Empty cart",
+      "modal.checkout": "Enter customer details & submit order",
+      "modal.savePart": "Save part",
+      "format.oem": "Genuine (OEM)",
+      "format.aftermarket": "Aftermarket",
+      "format.refurbished": "Refurbished",
+      "format.used": "Used",
+      "status.draft": "Draft",
+      "status.submitted": "Submitted",
+      "status.confirmed": "Confirmed & reserved",
+      "status.fulfilled": "Fulfilled",
+      "status.cancelled": "Cancelled",
+      "role.buyer": "Buyer",
+      "role.seller": "Seller",
+      "role.staff": "Staff",
+    };
+
+    let currentLang = "ar";
     const GRADE_AR = { oem: "أصلي (OEM)", aftermarket: "بديل تجاري", refurbished: "مجدد", used: "مستعمل" };
     const ROLE_AR = { buyer: "عميل (Buyer)", seller: "بائع (Seller)", staff: "موظف (Staff)" };
     const ORDER_STATUS_AR = {
@@ -1030,11 +1312,116 @@
 
     let currentParts = [];
     let tenantParts = [];
+    let storefrontParts = null;
     let tenantsList = [];
     let ordersCache = [];
     let lbScale = 1;
     let lbActivePartId = null;
     let toastTimer = null;
+
+    window.applyTranslations = (lang) => {
+      const previousLang = currentLang;
+      currentLang = lang === "en" ? "en" : "ar";
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        if (!el.hasAttribute("data-i18n-original")) {
+          el.setAttribute("data-i18n-original", el.textContent);
+        }
+        const key = el.getAttribute("data-i18n");
+        el.textContent = currentLang === "en" ? (I18N_EN[key] || el.dataset.i18nOriginal) : el.dataset.i18nOriginal;
+      });
+      document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+        const attr = el.getAttribute("data-i18n-attr");
+        if (!el.hasAttribute(`data-i18n-original-${attr}`)) {
+          el.setAttribute(`data-i18n-original-${attr}`, el.getAttribute(attr) || "");
+        }
+        const key = el.getAttribute(`data-i18n-${attr}`);
+        el.setAttribute(
+          attr,
+          currentLang === "en"
+            ? (I18N_EN[key] || el.getAttribute(`data-i18n-original-${attr}`))
+            : el.getAttribute(`data-i18n-original-${attr}`),
+        );
+      });
+      document.querySelectorAll(".localized-money").forEach((el) => {
+        el.textContent = formatMoney(el.dataset.amount, el.dataset.currency);
+      });
+      GRADE_AR.oem = currentLang === "en" ? I18N_EN["format.oem"] : "أصلي (OEM)";
+      GRADE_AR.aftermarket = currentLang === "en" ? I18N_EN["format.aftermarket"] : "بديل تجاري";
+      GRADE_AR.refurbished = currentLang === "en" ? I18N_EN["format.refurbished"] : "مجدد";
+      GRADE_AR.used = currentLang === "en" ? I18N_EN["format.used"] : "مستعمل";
+      Object.assign(ORDER_STATUS_AR, currentLang === "en" ? {
+        draft: I18N_EN["status.draft"],
+        submitted: I18N_EN["status.submitted"],
+        confirmed: I18N_EN["status.confirmed"],
+        fulfilled: I18N_EN["status.fulfilled"],
+        cancelled: I18N_EN["status.cancelled"],
+      } : {
+        draft: "مسودة", submitted: "مقدم", confirmed: "مؤكد ومحجوز",
+        fulfilled: "تم الصرف والتسليم", cancelled: "ملغي",
+      });
+      Object.assign(ROLE_AR, currentLang === "en" ? {
+        buyer: I18N_EN["role.buyer"], seller: I18N_EN["role.seller"], staff: I18N_EN["role.staff"],
+      } : { buyer: "عميل (Buyer)", seller: "بائع (Seller)", staff: "موظف (Staff)" });
+      langBtn.textContent = currentLang === "ar" ? "EN" : "العربية";
+      if (tenantsList.length) {
+        const selectedTenant = tenantSelect.value;
+        tenantSelect.innerHTML = tenantsList.map(
+          (tenant) => `<option value="${escapeHtml(tenant.tenant_slug)}">${escapeHtml(currentLang === "ar" ? tenant.brand_name_ar : tenant.brand_name_en)} (${escapeHtml(tenant.default_currency)})</option>`
+        ).join("");
+        tenantSelect.value = selectedTenant;
+        renderTenantCards();
+      }
+      const activeTenant = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
+      if (activeTenant) renderStorefrontHero(activeTenant);
+      renderParts();
+      renderCartUI();
+      if (previousLang !== currentLang && ordersCache.length) loadOrders();
+      if (previousLang !== currentLang && tenantsList.length) loadPlatformSummary();
+    };
+
+    function formatMoney(amount, currency = "YER") {
+      const code = ["YER", "USD", "SAR"].includes(String(currency).toUpperCase())
+        ? String(currency).toUpperCase()
+        : "YER";
+      const value = Number(amount);
+      if (!Number.isFinite(value)) return String(amount ?? "");
+      return new Intl.NumberFormat(currentLang === "ar" ? "ar-YE" : "en-US", {
+        style: "currency",
+        currency: code,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      }).format(value);
+    }
+
+    function applyTenantAccentColor(rawColor) {
+      const root = document.documentElement;
+      const match = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawColor || "");
+      if (!match) {
+        ["--tenant-accent", "--accent", "--accent-hover", "--accent-text", "--badge"]
+          .forEach((property) => root.style.removeProperty(property));
+        return;
+      }
+      const hex = rawColor.slice(1).length === 3
+        ? rawColor.slice(1).split("").map((part) => part + part).join("")
+        : rawColor.slice(1);
+      const channels = hex.match(/.{2}/g).map((part) => parseInt(part, 16));
+      const [red, green, blue] = channels;
+      const linear = channels.map((channel) => {
+        const value = channel / 255;
+        return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      const text = luminance > 0.45 ? "#09131a" : "#ffffff";
+      const factor = text === "#ffffff" ? 1.12 : 0.86;
+      const hover = channels.map((channel) =>
+        Math.max(0, Math.min(255, Math.round(channel * factor))).toString(16).padStart(2, "0")
+      ).join("");
+      root.style.setProperty("--tenant-accent", `#${hex}`);
+      root.style.setProperty("--accent", `#${hex}`);
+      root.style.setProperty("--accent-hover", `#${hover}`);
+      root.style.setProperty("--accent-text", text);
+      root.style.setProperty("--badge", `rgba(${red}, ${green}, ${blue}, 0.16)`);
+    }
 
     function showToast(msg) {
       toastEl.textContent = msg;
@@ -1054,6 +1441,7 @@
       viewSelect.value = savedView;
       themeSelect.value = savedTheme;
       document.documentElement.setAttribute("data-theme", savedTheme);
+      applyTenantAccentColor(activeTenant && activeTenant.brand_color);
       if (highContrast) document.documentElement.setAttribute("data-contrast", "high");
       else document.documentElement.removeAttribute("data-contrast");
       highContrastBtn.setAttribute("aria-pressed", highContrast ? "true" : "false");
@@ -1076,31 +1464,51 @@
         const titleTxt = savedLang === "ar" ? activeTenant.brand_name_ar : activeTenant.brand_name_en;
         document.getElementById("brandTitle").textContent = titleTxt;
         document.title = `${titleTxt} — spareparts-ye.online`;
+        document.getElementById("brandLogo").src = activeTenant.logo_url || "/static/logo.webp";
+        const favicon = document.getElementById("faviconLink");
+        const faviconUrl = activeTenant.favicon_url || activeTenant.logo_url || "/static/logo.webp";
+        const faviconPath = new URL(faviconUrl, window.location.origin).pathname.toLowerCase();
+        const faviconExt = faviconPath.split(".").pop();
+        favicon.type = ({
+          webp: "image/webp",
+          png: "image/png",
+          jpg: "image/jpeg",
+          jpeg: "image/jpeg",
+          svg: "image/svg+xml",
+          ico: "image/x-icon",
+        })[faviconExt] || "image/png";
+        favicon.href = faviconUrl;
         document.getElementById("brandSubtitle").textContent = [
           activeTenant.city || "",
           activeTenant.default_currency || "",
-          `باقة ${(activeTenant.plan_tier || "pro").toUpperCase()}`,
+          `${savedLang === "ar" ? "باقة" : "Plan"} ${(activeTenant.plan_tier || "pro").toUpperCase()}`,
         ].filter(Boolean).join(" · ");
         renderStorefrontHero(activeTenant);
+      } else {
+        document.getElementById("brandLogo").src = "/static/logo.webp";
       }
       renderCartUI();
+      window.applyTranslations(savedLang);
     }
 
     function renderStorefrontHero(t) {
-      document.getElementById("tenantHeroTitle").textContent = t.brand_name_ar;
-      document.getElementById("tenantHeroTagline").textContent = t.tagline_ar || "كتالوج قطع الغيار والمخزون المباشر";
+      document.getElementById("tenantHeroTitle").textContent =
+        currentLang === "ar" ? t.brand_name_ar : t.brand_name_en;
+      document.getElementById("tenantHeroTagline").textContent = currentLang === "ar"
+        ? (t.tagline_ar || "كتالوج قطع الغيار والمخزون المباشر")
+        : (t.tagline_en || "Spare parts catalog and live inventory");
       document.getElementById("tenantHeroBadges").innerHTML = `
-        <span class="badge">${escapeHtml(t.tenant_slug)}</span>
+        <span class="badge"><bdi dir="ltr">${escapeHtml(t.tenant_slug)}</bdi></span>
         <span class="badge">${escapeHtml(t.city || "اليمن")}</span>
         <span class="badge">${escapeHtml(t.default_currency)}</span>
-        <span class="badge">باقة ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
-        <span class="badge">${t.marketplace_opt_in ? "مشارك بالسوق المفتوح" : "متجر خاص"}</span>
+        <span class="badge">${currentLang === "ar" ? "باقة" : "Plan"} ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
+        <span class="badge">${t.marketplace_opt_in ? (currentLang === "ar" ? "مشارك بالسوق المفتوح" : "Marketplace participant") : (currentLang === "ar" ? "متجر خاص" : "Private store")}</span>
       `;
       document.getElementById("tenantHeroContact").innerHTML = `
-        <div>المدينة: <strong>${escapeHtml(t.city || "-")}</strong></div>
-        <div>الهاتف: <strong>${escapeHtml(t.phone || "غير محدد")}</strong></div>
-        <div>وسيلة الدفع المعتمدة: <strong>${escapeHtml(t.payment_method || "kuraimi")}</strong></div>
-        <div>حالة الاشتراك: <strong>${escapeHtml(t.billing_status || "active")}</strong></div>
+        <div>${currentLang === "ar" ? "المدينة" : "City"}: <strong>${escapeHtml(t.city || "-")}</strong></div>
+        <div>${currentLang === "ar" ? "الهاتف" : "Phone"}: <strong><bdi dir="ltr">${escapeHtml(t.phone || (currentLang === "ar" ? "غير محدد" : "Not provided"))}</bdi></strong></div>
+        <div>${currentLang === "ar" ? "وسيلة الدفع المعتمدة" : "Payment method"}: <strong>${escapeHtml(t.payment_method || "kuraimi")}</strong></div>
+        <div>${currentLang === "ar" ? "حالة الاشتراك" : "Subscription status"}: <strong>${escapeHtml(t.billing_status || "active")}</strong></div>
       `;
     }
 
@@ -1141,6 +1549,19 @@
       switchSection("portal");
       await loadParts();
     };
+
+    async function runStorefrontSearch() {
+      searchInput.value = document.getElementById("storefrontSearchInput").value.trim();
+      verticalFilter.value = document.getElementById("storefrontVerticalFilter").value;
+      gradeFilter.value = document.getElementById("storefrontGradeFilter").value;
+      marketplaceToggle.checked = false;
+      fitMakeInput.value = "";
+      fitModelInput.value = "";
+      fitYearInput.value = "";
+      fitEquipInput.value = "";
+      fitRefInput.value = "";
+      await loadParts({ storefront: true });
+    }
 
     window.openTenantStorefront = async (slug) => {
       tenantSelect.value = slug;
@@ -1185,7 +1606,7 @@
       tenantsList = await res.json();
       const prev = tenantSelect.value;
       tenantSelect.innerHTML = tenantsList.map(
-        (t) => `<option value="${escapeHtml(t.tenant_slug)}">${escapeHtml(t.brand_name_ar)} (${escapeHtml(t.default_currency)})</option>`
+        (t) => `<option value="${escapeHtml(t.tenant_slug)}">${escapeHtml(currentLang === "ar" ? t.brand_name_ar : t.brand_name_en)} (${escapeHtml(t.default_currency)})</option>`
       ).join("");
       if (prev && tenantsList.some((t) => t.tenant_slug === prev)) tenantSelect.value = prev;
       else if (tenantsList[0]) tenantSelect.value = tenantsList[0].tenant_slug;
@@ -1214,17 +1635,17 @@
       const html = tenantsList.map((t) => `
         <div class="tenant-item">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <strong>${escapeHtml(t.brand_name_ar)}</strong>
+            <strong>${escapeHtml(currentLang === "ar" ? t.brand_name_ar : t.brand_name_en)}</strong>
             <span class="badge">${escapeHtml(t.default_currency)} · ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
           </div>
-          <div class="meta">${escapeHtml(t.tagline_ar || t.tenant_slug)}</div>
+          <div class="meta">${escapeHtml((currentLang === "ar" ? t.tagline_ar : t.tagline_en) || t.tenant_slug)}</div>
           <div class="badges">
             <span class="badge">${escapeHtml(t.city || "-")}</span>
-            <span class="badge">${t.is_active ? "نشط" : "موقوف"}</span>
-            <span class="badge">${t.marketplace_opt_in ? "السوق المفتوح" : "متجر خاص"}</span>
+            <span class="badge">${t.is_active ? (currentLang === "ar" ? "نشط" : "Active") : (currentLang === "ar" ? "موقوف" : "Suspended")}</span>
+            <span class="badge">${t.marketplace_opt_in ? (currentLang === "ar" ? "السوق المفتوح" : "Marketplace") : (currentLang === "ar" ? "متجر خاص" : "Private store")}</span>
           </div>
           <div class="row-actions" style="margin-top:4px;">
-            <button class="primary" type="button" onclick="openTenantStorefront('${escapeHtml(t.tenant_slug)}')">زيارة واجهة المتجر</button>
+            <button class="primary" type="button" onclick="openTenantStorefront('${escapeHtml(t.tenant_slug)}')">${currentLang === "ar" ? "زيارة واجهة المتجر" : "Visit storefront"}</button>
           </div>
         </div>
       `).join("");
@@ -1237,10 +1658,10 @@
       if (!res.ok) return;
       const s = await res.json();
       const kpiHtml = `
-        <div class="kpi-card"><div class="meta">إجمالي المتاجر (Tenants)</div><div class="kpi-val">${s.total_tenants}</div></div>
-        <div class="kpi-card"><div class="meta">متاجر السوق المفتوح</div><div class="kpi-val">${s.marketplace_tenants}</div></div>
-        <div class="kpi-card"><div class="meta">القطع المنشورة</div><div class="kpi-val">${s.published_parts} / ${s.total_parts}</div></div>
-        <div class="kpi-card"><div class="meta">الطلبات والصور</div><div class="kpi-val">${s.total_orders} · ${s.parts_with_images}</div></div>
+        <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "إجمالي المتاجر (Tenants)" : I18N_EN["landing.kpi.tenants"]}</div><div class="kpi-val">${s.total_tenants}</div></div>
+        <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "متاجر السوق المفتوح" : I18N_EN["landing.kpi.marketplace"]}</div><div class="kpi-val">${s.marketplace_tenants}</div></div>
+        <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "القطع المنشورة" : I18N_EN["landing.kpi.parts"]}</div><div class="kpi-val">${s.published_parts} / ${s.total_parts}</div></div>
+        <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "الطلبات والصور" : I18N_EN["landing.kpi.orders"]}</div><div class="kpi-val">${s.total_orders} · ${s.parts_with_images}</div></div>
       `;
       document.getElementById("landingKpis").innerHTML = kpiHtml;
       document.getElementById("platformKpis").innerHTML = kpiHtml;
@@ -1262,7 +1683,7 @@
         <div class="tenant-item">
           <div style="display:flex; justify-content:space-between;">
             <strong>${escapeHtml(r.tenant_slug)} — ${escapeHtml(r.plan_tier.toUpperCase())}</strong>
-            <span class="price">${escapeHtml(r.amount)} ${escapeHtml(r.currency)}</span>
+            <span class="price">${escapeHtml(formatMoney(r.amount, r.currency))}</span>
           </div>
           <div class="meta">الوسيلة: ${escapeHtml(r.payment_method)} · المرجع: ${escapeHtml(r.reference_no)} · ${escapeHtml(r.status)}</div>
         </div>
@@ -1469,7 +1890,7 @@
         ? cart.map((c) => `
           <div class="cart-item">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-              <strong>${escapeHtml(c.sku)} — ${escapeHtml(c.name)}</strong>
+              <strong><bdi dir="ltr">${escapeHtml(c.sku)}</bdi> — ${escapeHtml(c.name)}</strong>
               <button type="button" title="إزالة" onclick="removeCartItem('${escapeHtml(c.part_id)}')" style="padding:2px 7px;">×</button>
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
@@ -1478,18 +1899,18 @@
                 <input type="number" min="1" step="1" value="${escapeHtml(c.quantity)}" onchange="setCartQtyInput('${escapeHtml(c.part_id)}', this.value)" />
                 <button type="button" onclick="stepCartQty('${escapeHtml(c.part_id)}', 1)">+</button>
               </div>
-              <span class="price" style="font-size:0.88rem;">${(Number(c.quantity) * Number(c.unit_price)).toFixed(2)} ${escapeHtml(c.currency)}</span>
+              <span class="price" style="font-size:0.88rem;">${escapeHtml(formatMoney(Number(c.quantity) * Number(c.unit_price), c.currency))}</span>
             </div>
           </div>
         `).join("")
-        : `<div class="meta">السلة فارغة حالياً — اضغط "+ أضف للسلة" من بطاقات القطع.</div>`;
+        : `<div class="meta">${currentLang === "ar" ? 'السلة فارغة حالياً — اضغط "+ أضف للسلة" من بطاقات القطع.' : 'Your cart is empty — use “+ Add to cart” on a part card.'}</div>`;
 
       const listEl = document.getElementById("cartItemsList");
       if (listEl) listEl.innerHTML = html;
       const drawerEl = document.getElementById("drawerCartItems");
       if (drawerEl) drawerEl.innerHTML = html;
 
-      const summaryTxt = `الإجمالي (${cart.length} صنف): ${totalAmt.toFixed(2)} ${currency}`;
+      const summaryTxt = `${currentLang === "ar" ? "الإجمالي" : "Total"} (${cart.length} ${currentLang === "ar" ? "صنف" : "items"}): ${formatMoney(totalAmt, currency)}`;
       const subEl = document.getElementById("cartSubtotalBar");
       if (subEl) subEl.textContent = summaryTxt;
       const drSub = document.getElementById("drawerCartTotal");
@@ -1503,8 +1924,9 @@
       );
     }
 
-    async function loadParts() {
-      statusBar.textContent = "جاري تحميل القطع...";
+    async function loadParts({ storefront = false } = {}) {
+      if (!storefront) storefrontParts = null;
+      statusBar.textContent = currentLang === "ar" ? "جاري تحميل القطع..." : "Loading parts…";
       if (hasActiveFitmentFilter()) {
         await runFitmentSearch();
         return;
@@ -1529,12 +1951,17 @@
         return;
       }
       currentParts = await res.json();
+      if (storefront) storefrontParts = currentParts;
       if (!marketplaceToggle.checked && !searchInput.value.trim() && !verticalFilter.value && !gradeFilter.value) {
         tenantParts = currentParts;
         syncStockPartSelect();
       }
-      const scopeLabel = marketplaceToggle.checked ? "السوق المفتوح" : tenantSelect.value;
-      statusBar.textContent = `عدد القطع: ${currentParts.length} في ${scopeLabel}`;
+      const scopeLabel = marketplaceToggle.checked
+        ? (currentLang === "ar" ? "السوق المفتوح" : "marketplace")
+        : tenantSelect.value;
+      statusBar.textContent = currentLang === "ar"
+        ? `عدد القطع: ${currentParts.length} في ${scopeLabel}`
+        : `${currentParts.length} parts in ${scopeLabel}`;
       renderParts();
       renderItemsAdminList();
     }
@@ -1586,38 +2013,40 @@
     }
 
     function buildCardsHtml(list) {
-      if (!list.length) return `<div class="panel">لا توجد قطع غيار مطابقة للبحث.</div>`;
+      if (!list.length) return `<div class="panel">${currentLang === "ar" ? "لا توجد قطع غيار مطابقة للبحث." : I18N_EN["catalog.none"]}</div>`;
       return list.map((p) => {
         const imgSrc = p.image_url || "";
         const avail = p.available_qty ?? p.on_hand_qty ?? "0.000";
         const fitSummary = p.fitments_summary || p.fitment_summary || "";
-        const xrefs = Array.isArray(p.cross_refs) && p.cross_refs.length ? `بدائل: ${p.cross_refs.join("، ")}` : "";
+        const xrefs = Array.isArray(p.cross_refs) && p.cross_refs.length
+          ? `${currentLang === "ar" ? "بدائل" : "Alternatives"}: ${p.cross_refs.map((ref) => `<bdi dir="ltr">${escapeHtml(ref)}</bdi>`).join("، ")}`
+          : "";
         return `
           <article class="part-card" data-part-id="${escapeHtml(p.id)}">
             <div class="thumb-wrap" data-img="${escapeHtml(imgSrc)}" data-part-id="${escapeHtml(p.id)}">
-              ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" />` : `<span class="meta">لا توجد صورة</span>`}
+              ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" />` : `<span class="meta">${currentLang === "ar" ? "لا توجد صورة" : I18N_EN["catalog.noImage"]}</span>`}
             </div>
             <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
               <div class="badges">
                 <span class="badge">${escapeHtml(p.tenant_slug)}</span>
-                <span class="badge">${escapeHtml(p.sku)}</span>
-                <span class="badge">OEM: ${escapeHtml(p.oem_part_number)}</span>
+                <span class="badge"><bdi dir="ltr">${escapeHtml(p.sku)}</bdi></span>
+                <span class="badge">OEM: <bdi dir="ltr">${escapeHtml(p.oem_part_number)}</bdi></span>
                 ${p.brand ? `<span class="badge">${escapeHtml(p.brand)}</span>` : ""}
                 <span class="badge">${escapeHtml(formatGrade(p.condition_grade))}</span>
-                <span class="badge">متاح: ${escapeHtml(avail)}</span>
-                ${p.is_published === false ? `<span class="badge">غير منشور</span>` : ""}
+                <span class="badge">${currentLang === "ar" ? "متاح" : "Available"}: ${escapeHtml(avail)}</span>
+                ${p.is_published === false ? `<span class="badge">${currentLang === "ar" ? "غير منشور" : "Unpublished"}</span>` : ""}
               </div>
               <strong>${escapeHtml(p.name)}</strong>
               ${fitSummary ? `<div class="meta">${escapeHtml(fitSummary)}</div>` : ""}
               ${xrefs ? `<div class="meta">${escapeHtml(xrefs)}</div>` : ""}
-              <div class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)} <span class="meta">/ ${escapeHtml(p.unit_label || "قطعة")}</span></div>
+              <div class="price">${escapeHtml(formatMoney(p.unit_price, p.currency))} <span class="meta">/ ${escapeHtml(p.unit_label || (currentLang === "ar" ? "قطعة" : "piece"))}</span></div>
               <div class="actions">
-                <button type="button" class="primary" onclick="addToCart('${escapeHtml(p.id)}', 1)">+ أضف للسلة</button>
-                ${imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">🔍 معاينة</button>` : ""}
-                ${imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">تحميل</button></a>` : ""}
-                <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل</button>
+                <button type="button" class="primary" onclick="addToCart('${escapeHtml(p.id)}', 1)">${currentLang === "ar" ? "+ أضف للسلة" : I18N_EN["catalog.addCart"]}</button>
+                ${imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">${currentLang === "ar" ? "🔍 معاينة" : I18N_EN["catalog.preview"]}</button>` : ""}
+                ${imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">${currentLang === "ar" ? "تحميل" : I18N_EN["catalog.download"]}</button></a>` : ""}
+                <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">${currentLang === "ar" ? "تعديل" : I18N_EN["catalog.edit"]}</button>
                 <label class="badge" style="cursor:pointer;">
-                  رفع صورة
+                  ${currentLang === "ar" ? "رفع صورة" : I18N_EN["catalog.upload"]}
                   <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadPartImg('${escapeHtml(p.id)}', this)" />
                 </label>
               </div>
@@ -1629,7 +2058,7 @@
 
     function renderParts() {
       catalogGrid.innerHTML = buildCardsHtml(currentParts);
-      storefrontCatalog.innerHTML = buildCardsHtml(tenantParts);
+      storefrontCatalog.innerHTML = buildCardsHtml(storefrontParts ?? tenantParts);
       const featured = (currentParts.length ? currentParts : tenantParts).slice(0, 4);
       landingFeaturedCatalog.innerHTML = buildCardsHtml(featured);
 
@@ -1669,10 +2098,10 @@
       box.innerHTML = tenantParts.map((p) => `
         <div class="tenant-item">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <strong>${escapeHtml(p.sku)} — ${escapeHtml(p.name)} ${p.is_published === false ? "(غير منشور)" : ""}</strong>
-            <span class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)}</span>
+            <strong><bdi dir="ltr">${escapeHtml(p.sku)}</bdi> — ${escapeHtml(p.name)} ${p.is_published === false ? (currentLang === "ar" ? "(غير منشور)" : "(Unpublished)") : ""}</strong>
+            <span class="price">${escapeHtml(formatMoney(p.unit_price, p.currency))}</span>
           </div>
-          <div class="meta">OEM: ${escapeHtml(p.oem_part_number)} · الماركة: ${escapeHtml(p.brand || "-")} · المتاح: ${escapeHtml(p.available_qty || p.on_hand_qty)} (محجوز: ${escapeHtml(p.qty_reserved || "0.000")}) · ${p.image_url ? "يوجد صورة" : "بدون صورة"}</div>
+          <div class="meta">OEM: <bdi dir="ltr">${escapeHtml(p.oem_part_number)}</bdi> · ${currentLang === "ar" ? "الماركة" : "Brand"}: ${escapeHtml(p.brand || "-")} · ${currentLang === "ar" ? "المتاح" : "Available"}: ${escapeHtml(p.available_qty || p.on_hand_qty)} (${currentLang === "ar" ? "محجوز" : "Reserved"}: ${escapeHtml(p.qty_reserved || "0.000")}) · ${p.image_url ? (currentLang === "ar" ? "يوجد صورة" : "Image available") : (currentLang === "ar" ? "بدون صورة" : "No image")}</div>
           <div class="row-actions">
             <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل البيانات</button>
             <label class="badge" style="cursor:pointer;">
@@ -1686,7 +2115,10 @@
 
     document.getElementById("openCreatePartBtn").addEventListener("click", () => {
       const activeT = tenantsList.find((x) => x.tenant_slug === tenantSelect.value);
-      document.getElementById("partFormTitle").textContent = "إضافة قطعة غيار جديدة";
+      const formTitle = document.getElementById("partFormTitle");
+      formTitle.setAttribute("data-i18n", "modal.newPart");
+      formTitle.textContent =
+        currentLang === "ar" ? "إضافة قطعة غيار جديدة" : I18N_EN["modal.newPart"];
       document.getElementById("editPartId").value = "";
       document.getElementById("pfSku").disabled = false;
       document.getElementById("pfSku").value = "";
@@ -1707,7 +2139,10 @@
     window.openEditPart = (partId) => {
       const part = findPartById(partId);
       if (!part) return;
-      document.getElementById("partFormTitle").textContent = `تعديل قطعة — ${part.sku}`;
+      const formTitle = document.getElementById("partFormTitle");
+      formTitle.removeAttribute("data-i18n");
+      formTitle.innerHTML =
+        `${currentLang === "ar" ? "تعديل قطعة" : "Edit part"} — <bdi dir="ltr">${escapeHtml(part.sku)}</bdi>`;
       document.getElementById("editPartId").value = part.id;
       document.getElementById("pfSku").disabled = true;
       document.getElementById("pfSku").value = part.sku;
@@ -1778,19 +2213,20 @@
       const part = findPartById(partId);
       if (!part || !part.image_url) return;
       lbActivePartId = part.id;
-      document.getElementById("lbTitle").textContent = `${part.sku} — ${part.name}`;
+      document.getElementById("lbTitle").innerHTML =
+        `<bdi dir="ltr">${escapeHtml(part.sku)}</bdi> — ${escapeHtml(part.name)}`;
       lbImg.src = part.image_url;
       document.getElementById("lbDownloadLink").href = `${part.image_url}?download=1`;
       document.getElementById("lbAddCartBtn").classList.remove("hidden");
       setLightboxZoom(1);
       const xrefs = Array.isArray(part.cross_refs) && part.cross_refs.length ? part.cross_refs.join("، ") : "لا يوجد";
       document.getElementById("lbMeta").innerHTML = `
-        <div><strong>SKU / OEM:</strong> ${escapeHtml(part.sku)} / ${escapeHtml(part.oem_part_number)}</div>
-        <div><strong>الماركة والحالة:</strong> ${escapeHtml(part.brand || "-")} · ${escapeHtml(formatGrade(part.condition_grade))}</div>
-        <div><strong>السعر والوحدة:</strong> <span class="price">${escapeHtml(part.unit_price)} ${escapeHtml(part.currency)}</span> / ${escapeHtml(part.unit_label || "قطعة")}</div>
-        <div><strong>الرصيد المتاح:</strong> ${escapeHtml(part.available_qty || part.on_hand_qty)} (إجمالي: ${escapeHtml(part.on_hand_qty)} · محجوز: ${escapeHtml(part.qty_reserved || "0.000")})</div>
-        <div style="grid-column: 1 / -1;"><strong>التوافق / قدرة kVA:</strong> ${escapeHtml(part.fitments_summary || "غير محدد")}</div>
-        <div style="grid-column: 1 / -1;"><strong>الأرقام البديلة (Cross-Refs):</strong> ${escapeHtml(xrefs)}${part.warranty_notes ? ` · <strong>الضمان:</strong> ${escapeHtml(part.warranty_notes)}` : ""}</div>
+        <div><strong>SKU / OEM:</strong> <bdi dir="ltr">${escapeHtml(part.sku)} / ${escapeHtml(part.oem_part_number)}</bdi></div>
+        <div><strong>${currentLang === "ar" ? "الماركة والحالة" : "Brand & condition"}:</strong> ${escapeHtml(part.brand || "-")} · ${escapeHtml(formatGrade(part.condition_grade))}</div>
+        <div><strong>${currentLang === "ar" ? "السعر والوحدة" : "Price & unit"}:</strong> <span class="price">${escapeHtml(formatMoney(part.unit_price, part.currency))}</span> / ${escapeHtml(part.unit_label || (currentLang === "ar" ? "قطعة" : "piece"))}</div>
+        <div><strong>${currentLang === "ar" ? "الرصيد المتاح" : "Available stock"}:</strong> ${escapeHtml(part.available_qty || part.on_hand_qty)} (${currentLang === "ar" ? "إجمالي" : "Total"}: ${escapeHtml(part.on_hand_qty)} · ${currentLang === "ar" ? "محجوز" : "Reserved"}: ${escapeHtml(part.qty_reserved || "0.000")})</div>
+        <div style="grid-column: 1 / -1;"><strong>${currentLang === "ar" ? "التوافق / قدرة kVA" : "Fitment / kVA capacity"}:</strong> ${escapeHtml(part.fitments_summary || (currentLang === "ar" ? "غير محدد" : "Not specified"))}</div>
+        <div style="grid-column: 1 / -1;"><strong>${currentLang === "ar" ? "الأرقام البديلة (Cross-Refs)" : "Cross references"}:</strong> ${escapeHtml(xrefs)}${part.warranty_notes ? ` · <strong>${currentLang === "ar" ? "الضمان" : "Warranty"}:</strong> ${escapeHtml(part.warranty_notes)}` : ""}</div>
       `;
       lightbox.showModal();
     };
@@ -1798,7 +2234,8 @@
     window.openMediaAttachmentLightbox = (url, label) => {
       if (!url) return;
       lbActivePartId = null;
-      document.getElementById("lbTitle").textContent = label || "مرفق محادثة الطلب";
+      document.getElementById("lbTitle").textContent = label ||
+        (currentLang === "ar" ? "مرفق محادثة الطلب" : I18N_EN["modal.attachment"]);
       lbImg.src = url;
       document.getElementById("lbDownloadLink").href = `${url}?download=1`;
       document.getElementById("lbAddCartBtn").classList.add("hidden");
@@ -1873,12 +2310,12 @@
     function syncOrderTransitionOptions(currentStatus) {
       const allowed = VALID_NEXT_STATUSES[currentStatus] || [];
       const labels = {
-        confirmed: "تأكيد الطلب وحجز المخزون (confirmed)",
-        fulfilled: "صرف وتسليم الطلب (fulfilled)",
-        cancelled: "إلغاء الطلب (cancelled)",
+        confirmed: currentLang === "ar" ? "تأكيد الطلب وحجز المخزون (confirmed)" : "Confirm order & reserve stock",
+        fulfilled: currentLang === "ar" ? "صرف وتسليم الطلب (fulfilled)" : "Fulfill and deliver order",
+        cancelled: currentLang === "ar" ? "إلغاء الطلب (cancelled)" : "Cancel order",
       };
       if (!allowed.length) {
-        orderStatusSelect.innerHTML = `<option value="">حالة نهائية (${escapeHtml(formatOrderStatus(currentStatus))})</option>`;
+        orderStatusSelect.innerHTML = `<option value="">${currentLang === "ar" ? "حالة نهائية" : "Final status"} (${escapeHtml(formatOrderStatus(currentStatus))})</option>`;
         orderStatusSelect.disabled = true;
         updateOrderStatusBtn.disabled = true;
       } else {
@@ -1892,7 +2329,7 @@
 
     async function loadOrderDetail(oid) {
       if (!oid) {
-        orderDetailBox.innerHTML = `<span class="meta">اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز.</span>`;
+        orderDetailBox.innerHTML = `<span class="meta">${currentLang === "ar" ? "اختر طلباً لعرض تفاصيل العميل والأصناف وحالة الحجز." : "Select an order to view customer, items and reservation status."}</span>`;
         orderStatusSelect.disabled = false;
         updateOrderStatusBtn.disabled = false;
         return;
@@ -1902,18 +2339,18 @@
       const d = await res.json();
       syncOrderTransitionOptions(d.status);
       const itemsHtml = (d.items || []).map(
-        (it) => `<div>• <strong>${escapeHtml(it.quantity)}×</strong> ${escapeHtml(it.sku)} — ${escapeHtml(it.part_name)} (${escapeHtml(it.line_total)} ${escapeHtml(d.currency)})</div>`
+        (it) => `<div>• <strong>${escapeHtml(it.quantity)}×</strong> <bdi dir="ltr">${escapeHtml(it.sku)}</bdi> — ${escapeHtml(it.part_name)} (${escapeHtml(formatMoney(it.line_total, d.currency))})</div>`
       ).join("");
       orderDetailBox.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-          <strong>${escapeHtml(d.order_number)}</strong>
+          <strong><bdi dir="ltr">${escapeHtml(d.order_number)}</bdi></strong>
           <span class="badge">${escapeHtml(formatOrderStatus(d.status))}</span>
         </div>
-        <div class="meta">العميل: <strong>${escapeHtml(d.customer_name || "غير محدد")}</strong> · الهاتف: <strong>${escapeHtml(d.customer_phone || "-")}</strong> · المدينة: <strong>${escapeHtml(d.customer_city || "-")}</strong></div>
-        ${d.reserved_warehouse_code ? `<div class="meta">المستودع المحجوز: <strong>${escapeHtml(d.reserved_warehouse_code)}</strong></div>` : ""}
-        ${d.notes ? `<div class="meta">ملاحظات: ${escapeHtml(d.notes)}</div>` : ""}
+        <div class="meta">${currentLang === "ar" ? "العميل" : "Customer"}: <strong>${escapeHtml(d.customer_name || (currentLang === "ar" ? "غير محدد" : "Not specified"))}</strong> · ${currentLang === "ar" ? "الهاتف" : "Phone"}: <strong><bdi dir="ltr">${escapeHtml(d.customer_phone || "-")}</bdi></strong> · ${currentLang === "ar" ? "المدينة" : "City"}: <strong>${escapeHtml(d.customer_city || "-")}</strong></div>
+        ${d.reserved_warehouse_code ? `<div class="meta">${currentLang === "ar" ? "المستودع المحجوز" : "Reserved warehouse"}: <strong>${escapeHtml(d.reserved_warehouse_code)}</strong></div>` : ""}
+        ${d.notes ? `<div class="meta">${currentLang === "ar" ? "ملاحظات" : "Notes"}: ${escapeHtml(d.notes)}</div>` : ""}
         <div style="border-top:1px solid var(--border); padding-top:4px;">${itemsHtml || "-"}</div>
-        <div class="meta">التاريخ: ${escapeHtml(d.created_at)} · الإجمالي: <strong>${escapeHtml(d.total_amount)} ${escapeHtml(d.currency)}</strong></div>
+        <div class="meta">${currentLang === "ar" ? "التاريخ" : "Date"}: ${escapeHtml(d.created_at)} · ${currentLang === "ar" ? "الإجمالي" : "Total"}: <strong>${escapeHtml(formatMoney(d.total_amount, d.currency))}</strong></div>
       `;
     }
 
@@ -1922,8 +2359,8 @@
       if (!res.ok) return;
       ordersCache = await res.json();
       const prev = orderSelect.value;
-      orderSelect.innerHTML = `<option value="">اختر طلباً...</option>` + ordersCache.map(
-        (o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.order_number)} — ${escapeHtml(formatOrderStatus(o.status))} (${escapeHtml(o.total_amount)} ${escapeHtml(o.currency)})</option>`
+      orderSelect.innerHTML = `<option value="">${currentLang === "ar" ? "اختر طلباً..." : "Choose an order…"}</option>` + ordersCache.map(
+        (o) => `<option value="${escapeHtml(o.id)}" dir="ltr">${escapeHtml(o.order_number)} — ${escapeHtml(formatOrderStatus(o.status))} (${escapeHtml(formatMoney(o.total_amount, o.currency))})</option>`
       ).join("");
       if (prev && ordersCache.some((o) => o.id === prev)) orderSelect.value = prev;
       else if (ordersCache[0]) orderSelect.value = ordersCache[0].id;
@@ -1945,8 +2382,10 @@
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        orderStatusFeedback.textContent = `تم تحديث حالة الطلب ${data.order_number} إلى: ${formatOrderStatus(data.status)}`;
-        showToast(`تم تحديث حالة الطلب إلى ${formatOrderStatus(data.status)}`);
+        orderStatusFeedback.innerHTML = currentLang === "ar"
+          ? `تم تحديث حالة الطلب <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi> إلى: ${escapeHtml(formatOrderStatus(data.status))}`
+          : `Order <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi> updated to: ${escapeHtml(formatOrderStatus(data.status))}`;
+        showToast(`${currentLang === "ar" ? "تم تحديث حالة الطلب إلى" : "Order status updated to"} ${formatOrderStatus(data.status)}`);
         await loadOrders();
         await loadParts();
       } else {
@@ -2003,7 +2442,9 @@
       if (res.ok) {
         saveCartItems([]);
         document.getElementById("cartNotes").value = "";
-        feedbackEl.textContent = `تم إنشاء الطلب بنجاح! رقم المرجع: ${data.order_number}`;
+        feedbackEl.innerHTML = currentLang === "ar"
+          ? `تم إنشاء الطلب بنجاح! رقم المرجع: <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi>`
+          : `Order created successfully! Reference: <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi>`;
         document.getElementById("verifyOrderRefInput").value = data.order_number;
         showToast(`تم إرسال الطلب ${data.order_number}`);
         await loadOrders();
@@ -2025,7 +2466,7 @@
       const res = await fetch(`/api/v1/public/verify-order?ref=${encodeURIComponent(ref)}`);
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        resBox.innerHTML = `✅ موثق: <strong>${escapeHtml(data.order_number)}</strong> · المتجر: ${escapeHtml(data.tenant_name)} · الحالة: <strong>${escapeHtml(formatOrderStatus(data.status))}</strong> · الأصناف: ${data.item_count} · الإجمالي: ${escapeHtml(data.total_amount)} ${escapeHtml(data.currency)}`;
+        resBox.innerHTML = `✅ ${currentLang === "ar" ? "موثق" : "Verified"}: <strong><bdi dir="ltr">${escapeHtml(data.order_number)}</bdi></strong> · ${currentLang === "ar" ? "المتجر" : "Store"}: ${escapeHtml(data.tenant_name)} · ${currentLang === "ar" ? "الحالة" : "Status"}: <strong>${escapeHtml(formatOrderStatus(data.status))}</strong> · ${currentLang === "ar" ? "الأصناف" : "Items"}: ${data.item_count} · ${currentLang === "ar" ? "الإجمالي" : "Total"}: ${escapeHtml(formatMoney(data.total_amount, data.currency))}`;
       } else {
         resBox.textContent = data.detail || "لم يتم العثور على الطلب.";
       }
@@ -2033,7 +2474,10 @@
 
     document.querySelectorAll("#quickReplyChips .quick-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
-        const txt = chip.getAttribute("data-reply") || "";
+        const key = chip.getAttribute("data-i18n");
+        const txt = currentLang === "en"
+          ? (I18N_EN[key] || chip.getAttribute("data-reply") || "")
+          : (chip.getAttribute("data-reply") || "");
         const inp = document.getElementById("threadInput");
         inp.value = inp.value.trim() ? `${inp.value.trim()} — ${txt}` : txt;
         inp.focus();
@@ -2097,9 +2541,14 @@
     document.getElementById("closeLbBtn").addEventListener("click", () => lightbox.close());
     document.getElementById("searchBtn").addEventListener("click", loadParts);
     searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") loadParts(); });
+    document.getElementById("storefrontSearchBtn").addEventListener("click", runStorefrontSearch);
+    document.getElementById("storefrontSearchInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runStorefrontSearch();
+    });
     tenantSelect.addEventListener("change", () => {
       stockStatus.textContent = "";
       orderStatusFeedback.textContent = "";
+      storefrontParts = null;
       localStorage.removeItem(LS_THEME);
       fillBrandingForm();
       applyPrefs();
@@ -2154,11 +2603,18 @@
 
     (async function init() {
       await loadTenants();
+      const initialTenant = document.documentElement.dataset.initialTenant;
+      if (initialTenant && tenantsList.some((tenant) => tenant.tenant_slug === initialTenant)) {
+        tenantSelect.value = initialTenant;
+        fillBrandingForm();
+        applyPrefs();
+      }
       await loadParts();
       await loadWarehouses();
       await loadOrders();
       await loadPlatformSummary();
-      const initialHash = (window.location.hash || "#landing").replace("#", "");
+      const initialSection = document.documentElement.dataset.initialSection;
+      const initialHash = (window.location.hash || `#${initialSection || "landing"}`).replace("#", "");
       const validSections = new Set(["landing", "storefront", "portal", "items_admin", "tenants_admin", "plans", "platform_admin"]);
       switchSection(validSections.has(initialHash) ? initialHash : "landing");
     })();

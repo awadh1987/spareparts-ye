@@ -2,22 +2,29 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_admin_token, require_staff_token, validate_currency
+from app.branding import parse_hex_color, resolve_branding_asset
+from app.main import get_db, require_admin_token, require_staff_token, settings, validate_currency
+from app.media import (
+    MAX_IMAGE_BYTES,
+    build_storage_filename,
+    validate_and_detect_image,
+    validate_tenant_slug,
+)
 from app.routers.orders_and_threads import MAX_MONEY_AMOUNT
 
 router = APIRouter(prefix="/api/v1", tags=["saas-admin"])
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
-HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 
 ALLOWED_ACCENTS = {
     "trading_emerald",
@@ -65,12 +72,13 @@ def _clean_brand_color(raw: str | None) -> str | None:
     cleaned = raw.strip()
     if not cleaned:
         return None
-    if not HEX_COLOR_RE.fullmatch(cleaned):
+    parsed = parse_hex_color(cleaned)
+    if not parsed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid brand_color; expected hex color such as #10b981",
+            detail="Invalid brand_color; expected hex color such as #10b981 or #09f",
         )
-    return cleaned.lower()
+    return parsed[3]
 
 
 class TenantBrandingOut(BaseModel):
@@ -185,6 +193,25 @@ class PlatformSummaryOut(BaseModel):
     parts_with_images: int
 
 
+class TenantLogoUploadOut(BaseModel):
+    tenant_slug: str
+    logo_url: str
+    favicon_url: str
+    content_type: str
+    size_bytes: int
+
+
+def _build_tenant_branding_out(row: Mapping[str, object]) -> TenantBrandingOut:
+    data = dict(row)
+    raw_logo = str(data.get("logo_url") or "").strip() or None
+    raw_favicon = str(data.get("favicon_url") or "").strip() or raw_logo
+    logo_href, _ = resolve_branding_asset(raw_logo, media_root=settings.media_root)
+    favicon_href, _ = resolve_branding_asset(raw_favicon, media_root=settings.media_root)
+    data["logo_url"] = logo_href
+    data["favicon_url"] = favicon_href
+    return TenantBrandingOut(**data)
+
+
 TENANT_BRANDING_SELECT_SQL = """
     SELECT
         t.slug AS tenant_slug,
@@ -249,7 +276,7 @@ async def list_tenants(db: Annotated[AsyncSession, Depends(get_db)]) -> list[Ten
         .mappings()
         .all()
     )
-    return [TenantBrandingOut(**r) for r in rows]
+    return [_build_tenant_branding_out(r) for r in rows]
 
 
 @router.post(
@@ -364,7 +391,7 @@ async def create_tenant(
         .mappings()
         .one()
     )
-    return TenantBrandingOut(**created)
+    return _build_tenant_branding_out(created)
 
 
 @router.patch(
@@ -530,7 +557,78 @@ async def update_tenant_branding(
         .mappings()
         .one()
     )
-    return TenantBrandingOut(**updated)
+    return _build_tenant_branding_out(updated)
+
+
+@router.post(
+    "/tenants/{tenant_slug}/logo",
+    response_model=TenantLogoUploadOut,
+    dependencies=[Depends(require_staff_token)],
+)
+async def upload_tenant_logo(
+    tenant_slug: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    file: Annotated[UploadFile, File(...)],
+) -> TenantLogoUploadOut:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+
+    tenant = (
+        (
+            await db.execute(
+                text("SELECT id, name, slug FROM tenants WHERE slug = :slug"),
+                {"slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not tenant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        )
+
+    payload = await file.read(MAX_IMAGE_BYTES + 1)
+    content_type, ext = validate_and_detect_image(payload)
+
+    tenant_dir = (settings.media_root / safe_tenant).resolve()
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+
+    filename = build_storage_filename(ext)
+    destination = tenant_dir / filename
+    destination.write_bytes(payload)
+
+    logo_url = f"/api/v1/media/{safe_tenant}/{filename}"
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO tenant_branding (
+                tenant_id, brand_name_ar, brand_name_en, logo_url, favicon_url, updated_at
+            )
+            VALUES (:tid, :ar_name, :en_name, :logo_url, :logo_url, now())
+            ON CONFLICT (tenant_id) DO UPDATE
+            SET logo_url = EXCLUDED.logo_url,
+                favicon_url = EXCLUDED.favicon_url,
+                updated_at = now()
+            """
+        ),
+        {
+            "tid": tenant["id"],
+            "ar_name": tenant["name"],
+            "en_name": tenant["slug"],
+            "logo_url": logo_url,
+        },
+    )
+    await db.commit()
+
+    return TenantLogoUploadOut(
+        tenant_slug=safe_tenant,
+        logo_url=logo_url,
+        favicon_url=logo_url,
+        content_type=content_type,
+        size_bytes=len(payload),
+    )
 
 
 @router.get("/saas/payments", response_model=list[PaymentRecordOut])
