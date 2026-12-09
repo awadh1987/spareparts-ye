@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import hashlib
+import secrets
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_tenant_id, validate_currency
+from app.main import get_db, require_staff_token, require_tenant_id, validate_currency
 from app.media import validate_tenant_slug
 
 router = APIRouter(prefix="/api/v1", tags=["orders-and-threads"])
@@ -48,6 +52,7 @@ class OrderOut(BaseModel):
     reserved_warehouse_id: str | None = None
     item_count: int = 0
     created_at: str | None = None
+    buyer_access_token: str | None = None
 
 
 class OrderItemDetailOut(BaseModel):
@@ -80,7 +85,6 @@ class PublicOrderVerifyOut(BaseModel):
     total_amount: str
     item_count: int
     total_quantity: str
-    reserved_warehouse_code: str | None = None
     created_at: str
 
 
@@ -88,6 +92,28 @@ class ThreadMessageIn(BaseModel):
     sender_role: str = Field(default="buyer", pattern="^(buyer|staff|seller)$")
     body: str = Field(min_length=1, max_length=4000)
     attachment_url: str | None = Field(default=None, max_length=500)
+
+
+class PublicThreadMessageIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+    attachment_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("attachment_url")
+    @classmethod
+    def validate_attachment_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        cleaned = value.strip()
+        parsed = urlsplit(cleaned)
+        if (
+            parsed.scheme == "https"
+            and parsed.netloc
+            or cleaned.startswith("/api/v1/media/")
+            and not parsed.netloc
+            and not parsed.scheme
+        ):
+            return cleaned
+        raise ValueError("Attachment must use HTTPS or a local media URL")
 
 
 class ThreadMessageOut(BaseModel):
@@ -99,7 +125,11 @@ class ThreadMessageOut(BaseModel):
     created_at: str
 
 
-@router.get("/orders", response_model=list[OrderOut])
+@router.get(
+    "/orders",
+    response_model=list[OrderOut],
+    dependencies=[Depends(require_staff_token)],
+)
 async def list_orders(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -141,7 +171,11 @@ async def list_orders(
     return [OrderOut(**row) for row in rows]
 
 
-@router.get("/orders/{order_id}", response_model=OrderDetailOut)
+@router.get(
+    "/orders/{order_id}",
+    response_model=OrderDetailOut,
+    dependencies=[Depends(require_staff_token)],
+)
 async def get_order_detail(
     order_id: str,
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
@@ -238,9 +272,16 @@ async def get_order_detail(
 
 @router.get("/public/verify-order", response_model=PublicOrderVerifyOut)
 async def public_verify_order(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
     db: Annotated[AsyncSession, Depends(get_db)],
     ref: str = Query(..., min_length=2, max_length=120),
+    x_portal_access_token: Annotated[str | None, Header(alias="X-Portal-Access-Token")] = None,
 ) -> PublicOrderVerifyOut:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    if not x_portal_access_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Order access token required"
+        )
     clean_ref = ref.strip()
     if not clean_ref:
         raise HTTPException(
@@ -266,19 +307,23 @@ async def public_verify_order(
                         (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id),
                         0.000
                     )::numeric(14,3)::text AS total_quantity,
-                    w.code AS reserved_warehouse_code,
                     to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                 FROM orders o
                 JOIN tenants t ON t.id = o.tenant_id
                 LEFT JOIN tenant_branding b ON b.tenant_id = t.id
-                LEFT JOIN warehouses w ON w.id = o.reserved_warehouse_id
                 WHERE t.is_active = TRUE
                   AND (UPPER(o.order_number) = UPPER(:ref) OR o.id::text = :ref)
+                  AND t.slug = :tenant_slug
+                  AND o.buyer_access_token_hash = :token_hash
                 ORDER BY o.created_at DESC
                 LIMIT 1
                 """
                 ),
-                {"ref": clean_ref},
+                {
+                    "ref": clean_ref,
+                    "tenant_slug": safe_tenant,
+                    "token_hash": hashlib.sha256(x_portal_access_token.encode("utf-8")).hexdigest(),
+                },
             )
         )
         .mappings()
@@ -299,6 +344,8 @@ async def create_order(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> OrderOut:
     safe_tenant = validate_tenant_slug(tenant_slug)
+    access_token = secrets.token_urlsafe(32)
+    access_token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
     tenant_row = (
         (
             await db.execute(
@@ -370,7 +417,9 @@ async def create_order(
                         """
                     SELECT id, unit_price
                     FROM spare_parts
-                    WHERE id::text = :part_id AND tenant_id = :tenant_id
+                    WHERE id::text = :part_id
+                      AND tenant_id = :tenant_id
+                      AND is_published = TRUE
                     """
                     ),
                     {"part_id": part_id_key, "tenant_id": tenant_uuid},
@@ -411,11 +460,13 @@ async def create_order(
                     """
                 INSERT INTO orders (
                     id, tenant_id, order_number, status, currency, total_amount,
-                    customer_name, customer_phone, customer_city, notes, reserved_warehouse_id
+                    customer_name, customer_phone, customer_city, notes, reserved_warehouse_id,
+                    buyer_access_token_hash
                 )
                 VALUES (
                     :id, :tenant_id, :order_number, 'submitted', :currency, :total_amount,
-                    :customer_name, :customer_phone, :customer_city, :notes, :reserved_warehouse_id
+                    :customer_name, :customer_phone, :customer_city, :notes, :reserved_warehouse_id,
+                    :buyer_access_token_hash
                 )
                 RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                 """
@@ -431,6 +482,7 @@ async def create_order(
                     "customer_city": customer_city,
                     "notes": notes,
                     "reserved_warehouse_id": reserved_wh_uuid,
+                    "buyer_access_token_hash": access_token_hash,
                 },
             )
         )
@@ -471,10 +523,15 @@ async def create_order(
         reserved_warehouse_id=str(reserved_wh_uuid) if reserved_wh_uuid else None,
         item_count=len(line_records),
         created_at=row_created["created_at"] or created_ts,
+        buyer_access_token=access_token,
     )
 
 
-@router.get("/orders/{order_id}/threads", response_model=list[ThreadMessageOut])
+@router.get(
+    "/orders/{order_id}/threads",
+    response_model=list[ThreadMessageOut],
+    dependencies=[Depends(require_staff_token)],
+)
 async def list_order_threads(
     order_id: str,
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
@@ -514,6 +571,7 @@ async def list_order_threads(
     "/orders/{order_id}/threads",
     response_model=ThreadMessageOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_staff_token)],
 )
 async def post_order_thread_message(
     order_id: str,
@@ -581,5 +639,133 @@ async def post_order_thread_message(
         .one()
     )
 
+    await db.commit()
+    return ThreadMessageOut(**inserted)
+
+
+async def _public_order_for_token(
+    order_id: str,
+    tenant_slug: str,
+    access_token: str | None,
+    db: AsyncSession,
+) -> Mapping[str, object]:
+    if not access_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Order access token required",
+        )
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT o.id, o.tenant_id
+                    FROM orders o
+                    JOIN tenants t ON t.id = o.tenant_id
+                    WHERE o.id::text = :order_id
+                      AND t.slug = :tenant_slug
+                      AND t.is_active = TRUE
+                      AND o.buyer_access_token_hash = :token_hash
+                    """
+                ),
+                {
+                    "order_id": order_id,
+                    "tenant_slug": safe_tenant,
+                    "token_hash": hashlib.sha256(access_token.encode("utf-8")).hexdigest(),
+                },
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found for tenant",
+        )
+    return row
+
+
+@router.get(
+    "/public/portal/orders/{order_id}/threads",
+    response_model=list[ThreadMessageOut],
+)
+async def list_public_order_threads(
+    order_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_portal_access_token: Annotated[str | None, Header(alias="X-Portal-Access-Token")] = None,
+) -> list[ThreadMessageOut]:
+    await _public_order_for_token(order_id, tenant_slug, x_portal_access_token, db)
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        m.id::text AS id,
+                        m.order_id::text AS order_id,
+                        m.sender_role,
+                        m.body,
+                        m.attachment_url,
+                        to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+                    FROM order_thread_messages m
+                    WHERE m.order_id::text = :order_id
+                    ORDER BY m.created_at ASC
+                    """
+                ),
+                {"order_id": order_id},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [ThreadMessageOut(**row) for row in rows]
+
+
+@router.post(
+    "/public/portal/orders/{order_id}/threads",
+    response_model=ThreadMessageOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def post_public_order_thread_message(
+    order_id: str,
+    payload: PublicThreadMessageIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_portal_access_token: Annotated[str | None, Header(alias="X-Portal-Access-Token")] = None,
+) -> ThreadMessageOut:
+    order_row = await _public_order_for_token(order_id, tenant_slug, x_portal_access_token, db)
+    inserted = (
+        (
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO order_thread_messages
+                        (id, tenant_id, order_id, sender_role, body, attachment_url)
+                    VALUES
+                        (:id, :tenant_id, :order_id, 'buyer', :body, :attachment_url)
+                    RETURNING
+                        id::text AS id,
+                        order_id::text AS order_id,
+                        sender_role,
+                        body,
+                        attachment_url,
+                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+                    """
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant_id": order_row["tenant_id"],
+                    "order_id": order_row["id"],
+                    "body": payload.body.strip(),
+                    "attachment_url": payload.attachment_url,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
     await db.commit()
     return ThreadMessageOut(**inserted)

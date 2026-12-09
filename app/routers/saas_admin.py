@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.branding import parse_hex_color, resolve_branding_asset
+from app.governance_audit import write_governance_audit
 from app.main import (
     AuthVerifyOut,
     get_db,
@@ -245,6 +246,7 @@ class PaymentRecordOut(BaseModel):
     status: str
     notes: str | None = None
     reviewed_at: str | None = None
+    reviewed_by: str | None = None
     created_at: str
 
 
@@ -431,6 +433,7 @@ async def list_public_tenants(
 )
 async def create_tenant(
     payload: TenantCreateIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_admin_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TenantBrandingOut:
     slug = payload.slug.strip().lower()
@@ -521,6 +524,20 @@ async def create_tenant(
             "tid": tid,
             "wname": f"المستودع الرئيسي — {ar_name}",
             "city": payload.city.strip() if payload.city else None,
+        },
+    )
+    await write_governance_audit(
+        db,
+        tenant_id=tid,
+        entity_type="tenant",
+        entity_id=slug,
+        action="tenant_created",
+        actor="platform_admin" if auth.is_admin else auth.role,
+        notes=None,
+        details={
+            "plan_tier": payload.plan_tier,
+            "billing_cycle": payload.billing_cycle,
+            "marketplace_opt_in": payload.marketplace_opt_in,
         },
     )
     await db.commit()
@@ -714,6 +731,24 @@ async def update_tenant_branding(
             "bstatus": next_billing_status,
             "pm": next_payment_method,
             "expires_at": next_expires_at,
+        },
+    )
+    is_billing_change = bool(fields_set.intersection(billing_fields))
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],
+        entity_type="plan" if is_billing_change else "tenant",
+        entity_id=slug,
+        action="plan_quota_changed" if is_billing_change else "tenant_settings_updated",
+        actor="platform_admin" if auth.is_admin else auth.role,
+        notes=None,
+        details={
+            "changed_fields": sorted(fields_set),
+            "plan_tier": next_plan_tier,
+            "billing_cycle": next_billing_cycle,
+            "billing_status": next_billing_status,
+            "is_active": payload.is_active,
+            "marketplace_opt_in": payload.marketplace_opt_in,
         },
     )
     await db.commit()
@@ -972,8 +1007,14 @@ async def record_saas_payment(
 async def review_saas_payment(
     payment_id: str,
     payload: PaymentReviewIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_admin_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PaymentRecordOut:
+    if payload.status == "rejected" and not (payload.notes and payload.notes.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Review notes are required when rejecting a payment proof",
+        )
     payment = (
         (
             await db.execute(
@@ -1066,6 +1107,7 @@ async def review_saas_payment(
                     UPDATE saas_payments
                     SET status = :review_status,
                         reviewed_at = :reviewed_at,
+                        reviewed_by = :reviewed_by,
                         notes = COALESCE(:notes, notes)
                     WHERE id = :payment_id
                     RETURNING
@@ -1082,12 +1124,14 @@ async def review_saas_payment(
                         status,
                         notes,
                         to_char(reviewed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reviewed_at,
+                        reviewed_by,
                         created_at::text AS created_at
                     """
                 ),
                 {
                     "review_status": payload.status,
                     "reviewed_at": now_utc,
+                    "reviewed_by": "platform_admin" if auth.is_admin else auth.role,
                     "notes": payload.notes.strip() if payload.notes else None,
                     "payment_id": payment["id"],
                 },
@@ -1095,6 +1139,26 @@ async def review_saas_payment(
         )
         .mappings()
         .one()
+    )
+    tenant_id = (
+        await db.execute(
+            text("SELECT id FROM tenants WHERE slug = :slug"),
+            {"slug": payment["tenant_slug"]},
+        )
+    ).scalar_one_or_none()
+    await write_governance_audit(
+        db,
+        tenant_id=tenant_id,
+        entity_type="payment",
+        entity_id=str(payment["id"]),
+        action=f"payment_{payload.status}",
+        actor="platform_admin" if auth.is_admin else auth.role,
+        notes=payload.notes.strip() if payload.notes else None,
+        details={
+            "tenant_slug": payment["tenant_slug"],
+            "plan_tier": payment["plan_tier"],
+            "billing_cycle": payment["billing_cycle"],
+        },
     )
     await db.commit()
     return PaymentRecordOut(**row)

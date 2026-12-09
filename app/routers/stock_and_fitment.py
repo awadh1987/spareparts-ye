@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.main import get_db, require_staff_token, require_tenant_id
+from app.governance_audit import write_governance_audit
+from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id
 from app.media import validate_tenant_slug
 
 router = APIRouter(prefix="/api/v1", tags=["stock-and-fitment"])
@@ -98,6 +99,7 @@ class FitmentSearchOut(BaseModel):
 async def adjust_warehouse_stock(
     payload: StockAdjustmentIn,
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StockLevelOut:
     delta = payload.delta_qty.quantize(Decimal("0.001"))
@@ -245,6 +247,20 @@ async def adjust_warehouse_stock(
         },
     )
 
+    await write_governance_audit(
+        db,
+        tenant_id=wh["tenant_id"],
+        entity_type="stock_adjustment",
+        entity_id=str(part["id"]),
+        action="stock_adjusted",
+        actor=auth.role,
+        notes=payload.reason.strip(),
+        details={
+            "warehouse_id": str(wh["id"]),
+            "part_id": str(part["id"]),
+            "delta_qty": str(delta),
+        },
+    )
     await db.commit()
     return StockLevelOut(
         warehouse_id=str(wh["id"]),
@@ -560,8 +576,10 @@ async def search_by_fitment_or_cross_ref(
     equipment: str | None = Query(default=None),
     ref: str | None = Query(default=None),
     marketplace: bool = Query(default=False),
+    filter_tenant_slug: str | None = Query(default=None, min_length=2, max_length=63),
 ) -> list[FitmentSearchOut]:
     safe_tenant = validate_tenant_slug(tenant_slug)
+    safe_filter_slug = validate_tenant_slug(filter_tenant_slug) if filter_tenant_slug else None
     sql = """
         SELECT
             p.id::text AS part_id,
@@ -633,10 +651,12 @@ async def search_by_fitment_or_cross_ref(
               (:marketplace = TRUE AND t.marketplace_opt_in = TRUE)
               OR (:marketplace = FALSE AND t.slug = :tenant_slug)
           )
+          AND (CAST(:filter_tenant_slug AS TEXT) IS NULL OR t.slug = :filter_tenant_slug)
     """
     params: dict[str, object] = {
         "tenant_slug": safe_tenant,
         "marketplace": marketplace,
+        "filter_tenant_slug": safe_filter_slug,
     }
 
     fitment_clauses: list[str] = []

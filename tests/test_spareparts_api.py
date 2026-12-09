@@ -550,7 +550,7 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
 
             att_res = await client.post(
                 f"/api/v1/orders/{order_id}/threads/attachment",
-                headers=buyer_headers,
+                headers=staff_headers,
                 data={"sender_role": "seller", "body": "Dispatched alternator photo"},
                 files={"file": ("dispatch.png", TINY_PNG, "image/png")},
             )
@@ -559,7 +559,7 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
         # Verify Alembic revision and stock_movements audit rows directly in DB
         async with SessionLocal() as db:
             ver = (await db.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert ver == "20261209_0002"
+            assert ver == "20261215_0003"
 
             movements = (
                 (
@@ -1070,7 +1070,7 @@ async def test_b2_multi_item_order_detail_public_verify_and_strict_state_machine
             assert ord_data["total_amount"] == "130000.00"
 
             # Order detail endpoint returns buyer fields, consolidated items, and timestamps
-            detail_res = await client.get(f"/api/v1/orders/{oid}", headers=buyer_headers)
+            detail_res = await client.get(f"/api/v1/orders/{oid}", headers=staff_headers)
             assert detail_res.status_code == 200
             detail = detail_res.json()
             assert detail["customer_name"] == "ورشة النخبة الهندسية"
@@ -1078,9 +1078,20 @@ async def test_b2_multi_item_order_detail_public_verify_and_strict_state_machine
             assert detail["created_at"].endswith("Z")
             assert len(detail["items"]) == 2
 
-            # Public order verification works without tenant/staff headers
+            # Public lookup is tenant- and access-token-scoped.
+            unauthenticated_verify = await client.get(
+                "/api/v1/public/verify-order",
+                params={"ref": order_number.lower()},
+                headers={"X-Tenant-Slug": temp_slug},
+            )
+            assert unauthenticated_verify.status_code == 401
             pub_ver = await client.get(
-                "/api/v1/public/verify-order", params={"ref": order_number.lower()}
+                "/api/v1/public/verify-order",
+                params={"ref": order_number.lower()},
+                headers={
+                    "X-Tenant-Slug": temp_slug,
+                    "X-Portal-Access-Token": ord_data["buyer_access_token"],
+                },
             )
             assert pub_ver.status_code == 200
             ver_body = pub_ver.json()
@@ -1090,7 +1101,12 @@ async def test_b2_multi_item_order_detail_public_verify_and_strict_state_machine
             assert Decimal(ver_body["total_quantity"]) == Decimal("5.000")
 
             missing_ver = await client.get(
-                "/api/v1/public/verify-order", params={"ref": "SP-DOESNOTEXIST"}
+                "/api/v1/public/verify-order",
+                params={"ref": "SP-DOESNOTEXIST"},
+                headers={
+                    "X-Tenant-Slug": temp_slug,
+                    "X-Portal-Access-Token": ord_data["buyer_access_token"],
+                },
             )
             assert missing_ver.status_code == 404
 

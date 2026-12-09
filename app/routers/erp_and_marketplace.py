@@ -9,9 +9,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.governance_audit import write_governance_audit
 from app.main import (
     ALLOWED_GRADES,
     ALLOWED_VERTICALS,
+    AuthVerifyOut,
     get_db,
     require_staff_token,
     require_tenant_id,
@@ -454,6 +456,7 @@ async def transition_order_status(
     order_id: str,
     payload: OrderStatusIn,
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> OrderStatusOut:
     next_status = payload.status.strip().lower()
@@ -893,6 +896,20 @@ async def transition_order_status(
             "reserved_warehouse_id": reserved_wh_id,
         },
     )
+    await write_governance_audit(
+        db,
+        tenant_id=order_row["tenant_id"],
+        entity_type="order",
+        entity_id=str(order_row["id"]),
+        action=f"order_status_{next_status}",
+        actor=auth.role,
+        notes=None,
+        details={
+            "order_number": order_row["order_number"],
+            "previous_status": prev_status,
+            "next_status": next_status,
+        },
+    )
     await db.commit()
 
     return OrderStatusOut(
@@ -920,11 +937,10 @@ async def post_thread_with_attachment(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     db: Annotated[AsyncSession, Depends(get_db)],
     file: Annotated[UploadFile, File(...)],
-    sender_role: Annotated[str, Form()] = "buyer",
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     body: Annotated[str, Form()] = "Attached part photo",
 ) -> ThreadMessageOut:
-    if sender_role not in {"buyer", "staff", "seller"}:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid sender_role")
+    sender_role = "staff" if auth.role == "staff" else "seller"
 
     safe_tenant = validate_tenant_slug(tenant_slug)
     order_row = (

@@ -29,6 +29,9 @@ from sqlalchemy.pool import NullPool
 
 from app.branding import (
     DEFAULT_SITE_ORIGIN,
+    PLATFORM_LEGAL_NAME_EN,
+    PLATFORM_NAME_AR,
+    PLATFORM_NAME_EN,
     format_currency,
     render_index_html_for_tenant,
     render_surface_bootstrap,
@@ -69,7 +72,7 @@ def validate_currency(raw_currency: str | None, fallback: str = "YER") -> str:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    app_name: str = "spareparts-ye Marketplace & ERP"
+    app_name: str = f"SPMP | {PLATFORM_LEGAL_NAME_EN}"
     app_env: str = "development"
     host: str = "127.0.0.1"
     port: int = 8010
@@ -102,12 +105,12 @@ async def lifespan(_: FastAPI):
     settings.media_root.mkdir(parents=True, exist_ok=True)
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
-    logger.info("spareparts-ye started; media_root=%s", settings.media_root)
+    logger.info("SPMP started; media_root=%s", settings.media_root)
     try:
         yield
     finally:
         await engine.dispose()
-        logger.info("spareparts-ye disposed database engine")
+        logger.info("SPMP disposed database engine")
 
 
 app = FastAPI(
@@ -357,16 +360,18 @@ async def _render_surface(
 ) -> HTMLResponse:
     template_html = STATIC_INDEX.read_text(encoding="utf-8")
     canonical_path = request.url.path
-    if surface == "storefront" and tenant_slug:
+    if surface in {"storefront", "portal"} and tenant_slug:
         canonical_path = f"/store/{tenant_slug}"
+        if surface == "portal":
+            canonical_path = f"/portal/{tenant_slug}"
     canonical_url = f"{DEFAULT_SITE_ORIGIN}{canonical_path}"
 
     tenant_row = (
         await _fetch_active_tenant_branding(db, tenant_slug)
-        if tenant_slug and surface in {"storefront", "workspace"}
+        if tenant_slug and surface in {"storefront", "portal", "workspace"}
         else None
     )
-    if surface == "storefront" and not tenant_row:
+    if surface in {"storefront", "portal"} and not tenant_row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant storefront not found",
@@ -392,6 +397,11 @@ async def _render_surface(
             surface=surface,
             tenant_slug=tenant_slug,
             canonical_url=canonical_url,
+            title=(
+                f"{PLATFORM_NAME_AR} | {PLATFORM_NAME_EN} — {PLATFORM_LEGAL_NAME_EN}"
+                if surface == "landing"
+                else f"{surface.title()} — {PLATFORM_NAME_EN}"
+            ),
         )
     return HTMLResponse(content=rendered, media_type="text/html; charset=utf-8")
 
@@ -402,11 +412,14 @@ async def robots_txt(request: Request) -> PlainTextResponse:
         "User-agent: *\n"
         "Allow: /\n"
         "Allow: /store/\n"
+        "Allow: /marketplace\n"
+        "Allow: /portal/\n"
         "Allow: /static/\n"
         "Disallow: /admin\n"
         "Disallow: /app\n"
         "Disallow: /api/v1/auth/\n"
         "Disallow: /api/v1/orders\n"
+        "Disallow: /api/v1/governance/\n"
         "Disallow: /api/v1/saas/\n"
         f"Sitemap: {DEFAULT_SITE_ORIGIN}/sitemap.xml\n"
     )
@@ -431,10 +444,12 @@ async def sitemap_xml(db: Annotated[AsyncSession, Depends(get_db)]) -> PlainText
         .scalars()
         .all()
     )
-    urls = [f"{DEFAULT_SITE_ORIGIN}/"]
-    urls.extend(
-        f"{DEFAULT_SITE_ORIGIN}/store/{slug}" for slug in rows if SLUG_RE.fullmatch(str(slug))
-    )
+    urls = [f"{DEFAULT_SITE_ORIGIN}/", f"{DEFAULT_SITE_ORIGIN}/marketplace"]
+    for slug in rows:
+        if SLUG_RE.fullmatch(str(slug)):
+            urls.extend(
+                (f"{DEFAULT_SITE_ORIGIN}/store/{slug}", f"{DEFAULT_SITE_ORIGIN}/portal/{slug}")
+            )
     entries = "".join(f"<url><loc>{url}</loc></url>" for url in urls)
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -470,6 +485,14 @@ async def catalog_ui(
     return await _render_surface(request, db, surface="landing")
 
 
+@app.get("/marketplace", include_in_schema=False)
+async def marketplace_ui(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HTMLResponse:
+    return await _render_surface(request, db, surface="marketplace")
+
+
 @app.get("/store/{tenant_slug}", include_in_schema=False)
 async def tenant_storefront_ui(
     tenant_slug: str,
@@ -482,6 +505,18 @@ async def tenant_storefront_ui(
         surface="storefront",
         tenant_slug=tenant_slug.strip().lower(),
     )
+
+
+@app.get("/portal/{tenant_slug}", include_in_schema=False)
+async def tenant_portal_ui(
+    tenant_slug: str,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HTMLResponse:
+    cleaned = tenant_slug.strip().lower()
+    if not SLUG_RE.fullmatch(cleaned):
+        raise HTTPException(status_code=404, detail="Tenant portal not found")
+    return await _render_surface(request, db, surface="portal", tenant_slug=cleaned)
 
 
 @app.get("/app", include_in_schema=False)
@@ -549,6 +584,7 @@ async def list_parts(
     vertical: str | None = Query(default=None),
     condition_grade: str | None = Query(default=None),
     marketplace: bool = Query(default=False),
+    filter_tenant_slug: str | None = Query(default=None, min_length=2, max_length=63),
     include_unpublished: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
@@ -569,6 +605,8 @@ async def list_parts(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid condition_grade",
         )
+    if filter_tenant_slug is not None and not SLUG_RE.fullmatch(filter_tenant_slug):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid tenant filter")
 
     sql = """
         SELECT
@@ -643,11 +681,13 @@ async def list_parts(
               (:marketplace = TRUE AND t.marketplace_opt_in = TRUE)
               OR (:marketplace = FALSE AND t.slug = :tenant_slug)
           )
+          AND (CAST(:filter_tenant_slug AS TEXT) IS NULL OR t.slug = :filter_tenant_slug)
     """
     params: dict[str, object] = {
         "tenant_slug": tenant_slug,
         "marketplace": marketplace,
         "include_unpublished": include_unpublished,
+        "filter_tenant_slug": filter_tenant_slug,
         "limit": limit,
     }
 
@@ -699,6 +739,7 @@ async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
 
 from app.routers import (  # noqa: E402
     erp_and_marketplace,
+    governance,
     orders_and_threads,
     parts_and_media,
     saas_admin,
@@ -712,3 +753,4 @@ app.include_router(orders_and_threads.router)
 app.include_router(stock_and_fitment.router)
 app.include_router(erp_and_marketplace.router)
 app.include_router(saas_admin.router)
+app.include_router(governance.router)

@@ -23,6 +23,9 @@ MIME_BY_EXT: dict[str, str] = {
 }
 
 DEFAULT_SITE_ORIGIN = "https://spareparts-ye.online"
+PLATFORM_NAME_EN = "SPMP Yemen"
+PLATFORM_NAME_AR = "منصة قطع الغيار — SPMP"
+PLATFORM_LEGAL_NAME_EN = "Spare Parts Marketplace Platform"
 DEFAULT_LOGO_FALLBACKS: tuple[str, ...] = ("/static/logo.webp", "/static/logo.png")
 DEFAULT_OG_LOGO_FALLBACKS: tuple[str, ...] = ("/static/logo.png", "/static/logo.webp")
 
@@ -244,8 +247,8 @@ def render_index_html_for_tenant(
         fallbacks=DEFAULT_LOGO_FALLBACKS,
     )
 
-    page_title = f"{brand_ar} ({brand_en}) — spareparts-ye.online"
-    og_title = f"{brand_ar} — {brand_en}"
+    page_title = f"{brand_ar} ({brand_en}) — {PLATFORM_NAME_EN}"
+    og_title = f"{brand_ar} — {brand_en} | {PLATFORM_NAME_EN}"
     fallback_desc = " · ".join(
         part
         for part in (
@@ -256,9 +259,7 @@ def render_index_html_for_tenant(
         )
         if part
     )
-    og_desc = (
-        fallback_desc or f"متجر {brand_ar} لقطع الغيار والمولدات عبر منصة spareparts-ye.online"
-    )
+    og_desc = fallback_desc or f"متجر {brand_ar} لقطع الغيار والمولدات عبر {PLATFORM_NAME_AR}"
     store_url = canonical_url or to_absolute_url(f"/store/{slug}", base_origin=base_origin)
     og_image_url = to_absolute_url(og_logo_href, base_origin=base_origin)
 
@@ -353,6 +354,7 @@ def render_surface_bootstrap(
     surface: str,
     tenant_slug: str | None = None,
     canonical_url: str,
+    title: str | None = None,
 ) -> str:
     """Set the server-resolved app surface and initial tenant before client scripts run."""
     clean_slug = (tenant_slug or "").strip().lower()
@@ -384,9 +386,18 @@ def render_surface_bootstrap(
         return f"<body {' '.join(attrs)}>"
 
     rendered = re.sub(r"<body\b[^>]*>", replace_body, rendered, count=1)
-    return re.sub(
+    rendered = re.sub(
         r'<link\s+rel="canonical"\s+href="[^"]*"\s*/?>',
         f'<link rel="canonical" href="{escaped_canonical}" />',
         rendered,
         count=1,
     )
+    if title:
+        rendered = re.sub(
+            r"<title>.*?</title>",
+            f"<title>{html.escape(title)}</title>",
+            rendered,
+            count=1,
+            flags=re.DOTALL,
+        )
+    return rendered

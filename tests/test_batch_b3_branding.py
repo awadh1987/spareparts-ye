@@ -32,6 +32,13 @@ async def _remove_tenant(slug: str) -> None:
             ),
             {"slug": slug},
         )
+        await db.execute(
+            text(
+                "DELETE FROM governance_audit_log "
+                "WHERE tenant_id IN (SELECT id FROM tenants WHERE slug = :slug)"
+            ),
+            {"slug": slug},
+        )
         await db.execute(text("DELETE FROM tenants WHERE slug = :slug"), {"slug": slug})
         await db.commit()
 
