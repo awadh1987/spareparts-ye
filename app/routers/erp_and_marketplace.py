@@ -1,0 +1,633 @@
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.main import get_db, require_staff_token, require_tenant_id, settings
+from app.media import (
+    MAX_IMAGE_BYTES,
+    build_storage_filename,
+    validate_and_detect_image,
+    validate_tenant_slug,
+)
+from app.routers.orders_and_threads import ThreadMessageOut
+
+router = APIRouter(prefix="/api/v1", tags=["erp-and-marketplace"])
+
+ALLOWED_VERTICALS = {"auto_vehicle", "industrial_generator_machinery"}
+ALLOWED_GRADES = {"oem", "aftermarket", "refurbished", "used"}
+ALLOWED_ORDER_STATUSES = {"draft", "submitted", "confirmed", "fulfilled", "cancelled"}
+
+
+class WarehouseCreateIn(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=2, max_length=160)
+    city: str | None = Field(default=None, max_length=100)
+
+
+class WarehouseOut(BaseModel):
+    id: str
+    tenant_slug: str
+    code: str
+    name: str
+    city: str | None = None
+    is_active: bool
+
+
+class PartCreateIn(BaseModel):
+    sku: str = Field(min_length=2, max_length=64)
+    oem_part_number: str = Field(min_length=2, max_length=96)
+    brand: str | None = Field(default=None, max_length=96)
+    name: str = Field(min_length=2, max_length=220)
+    vertical: str = Field(default="auto_vehicle")
+    condition_grade: str = Field(default="aftermarket")
+    unit_label: str = Field(default="piece", min_length=1, max_length=32)
+    currency: str = Field(default="YER", min_length=3, max_length=8)
+    unit_price: Decimal = Field(ge=Decimal("0.00"))
+    warranty_notes: str | None = Field(default=None, max_length=2000)
+    is_published: bool = True
+
+
+class PartUpdateIn(BaseModel):
+    oem_part_number: str | None = Field(default=None, min_length=2, max_length=96)
+    brand: str | None = Field(default=None, max_length=96)
+    name: str | None = Field(default=None, min_length=2, max_length=220)
+    vertical: str | None = None
+    condition_grade: str | None = None
+    unit_label: str | None = Field(default=None, min_length=1, max_length=32)
+    currency: str | None = Field(default=None, min_length=3, max_length=8)
+    unit_price: Decimal | None = Field(default=None, ge=Decimal("0.00"))
+    warranty_notes: str | None = Field(default=None, max_length=2000)
+    is_published: bool | None = None
+
+
+class PartDetailOut(BaseModel):
+    id: str
+    tenant_slug: str
+    sku: str
+    oem_part_number: str
+    brand: str | None = None
+    name: str
+    vertical: str
+    condition_grade: str
+    unit_label: str
+    currency: str
+    unit_price: str
+    warranty_notes: str | None = None
+    image_url: str | None = None
+    is_published: bool
+
+
+class OrderStatusIn(BaseModel):
+    status: str
+
+
+class OrderStatusOut(BaseModel):
+    id: str
+    tenant_slug: str
+    order_number: str
+    status: str
+    currency: str
+    total_amount: str
+
+
+@router.get("/warehouses", response_model=list[WarehouseOut])
+async def list_warehouses(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[WarehouseOut]:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT w.id::text AS id, t.slug AS tenant_slug, w.code, w.name, w.city, w.is_active
+                FROM warehouses w
+                JOIN tenants t ON t.id = w.tenant_id
+                WHERE t.slug = :tenant_slug AND t.is_active = TRUE
+                ORDER BY w.code ASC
+                """
+                ),
+                {"tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [WarehouseOut(**r) for r in rows]
+
+
+@router.post(
+    "/warehouses",
+    response_model=WarehouseOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_staff_token)],
+)
+async def create_warehouse(
+    payload: WarehouseCreateIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WarehouseOut:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    tenant = (
+        (
+            await db.execute(
+                text("SELECT id FROM tenants WHERE slug = :slug AND is_active = TRUE"),
+                {"slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not tenant:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    code = payload.code.strip().upper()
+    existing = (
+        (
+            await db.execute(
+                text("SELECT id FROM warehouses WHERE tenant_id = :tid AND code = :code"),
+                {"tid": tenant["id"], "code": code},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Warehouse code already exists"
+        )
+
+    wid = uuid.uuid4()
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO warehouses (id, tenant_id, code, name, city, is_active)
+                VALUES (:id, :tid, :code, :name, :city, TRUE)
+                RETURNING id::text AS id, code, name, city, is_active
+                """
+                ),
+                {
+                    "id": wid,
+                    "tid": tenant["id"],
+                    "code": code,
+                    "name": payload.name.strip(),
+                    "city": payload.city.strip() if payload.city else None,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return WarehouseOut(tenant_slug=safe_tenant, **row)
+
+
+@router.post(
+    "/parts",
+    response_model=PartDetailOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_staff_token)],
+)
+async def create_part(
+    payload: PartCreateIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PartDetailOut:
+    if payload.vertical not in ALLOWED_VERTICALS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid vertical")
+    if payload.condition_grade not in ALLOWED_GRADES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid condition_grade"
+        )
+
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    tenant = (
+        (
+            await db.execute(
+                text(
+                    "SELECT id, default_currency FROM tenants WHERE slug = :slug AND is_active = TRUE"
+                ),
+                {"slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not tenant:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    sku = payload.sku.strip().upper()
+    dup = (
+        (
+            await db.execute(
+                text("SELECT id FROM spare_parts WHERE tenant_id = :tid AND sku = :sku"),
+                {"tid": tenant["id"], "sku": sku},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if dup:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="SKU already exists for tenant"
+        )
+
+    part_id = uuid.uuid4()
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO spare_parts
+                    (id, tenant_id, sku, oem_part_number, brand, name, vertical,
+                     condition_grade, unit_label, currency, unit_price, warranty_notes, is_published)
+                VALUES
+                    (:id, :tid, :sku, :oem, :brand, :name,
+                     CAST(:vertical AS part_vertical),
+                     CAST(:grade AS condition_grade),
+                     :unit_label, :currency, :unit_price, :warranty_notes, :is_published)
+                RETURNING
+                    id::text AS id, sku, oem_part_number, brand, name,
+                    vertical::text AS vertical, condition_grade::text AS condition_grade,
+                    unit_label, currency, unit_price::text AS unit_price,
+                    warranty_notes, image_url, is_published
+                """
+                ),
+                {
+                    "id": part_id,
+                    "tid": tenant["id"],
+                    "sku": sku,
+                    "oem": payload.oem_part_number.strip().upper(),
+                    "brand": payload.brand.strip() if payload.brand else None,
+                    "name": payload.name.strip(),
+                    "vertical": payload.vertical,
+                    "grade": payload.condition_grade,
+                    "unit_label": payload.unit_label.strip(),
+                    "currency": (payload.currency or tenant["default_currency"] or "YER").upper(),
+                    "unit_price": payload.unit_price.quantize(Decimal("0.01")),
+                    "warranty_notes": payload.warranty_notes.strip()
+                    if payload.warranty_notes
+                    else None,
+                    "is_published": payload.is_published,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return PartDetailOut(tenant_slug=safe_tenant, **row)
+
+
+@router.patch(
+    "/parts/{part_id}", response_model=PartDetailOut, dependencies=[Depends(require_staff_token)]
+)
+async def update_part(
+    part_id: str,
+    payload: PartUpdateIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PartDetailOut:
+    if payload.vertical is not None and payload.vertical not in ALLOWED_VERTICALS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid vertical")
+    if payload.condition_grade is not None and payload.condition_grade not in ALLOWED_GRADES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid condition_grade"
+        )
+
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    existing = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT p.*
+                FROM spare_parts p
+                JOIN tenants t ON t.id = p.tenant_id
+                WHERE p.id::text = :part_id AND t.slug = :slug AND t.is_active = TRUE
+                """
+                ),
+                {"part_id": part_id, "slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Part not found")
+
+    next_oem = (
+        payload.oem_part_number.strip().upper()
+        if payload.oem_part_number is not None
+        else existing["oem_part_number"]
+    )
+    next_brand = payload.brand.strip() if payload.brand is not None else existing["brand"]
+    next_name = payload.name.strip() if payload.name is not None else existing["name"]
+    next_vertical = payload.vertical if payload.vertical is not None else str(existing["vertical"])
+    next_grade = (
+        payload.condition_grade
+        if payload.condition_grade is not None
+        else str(existing["condition_grade"])
+    )
+    next_unit = (
+        payload.unit_label.strip() if payload.unit_label is not None else existing["unit_label"]
+    )
+    next_currency = (
+        payload.currency.strip().upper() if payload.currency is not None else existing["currency"]
+    )
+    next_price = (
+        payload.unit_price.quantize(Decimal("0.01"))
+        if payload.unit_price is not None
+        else Decimal(str(existing["unit_price"]))
+    )
+    next_warranty = (
+        payload.warranty_notes.strip()
+        if payload.warranty_notes is not None
+        else existing["warranty_notes"]
+    )
+    next_published = (
+        payload.is_published if payload.is_published is not None else bool(existing["is_published"])
+    )
+
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE spare_parts
+                SET oem_part_number = :oem,
+                    brand = :brand,
+                    name = :name,
+                    vertical = CAST(:vertical AS part_vertical),
+                    condition_grade = CAST(:grade AS condition_grade),
+                    unit_label = :unit_label,
+                    currency = :currency,
+                    unit_price = :unit_price,
+                    warranty_notes = :warranty_notes,
+                    is_published = :is_published,
+                    updated_at = now()
+                WHERE id = :id
+                RETURNING
+                    id::text AS id, sku, oem_part_number, brand, name,
+                    vertical::text AS vertical, condition_grade::text AS condition_grade,
+                    unit_label, currency, unit_price::text AS unit_price,
+                    warranty_notes, image_url, is_published
+                """
+                ),
+                {
+                    "id": existing["id"],
+                    "oem": next_oem,
+                    "brand": next_brand,
+                    "name": next_name,
+                    "vertical": next_vertical,
+                    "grade": next_grade,
+                    "unit_label": next_unit,
+                    "currency": next_currency,
+                    "unit_price": next_price,
+                    "warranty_notes": next_warranty,
+                    "is_published": next_published,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return PartDetailOut(tenant_slug=safe_tenant, **row)
+
+
+@router.patch(
+    "/orders/{order_id}/status",
+    response_model=OrderStatusOut,
+    dependencies=[Depends(require_staff_token)],
+)
+async def transition_order_status(
+    order_id: str,
+    payload: OrderStatusIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OrderStatusOut:
+    next_status = payload.status.strip().lower()
+    if next_status not in ALLOWED_ORDER_STATUSES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid order status")
+
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    order_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT o.id, o.tenant_id, o.status::text AS current_status,
+                       o.order_number, o.currency, o.total_amount::text AS total_amount,
+                       t.slug AS tenant_slug
+                FROM orders o
+                JOIN tenants t ON t.id = o.tenant_id
+                WHERE o.id::text = :order_id AND t.slug = :slug AND t.is_active = TRUE
+                FOR UPDATE OF o
+                """
+                ),
+                {"order_id": order_id, "slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    if not order_row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+
+    prev_status = order_row["current_status"]
+    if prev_status != next_status:
+        items = (
+            (
+                await db.execute(
+                    text("SELECT part_id, quantity FROM order_items WHERE order_id = :oid"),
+                    {"oid": order_row["id"]},
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+        for item in items:
+            qty = Decimal(str(item["quantity"]))
+            stock = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                        SELECT id, qty_on_hand, qty_reserved
+                        FROM warehouse_stock
+                        WHERE tenant_id = :tid AND part_id = :pid
+                        ORDER BY qty_on_hand DESC
+                        LIMIT 1
+                        FOR UPDATE
+                        """
+                        ),
+                        {"tid": order_row["tenant_id"], "pid": item["part_id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+
+            if next_status == "confirmed" and prev_status in {"draft", "submitted"}:
+                if (
+                    not stock
+                    or (Decimal(str(stock["qty_on_hand"])) - Decimal(str(stock["qty_reserved"])))
+                    < qty
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Insufficient available stock to confirm order",
+                    )
+                new_res = (Decimal(str(stock["qty_reserved"])) + qty).quantize(Decimal("0.001"))
+                await db.execute(
+                    text(
+                        "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
+                    ),
+                    {"id": stock["id"], "res": new_res},
+                )
+
+            elif next_status == "fulfilled" and prev_status in {"draft", "submitted", "confirmed"}:
+                if not stock or Decimal(str(stock["qty_on_hand"])) < qty:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Insufficient on-hand stock to fulfill order",
+                    )
+                released = qty if prev_status == "confirmed" else Decimal("0.000")
+                new_on_hand = (Decimal(str(stock["qty_on_hand"])) - qty).quantize(Decimal("0.001"))
+                new_res = max(
+                    Decimal("0.000"), Decimal(str(stock["qty_reserved"])) - released
+                ).quantize(Decimal("0.001"))
+                await db.execute(
+                    text(
+                        """
+                        UPDATE warehouse_stock
+                        SET qty_on_hand = :oh, qty_reserved = :res, updated_at = now()
+                        WHERE id = :id
+                        """
+                    ),
+                    {"id": stock["id"], "oh": new_on_hand, "res": new_res},
+                )
+
+            elif next_status == "cancelled" and prev_status == "confirmed" and stock:
+                new_res = max(Decimal("0.000"), Decimal(str(stock["qty_reserved"])) - qty).quantize(
+                    Decimal("0.001")
+                )
+                await db.execute(
+                    text(
+                        "UPDATE warehouse_stock SET qty_reserved = :res, updated_at = now() WHERE id = :id"
+                    ),
+                    {"id": stock["id"], "res": new_res},
+                )
+
+    await db.execute(
+        text("UPDATE orders SET status = CAST(:next_status AS order_status) WHERE id = :id"),
+        {"id": order_row["id"], "next_status": next_status},
+    )
+    await db.commit()
+
+    return OrderStatusOut(
+        id=str(order_row["id"]),
+        tenant_slug=order_row["tenant_slug"],
+        order_number=order_row["order_number"],
+        status=next_status,
+        currency=order_row["currency"],
+        total_amount=order_row["total_amount"],
+    )
+
+
+@router.post(
+    "/orders/{order_id}/threads/attachment",
+    response_model=ThreadMessageOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def post_thread_with_attachment(
+    order_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    file: Annotated[UploadFile, File(...)],
+    sender_role: Annotated[str, Form()] = "buyer",
+    body: Annotated[str, Form()] = "Attached part photo",
+) -> ThreadMessageOut:
+    if sender_role not in {"buyer", "staff", "seller"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid sender_role")
+
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    order_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT o.id, o.tenant_id
+                FROM orders o
+                JOIN tenants t ON t.id = o.tenant_id
+                WHERE o.id::text = :order_id
+                  AND t.slug = :tenant_slug
+                  AND t.is_active = TRUE
+                """
+                ),
+                {"order_id": order_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not order_row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+
+    payload = await file.read(MAX_IMAGE_BYTES + 1)
+    _, ext = validate_and_detect_image(payload)
+
+    tenant_dir = (settings.media_root / safe_tenant).resolve()
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+    filename = build_storage_filename(ext)
+    (tenant_dir / filename).write_bytes(payload)
+    attachment_url = f"/api/v1/media/{safe_tenant}/{filename}"
+
+    msg_id = uuid.uuid4()
+    inserted = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO order_thread_messages
+                    (id, tenant_id, order_id, sender_role, body, attachment_url)
+                VALUES
+                    (:id, :tenant_id, :order_id, :sender_role, :body, :attachment_url)
+                RETURNING
+                    id::text AS id,
+                    order_id::text AS order_id,
+                    sender_role,
+                    body,
+                    attachment_url,
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+                """
+                ),
+                {
+                    "id": msg_id,
+                    "tenant_id": order_row["tenant_id"],
+                    "order_id": order_row["id"],
+                    "sender_role": sender_role,
+                    "body": body.strip() or "Attached part photo",
+                    "attachment_url": attachment_url,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+
+    await db.commit()
+    return ThreadMessageOut(**inserted)

@@ -1,0 +1,463 @@
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.main import get_db, require_staff_token, require_tenant_id
+from app.media import validate_tenant_slug
+
+router = APIRouter(prefix="/api/v1", tags=["stock-and-fitment"])
+
+
+class StockAdjustmentIn(BaseModel):
+    warehouse_id: str
+    part_id: str
+    delta_qty: Decimal = Field(
+        description="Positive to receive/add stock, negative to issue/deduct"
+    )
+    reason: str = Field(default="manual_adjustment", min_length=2, max_length=120)
+
+
+class StockLevelOut(BaseModel):
+    warehouse_id: str
+    warehouse_code: str
+    warehouse_name: str
+    part_id: str
+    sku: str
+    qty_on_hand: str
+    qty_reserved: str
+
+
+class CrossReferenceIn(BaseModel):
+    reference_number: str = Field(min_length=2, max_length=96)
+    source_brand: str | None = Field(default=None, max_length=96)
+
+
+class CrossReferenceOut(BaseModel):
+    id: str
+    part_id: str
+    reference_number: str
+    source_brand: str | None = None
+
+
+class FitmentIn(BaseModel):
+    make: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=120)
+    year_from: int | None = Field(default=None, ge=1950, le=2035)
+    year_to: int | None = Field(default=None, ge=1950, le=2035)
+    equipment_spec: str | None = Field(default=None, max_length=180)
+
+
+class FitmentOut(BaseModel):
+    id: str
+    part_id: str
+    make: str | None = None
+    model: str | None = None
+    year_from: int | None = None
+    year_to: int | None = None
+    equipment_spec: str | None = None
+
+
+@router.post(
+    "/stock/adjust", response_model=StockLevelOut, dependencies=[Depends(require_staff_token)]
+)
+async def adjust_warehouse_stock(
+    payload: StockAdjustmentIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> StockLevelOut:
+    if payload.delta_qty == Decimal("0"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="delta_qty must be non-zero",
+        )
+
+    safe_tenant = validate_tenant_slug(tenant_slug)
+
+    wh = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT w.id, w.code, w.name, w.tenant_id
+                FROM warehouses w
+                JOIN tenants t ON t.id = w.tenant_id
+                WHERE w.id::text = :warehouse_id
+                  AND t.slug = :tenant_slug
+                  AND t.is_active = TRUE
+                  AND w.is_active = TRUE
+                """
+                ),
+                {"warehouse_id": payload.warehouse_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    if not wh:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Warehouse not found")
+
+    part = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, sku
+                FROM spare_parts
+                WHERE id::text = :part_id AND tenant_id = :tenant_id
+                """
+                ),
+                {"part_id": payload.part_id, "tenant_id": wh["tenant_id"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    if not part:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Part not found in tenant"
+        )
+
+    current = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, qty_on_hand, qty_reserved
+                FROM warehouse_stock
+                WHERE warehouse_id = :warehouse_id AND part_id = :part_id
+                FOR UPDATE
+                """
+                ),
+                {"warehouse_id": wh["id"], "part_id": part["id"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    current_qty = Decimal(str(current["qty_on_hand"])) if current else Decimal("0.000")
+    new_qty = (current_qty + payload.delta_qty).quantize(Decimal("0.001"))
+
+    if new_qty < Decimal("0.000"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Adjustment would result in negative stock on hand",
+        )
+
+    if current:
+        await db.execute(
+            text(
+                """
+                UPDATE warehouse_stock
+                SET qty_on_hand = :qty_on_hand, updated_at = now()
+                WHERE id = :id
+                """
+            ),
+            {"id": current["id"], "qty_on_hand": new_qty},
+        )
+        reserved_qty = Decimal(str(current["qty_reserved"]))
+    else:
+        reserved_qty = Decimal("0.000")
+        await db.execute(
+            text(
+                """
+                INSERT INTO warehouse_stock
+                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved)
+                VALUES
+                    (:id, :tenant_id, :warehouse_id, :part_id, :qty_on_hand, :qty_reserved)
+                """
+            ),
+            {
+                "id": uuid.uuid4(),
+                "tenant_id": wh["tenant_id"],
+                "warehouse_id": wh["id"],
+                "part_id": part["id"],
+                "qty_on_hand": new_qty,
+                "qty_reserved": reserved_qty,
+            },
+        )
+
+    await db.commit()
+    return StockLevelOut(
+        warehouse_id=str(wh["id"]),
+        warehouse_code=wh["code"],
+        warehouse_name=wh["name"],
+        part_id=str(part["id"]),
+        sku=part["sku"],
+        qty_on_hand=f"{new_qty}",
+        qty_reserved=f"{reserved_qty.quantize(Decimal('0.001'))}",
+    )
+
+
+@router.get("/parts/{part_id}/cross-references", response_model=list[CrossReferenceOut])
+async def list_cross_references(
+    part_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CrossReferenceOut]:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT cr.id::text AS id, cr.part_id::text AS part_id,
+                       cr.reference_number, cr.source_brand
+                FROM part_cross_references cr
+                JOIN spare_parts p ON p.id = cr.part_id
+                JOIN tenants t ON t.id = p.tenant_id
+                WHERE p.id::text = :part_id AND t.slug = :tenant_slug
+                ORDER BY cr.reference_number ASC
+                """
+                ),
+                {"part_id": part_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [CrossReferenceOut(**row) for row in rows]
+
+
+@router.post(
+    "/parts/{part_id}/cross-references",
+    response_model=CrossReferenceOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_cross_reference(
+    part_id: str,
+    payload: CrossReferenceIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CrossReferenceOut:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    part = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT p.id
+                FROM spare_parts p
+                JOIN tenants t ON t.id = p.tenant_id
+                WHERE p.id::text = :part_id AND t.slug = :tenant_slug
+                """
+                ),
+                {"part_id": part_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    if not part:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Part not found")
+
+    ref_id = uuid.uuid4()
+    ref_num = payload.reference_number.strip().upper()
+    brand = payload.source_brand.strip() if payload.source_brand else None
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO part_cross_references (id, part_id, reference_number, source_brand)
+            VALUES (:id, :part_id, :reference_number, :source_brand)
+            ON CONFLICT (part_id, reference_number)
+            DO UPDATE SET source_brand = COALESCE(EXCLUDED.source_brand, part_cross_references.source_brand)
+            """
+        ),
+        {"id": ref_id, "part_id": part["id"], "reference_number": ref_num, "source_brand": brand},
+    )
+    await db.commit()
+
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id::text AS id, part_id::text AS part_id, reference_number, source_brand
+                FROM part_cross_references
+                WHERE part_id = :part_id AND reference_number = :reference_number
+                """
+                ),
+                {"part_id": part["id"], "reference_number": ref_num},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    return CrossReferenceOut(**row)
+
+
+@router.get("/parts/{part_id}/fitments", response_model=list[FitmentOut])
+async def list_fitments(
+    part_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[FitmentOut]:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT f.id::text AS id, f.part_id::text AS part_id,
+                       f.make, f.model, f.year_from, f.year_to, f.equipment_spec
+                FROM part_fitments f
+                JOIN spare_parts p ON p.id = f.part_id
+                JOIN tenants t ON t.id = p.tenant_id
+                WHERE p.id::text = :part_id AND t.slug = :tenant_slug
+                ORDER BY f.make NULLS LAST, f.model NULLS LAST
+                """
+                ),
+                {"part_id": part_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [FitmentOut(**row) for row in rows]
+
+
+@router.post(
+    "/parts/{part_id}/fitments",
+    response_model=FitmentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_fitment(
+    part_id: str,
+    payload: FitmentIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> FitmentOut:
+    if (
+        payload.year_from is not None
+        and payload.year_to is not None
+        and payload.year_from > payload.year_to
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="year_from cannot exceed year_to",
+        )
+
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    part = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT p.id
+                FROM spare_parts p
+                JOIN tenants t ON t.id = p.tenant_id
+                WHERE p.id::text = :part_id AND t.slug = :tenant_slug
+                """
+                ),
+                {"part_id": part_id, "tenant_slug": safe_tenant},
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    if not part:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Part not found")
+
+    fitment_id = uuid.uuid4()
+    inserted = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO part_fitments
+                    (id, part_id, make, model, year_from, year_to, equipment_spec)
+                VALUES
+                    (:id, :part_id, :make, :model, :year_from, :year_to, :equipment_spec)
+                RETURNING
+                    id::text AS id, part_id::text AS part_id,
+                    make, model, year_from, year_to, equipment_spec
+                """
+                ),
+                {
+                    "id": fitment_id,
+                    "part_id": part["id"],
+                    "make": payload.make.strip() if payload.make else None,
+                    "model": payload.model.strip() if payload.model else None,
+                    "year_from": payload.year_from,
+                    "year_to": payload.year_to,
+                    "equipment_spec": payload.equipment_spec.strip()
+                    if payload.equipment_spec
+                    else None,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return FitmentOut(**inserted)
+
+
+@router.get("/fitment/search", response_model=list[dict[str, str | int | None]])
+async def search_by_fitment_or_cross_ref(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    make: str | None = Query(default=None),
+    model: str | None = Query(default=None),
+    year: int | None = Query(default=None, ge=1950, le=2035),
+    equipment: str | None = Query(default=None),
+    ref: str | None = Query(default=None),
+) -> list[dict[str, str | int | None]]:
+    safe_tenant = validate_tenant_slug(tenant_slug)
+    sql = """
+        SELECT DISTINCT
+            p.id::text AS part_id,
+            p.sku,
+            p.oem_part_number,
+            p.name,
+            p.vertical::text AS vertical,
+            p.condition_grade::text AS condition_grade,
+            p.currency,
+            p.unit_price::text AS unit_price,
+            f.make,
+            f.model,
+            f.year_from,
+            f.year_to,
+            f.equipment_spec,
+            cr.reference_number AS matched_cross_ref
+        FROM spare_parts p
+        JOIN tenants t ON t.id = p.tenant_id
+        LEFT JOIN part_fitments f ON f.part_id = p.id
+        LEFT JOIN part_cross_references cr ON cr.part_id = p.id
+        WHERE t.slug = :tenant_slug
+          AND t.is_active = TRUE
+          AND p.is_published = TRUE
+    """
+    params: dict[str, object] = {"tenant_slug": safe_tenant}
+
+    if make:
+        sql += " AND f.make ILIKE :make"
+        params["make"] = f"%{make.strip()}%"
+    if model:
+        sql += " AND f.model ILIKE :model"
+        params["model"] = f"%{model.strip()}%"
+    if year is not None:
+        sql += " AND (f.year_from IS NULL OR f.year_from <= :year) AND (f.year_to IS NULL OR f.year_to >= :year)"
+        params["year"] = year
+    if equipment:
+        sql += " AND f.equipment_spec ILIKE :equipment"
+        params["equipment"] = f"%{equipment.strip()}%"
+    if ref:
+        sql += " AND (p.oem_part_number ILIKE :ref OR p.sku ILIKE :ref OR cr.reference_number ILIKE :ref)"
+        params["ref"] = f"%{ref.strip()}%"
+
+    sql += " ORDER BY p.sku ASC LIMIT 100"
+    rows = (await db.execute(text(sql), params)).mappings().all()
+    return [dict(r) for r in rows]

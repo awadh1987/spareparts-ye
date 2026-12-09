@@ -1,0 +1,1624 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+    <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="spareparts-ye.online" />
+  <meta property="og:url" content="https://spareparts-ye.online/" />
+  <meta property="og:title" content="spareparts-ye.online — منصة قطع الغيار والمولدات والآلات" />
+  <meta property="og:description" content="سوق ومتاجر قطع غيار السيارات والمولدات الصناعية مع بحث التوافق وأرقام OEM وحجز المخزون." />
+  <meta property="og:image" content="https://spareparts-ye.online/static/logo.png?v=7" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="256" />
+  <meta property="og:image:height" content="256" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>spareparts-ye.online — منصة SaaS لأسواق وموارد قطع الغيار والمولدات</title>
+  <link
+    id="faviconLink"
+    rel="icon"
+    type="image/svg+xml"
+    href="/static/logo.webp"
+  />
+  <style>
+    :root,
+    [data-theme="trading_emerald"],
+    [data-theme="dark"] {
+      --bg: #071914;
+      --surface: #0d241e;
+      --surface-2: #13332a;
+      --surface-elev: #173d32;
+      --text: #ecfdf5;
+      --muted: #86efac;
+      --border: #1e4b3d;
+      --accent: #10b981;
+      --accent-hover: #34d399;
+      --accent-text: #03261d;
+      --badge: rgba(16, 185, 129, 0.16);
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+    }
+    [data-theme="light"],
+    [data-theme="light_crisp"] {
+      --bg: #f4f7f6;
+      --surface: #ffffff;
+      --surface-2: #edf2f0;
+      --surface-elev: #e3ebe8;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #059669;
+      --accent-hover: #047857;
+      --accent-text: #ffffff;
+      --badge: rgba(5, 150, 105, 0.11);
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
+    }
+    [data-theme="slate_dark"] {
+      --bg: #0b1220;
+      --surface: #131d31;
+      --surface-2: #1b2842;
+      --surface-elev: #223354;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #2b3c5e;
+      --accent: #38bdf8;
+      --accent-hover: #7dd3fc;
+      --accent-text: #062538;
+      --badge: rgba(56, 189, 248, 0.15);
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    }
+    [data-theme="warm_sand"] {
+      --bg: #f8f2e6;
+      --surface: #fffdf8;
+      --surface-2: #f1e7d2;
+      --surface-elev: #e8dac0;
+      --text: #292218;
+      --muted: #6b5e4c;
+      --border: #d8c7a8;
+      --accent: #b45309;
+      --accent-hover: #92400e;
+      --accent-text: #fffbeb;
+      --badge: rgba(180, 83, 9, 0.12);
+      --shadow: 0 8px 22px rgba(41, 34, 24, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans Arabic", "Tajawal", "Cairo", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+    .ticker-bar {
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      padding: 6px 22px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .live-dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent); margin-inline-end: 6px;
+    }
+    header {
+      position: sticky; top: 0; z-index: 25;
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 12px 22px; background: var(--surface); border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+    .brand { font-weight: 800; font-size: 1.08rem; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+    .logo-svg { width: 34px; height: 34px; flex: 0 0 34px; }
+    .nav-tabs {
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 7px 13px; font-size: 0.85rem; font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { background: var(--surface-elev); }
+    .tab-btn.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .check-label {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+      cursor: pointer;
+    }
+    select, input, button, textarea {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 7px 11px; font-size: 0.88rem; font-family: inherit;
+    }
+    input, textarea { unicode-bidi: plaintext; }
+    button.primary {
+      background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700;
+    }
+    button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    button { cursor: pointer; transition: background-color 0.15s ease, transform 0.12s ease; }
+    button:hover { background: var(--surface-elev); }
+    button.primary:hover { background: var(--accent-hover); }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 20px 22px; }
+    .hero {
+      background: linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%);
+      border: 1px solid var(--border); border-radius: 18px;
+      padding: 28px; display: grid; grid-template-columns: 1.35fr 1fr; gap: 22px; align-items: center;
+      margin-bottom: 20px; box-shadow: var(--shadow);
+    }
+    @media (max-width: 960px) { .hero { grid-template-columns: 1fr; } }
+    .quick-search-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px;
+    }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .kpi-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-val { font-size: 1.45rem; font-weight: 800; color: var(--accent); }
+
+    .feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .feature-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow);
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .feature-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+
+    .steps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .step-num {
+      width: 28px; height: 28px; border-radius: 999px; background: var(--accent); color: var(--accent-text);
+      font-weight: 800; font-size: 0.85rem; display: inline-flex; align-items: center; justify-content: center;
+    }
+    details.faq-item {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px;
+    }
+    details.faq-item summary { cursor: pointer; font-weight: 700; }
+
+    .tier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; margin-bottom: 18px; }
+    .tier-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow);
+    }
+    .tier-card.featured { border: 2px solid var(--accent); }
+    .tier-price { font-size: 1.4rem; font-weight: 800; color: var(--accent); }
+
+    .portal-grid { display: grid; grid-template-columns: 1fr 380px; gap: 18px; }
+    @media (max-width: 1040px) { .portal-grid { grid-template-columns: 1fr; } }
+
+    .filter-toolbar {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px;
+      box-shadow: var(--shadow);
+    }
+    .fitment-bar {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)) auto; gap: 8px; align-items: center;
+    }
+
+    .catalog.view-card { display: grid; grid-template-columns: repeat(auto-fill, minmax(265px, 1fr)); gap: 14px; }
+    .catalog.view-list { display: flex; flex-direction: column; gap: 10px; }
+    .catalog.view-small_icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; }
+    .catalog.view-medium_icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 12px; }
+    .catalog.view-large_icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px; }
+
+    .part-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow);
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .part-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .catalog.view-list .part-card { flex-direction: row; align-items: center; justify-content: space-between; }
+    .thumb-wrap {
+      position: relative; border-radius: 8px; overflow: hidden; background: var(--surface-2);
+      display: flex; align-items: center; justify-content: center; border: 1px solid var(--border);
+    }
+    .view-card .thumb-wrap { height: 150px; }
+    .view-list .thumb-wrap { width: 76px; height: 76px; flex: 0 0 76px; }
+    .view-small_icons .thumb-wrap { height: 96px; }
+    .view-medium_icons .thumb-wrap { height: 130px; }
+    .view-large_icons .thumb-wrap { height: 220px; }
+    .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+
+    @media (hover: hover) { .thumb-wrap:hover img { transform: scale(1.18); } }
+    .hover-popover {
+      display: none; position: fixed; z-index: 40; pointer-events: none;
+      width: 280px; height: 280px; border-radius: 12px; overflow: hidden;
+      border: 2px solid var(--accent); background: var(--surface); box-shadow: 0 14px 36px rgba(0,0,0,0.45);
+    }
+    .hover-popover img { width: 100%; height: 100%; object-fit: contain; }
+
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      font-size: 0.74rem; padding: 2px 9px; border-radius: 999px;
+      background: var(--badge); color: var(--text); border: 1px solid var(--border);
+    }
+    .meta { color: var(--muted); font-size: 0.83rem; }
+    .price { font-weight: 800; font-size: 1rem; color: var(--accent); }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .sidebar { display: flex; flex-direction: column; gap: 14px; }
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow);
+    }
+    .thread-box { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .msg { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.85rem; }
+    .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
+    .tenant-item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .hidden { display: none !important; }
+
+    footer.site-footer {
+      margin-top: 28px; padding: 18px 22px; background: var(--surface);
+      border-top: 1px solid var(--border); color: var(--muted); font-size: 0.84rem;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .toast {
+      position: fixed; bottom: 20px; left: 20px; z-index: 60;
+      background: var(--surface); color: var(--text); border: 1px solid var(--accent);
+      border-radius: 10px; padding: 10px 14px; font-size: 0.88rem; font-weight: 600;
+      box-shadow: var(--shadow); opacity: 0; transform: translateY(10px);
+      transition: opacity 0.2s ease, transform 0.2s ease; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    dialog.modal-box { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 14px; max-width: 760px; width: 92%; padding: 16px; }
+    dialog.modal-box img { max-width: 100%; max-height: 62vh; display: block; margin: 10px auto; border-radius: 8px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <div class="ticker-bar">
+    <div>
+      <span class="live-dot"></span>
+      <strong>spareparts-ye.online</strong> — السوق المفتوح والمنصة السحابية لقطع غيار السيارات والمولدات
+    </div>
+    <div class="row-actions" style="gap:10px;">
+      <span>العملات: YER · USD · SAR</span>
+      <span>السداد: الكريمي · جوالي · ون كاش · تحويل بنكي</span>
+      <button type="button" style="padding:3px 9px; font-size:0.78rem;" onclick="openMarketplaceCatalog()">السوق المفتوح</button>
+    </div>
+  </div>
+
+  <header>
+    <div class="brand" onclick="switchSection('landing')">
+      <img class="logo-svg" src="/static/logo.webp" alt="Spare Parts Yemen Logo" style="border-radius:8px; object-fit:contain; background:#ffffff; padding:2px;" />
+      <div>
+        <div id="brandTitle">spareparts-ye.online</div>
+        <div class="meta" id="brandSubtitle">منصة SaaS لأسواق وموارد قطع الغيار والمولدات</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
+      <button class="primary" id="openCreatePartBtn" type="button">+ إضافة قطعة</button>
+      <button id="modeQuickBtn" type="button" title="تبديل الوضع النهاري / الليلي">☀ / 🌙</button>
+      <select id="themeSelect" aria-label="السمة اللونية">
+        <option value="trading_emerald">الزمردي الداكن (Trading Emerald)</option>
+        <option value="light">الوضع النهاري الفاتح (Light)</option>
+        <option value="dark">الوضع الليلي الداكن (Dark)</option>
+        <option value="slate_dark">أزرق أردوازي داكن (Slate Dark)</option>
+        <option value="warm_sand">رملي دافئ (Warm Sand)</option>
+      </select>
+      <button id="langBtn" type="button">EN</button>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" aria-label="أقسام المنصة">
+    <button class="tab-btn active" data-section="landing" type="button">الصفحة الرئيسية للمنصة</button>
+    <button class="tab-btn" data-section="storefront" type="button">واجهة المتجر المستأجر</button>
+    <button class="tab-btn" data-section="portal" type="button">بوابة العملاء والكتالوج</button>
+    <button class="tab-btn" data-section="items_admin" type="button">لوحة تحكم الأصناف والمخزون</button>
+    <button class="tab-btn" data-section="tenants_admin" type="button">المستأجرون والهوية</button>
+    <button class="tab-btn" data-section="plans" type="button">الباقات والمدفوعات</button>
+    <button class="tab-btn" data-section="platform_admin" type="button">إدارة المنصة SaaS Admin</button>
+  </nav>
+
+  <!-- 1. SAAS LANDING PAGE -->
+  <section id="sec-landing" class="container">
+    <div class="hero">
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        <div class="badges">
+          <span class="badge">منصة سحابية متعددة المستأجرين SaaS</span>
+          <span class="badge">السيارات · المولدات · المعدات الصناعية</span>
+          <span class="badge">توافق القطع · أرقام OEM · قدرة kVA</span>
+        </div>
+        <h1 style="margin:0; font-size:1.85rem; line-height:1.35;">منصة قطع الغيار والمولدات والمعدات الصناعية في اليمن</h1>
+        <p class="meta" style="margin:0; font-size:0.97rem; line-height:1.75;">
+          أطلق متجرك المستقل بهوية تجارية مخصصة أو ابحث في السوق المفتوح عن قطع غيار السيارات والمولدات
+          برقم القطعة الأصلي OEM أو التوافق أو قدرة الكيلو فولت أمبير (kVA)، مع حجز فوري للمخزون ومتابعة الطلبات بالصور.
+        </p>
+
+        <div class="quick-search-box" aria-label="بحث سريع في الكتالوج والسوق المفتوح">
+          <input id="heroQuickQuery" dir="auto" type="search" placeholder="ابحث برقم OEM أو SKU أو اسم القطعة (مثال: 26560145، Hilux)..." style="flex:1; min-width:210px;" />
+          <select id="heroQuickVertical" aria-label="اختيار القطاع">
+            <option value="">كل القطاعات</option>
+            <option value="auto_vehicle">السيارات والمركبات</option>
+            <option value="industrial_generator_machinery">المولدات والمعدات</option>
+          </select>
+          <button class="primary" type="button" onclick="runHeroQuickSearch()">بحث الآن</button>
+        </div>
+
+        <div class="row-actions">
+          <button class="primary" type="button" onclick="openMarketplaceCatalog()">تصفح السوق المفتوح</button>
+          <button type="button" onclick="switchSection('storefront')">واجهة المتجر المختار</button>
+          <button type="button" onclick="switchSection('plans')">الباقات والاشتراكات</button>
+          <button type="button" onclick="switchSection('tenants_admin')">إنشاء متجر جديد</button>
+        </div>
+      </div>
+      <div class="kpi-grid" id="landingKpis"></div>
+    </div>
+
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="badges"><span class="badge">القطاع الأول</span></div>
+        <strong>قطع غيار السيارات والمركبات</strong>
+        <div class="meta">فلاتر الزيت والهواء، الفحمات، والبكرات مع مطابقة الشركة الصانعة والطراز وسنة الصنع وأرقام OEM.</div>
+        <div class="actions"><button type="button" onclick="filterByVerticalFromLanding('auto_vehicle')">استعراض قطع السيارات</button></div>
+      </div>
+      <div class="feature-card">
+        <div class="badges"><span class="badge">القطاع الثاني</span></div>
+        <strong>المولدات والمعدات الصناعية</strong>
+        <div class="meta">فلاتر الوقود والهواء والمستلزمات لمحركات بيركنز وكاتربيلر ومولدات الديزل حسب قدرة kVA.</div>
+        <div class="actions"><button type="button" onclick="filterByVerticalFromLanding('industrial_generator_machinery')">استعراض قطع المولدات</button></div>
+      </div>
+      <div class="feature-card">
+        <div class="badges"><span class="badge">المخزون والطلبات</span></div>
+        <strong>مستودعات وحجز فوري للكميات</strong>
+        <div class="meta">تسوية الأرصدة في المستودعات وحجز المخزون عند تأكيد الطلبات مع محادثات ومرفقات صور.</div>
+        <div class="actions"><button type="button" onclick="switchSection('items_admin')">إدارة الأصناف والمخزون</button></div>
+      </div>
+      <div class="feature-card">
+        <div class="badges"><span class="badge">هوية واشتراك SaaS</span></div>
+        <strong>واجهة مستقلة وباقات مرنة</strong>
+        <div class="meta">إدارة هوية كل متجر، العملة، خيار السوق المفتوح، وتسجيل اشتراكات الكريمي وجوالي وون كاش.</div>
+        <div class="actions"><button type="button" onclick="switchSection('plans')">الباقات والمدفوعات</button></div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong>مختارات من الكتالوج والصور المرفوعة</strong>
+        <button type="button" onclick="switchSection('portal')">عرض الكتالوج الكامل</button>
+      </div>
+      <div id="landingFeaturedCatalog" class="catalog view-card"></div>
+    </div>
+
+    <div class="panel" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong>واجهات المتاجر المستأجرة النشطة (Tenants Storefronts)</strong>
+        <button class="primary" type="button" onclick="switchSection('tenants_admin')">+ تسجيل متجر جديد</button>
+      </div>
+      <div class="admin-grid" id="landingTenantsList"></div>
+    </div>
+
+    <div class="panel" style="margin-bottom:20px;">
+      <strong>كيف تبدأ على منصة spareparts-ye.online؟</strong>
+      <div class="steps-grid">
+        <div class="tenant-item">
+          <span class="step-num">1</span>
+          <strong>أنشئ حساب المستأجر وهويته</strong>
+          <div class="meta">حدد الاسم التجاري، المدينة، العملة (YER/USD)، والسمة اللونية من تبويب المستأجرون والهوية.</div>
+        </div>
+        <div class="tenant-item">
+          <span class="step-num">2</span>
+          <strong>أضف الأصناف والصور والمخزون</strong>
+          <div class="meta">سجّل أرقام SKU وOEM، ارفع صور القطع الواضحة، واضبط أرصدة المستودعات.</div>
+        </div>
+        <div class="tenant-item">
+          <span class="step-num">3</span>
+          <strong>فعّل باقتك والسوق المفتوح</strong>
+          <div class="meta">اختر باقة Starter أو Pro أو Enterprise وسجّل مرجع الدفع لتظهر منتجاتك للعملاء.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <strong>الأسئلة الشائعة (FAQ)</strong>
+      <details class="faq-item" open>
+        <summary>كيف يعمل السوق المفتوح (Marketplace) مقارنة بواجهة المتجر المستقلة؟</summary>
+        <div class="meta" style="margin-top:6px;">يمكن لكل متجر إدارة واجهته الخاصة (`واجهة المتجر المستأجر`) والظهور كذلك في البحث الموحد للسوق المفتوح عند تفعيل `marketplace_opt_in`.</div>
+      </details>
+      <details class="faq-item">
+        <summary>هل يمكن البحث حسب قدرة المولد (kVA) أو الرقم البديل للقطعة؟</summary>
+        <div class="meta" style="margin-top:6px;">نعم، تتيح بوابة الكتالوج البحث حسب الشركة الصانعة، الطراز، سنة الصنع، قدرة المعدة/المولد، والأرقام البديلة OEM/SKU.</div>
+      </details>
+      <details class="faq-item">
+        <summary>ما العملات ووسائل السداد المدعومة لاشتراكات المنصة؟</summary>
+        <div class="meta" style="margin-top:6px;">تدعم المنصة الريال اليمني (YER) والدولار (USD) والريال السعودي (SAR)، مع تسجيل مراجع الدفع عبر الكريمي، جوالي، ون كاش، والتحويل البنكي.</div>
+      </details>
+    </div>
+  </section>
+
+  <!-- 2. TENANT STOREFRONT LANDING PAGE -->
+  <section id="sec-storefront" class="container hidden">
+    <div class="hero" id="tenantHeroCard">
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div class="badges" id="tenantHeroBadges"></div>
+        <h2 id="tenantHeroTitle" style="margin:0; font-size:1.65rem;"></h2>
+        <p id="tenantHeroTagline" class="meta" style="margin:0; font-size:0.95rem;"></p>
+        <div class="row-actions">
+          <button class="primary" type="button" onclick="switchSection('portal')">فتح بوابة الطلبات والكتالوج الكامل</button>
+          <button type="button" onclick="switchSection('items_admin')">إدارة أصناف هذا المتجر</button>
+        </div>
+      </div>
+      <div class="panel" style="margin:0;">
+        <strong>معلومات التواصل والاشتراك</strong>
+        <div id="tenantHeroContact" class="meta"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <strong>كتالوج قطع الغيار الخاصة بهذا المتجر</strong>
+      <div id="storefrontCatalog" class="catalog view-card"></div>
+    </div>
+  </section>
+
+  <!-- 3. CLIENT PORTAL & CATALOG -->
+  <section id="sec-portal" class="container hidden">
+    <div class="portal-grid">
+      <div>
+        <div class="filter-toolbar">
+          <div class="row-actions">
+            <label class="check-label">
+              <input id="marketplaceToggle" type="checkbox" />
+              <span>السوق المفتوح (جميع المتاجر المشاركة)</span>
+            </label>
+            <select id="verticalFilter" aria-label="القطاع">
+              <option value="">جميع القطاعات</option>
+              <option value="auto_vehicle">السيارات والمركبات</option>
+              <option value="industrial_generator_machinery">المولدات والمعدات الصناعية</option>
+            </select>
+            <select id="gradeFilter" aria-label="حالة القطعة">
+              <option value="">جميع الحالات</option>
+              <option value="oem">أصلي وكالة (OEM)</option>
+              <option value="aftermarket">بديل تجاري (Aftermarket)</option>
+              <option value="refurbished">مجدد / موضب</option>
+              <option value="used">مستعمل</option>
+            </select>
+            <select id="viewSelect" aria-label="نمط العرض">
+              <option value="card">عرض البطاقات</option>
+              <option value="list">عرض القائمة</option>
+              <option value="small_icons">أيقونات صغيرة</option>
+              <option value="medium_icons">أيقونات متوسطة</option>
+              <option value="large_icons">أيقونات كبيرة</option>
+            </select>
+            <input id="searchInput" dir="auto" type="search" placeholder="رقم القطعة، OEM، الاسم، مرجع..." style="flex:1; min-width:180px;" />
+            <button class="primary" id="searchBtn" type="button">بحث</button>
+          </div>
+          <div class="fitment-bar" aria-label="بحث التوافق والمراجع البديلة">
+            <input id="fitMakeInput" dir="auto" type="text" placeholder="الشركة الصانعة (Toyota / Perkins)" />
+            <input id="fitModelInput" dir="auto" type="text" placeholder="الطراز / المحرك (Hilux / 1104D-44)" />
+            <input id="fitYearInput" dir="auto" type="number" min="1950" max="2035" placeholder="سنة الصنع (2020)" />
+            <input id="fitEquipInput" dir="auto" type="text" placeholder="القدرة / المعدة (100 kVA)" />
+            <input id="fitRefInput" dir="auto" type="text" placeholder="رقم بديل / OEM / SKU" />
+            <div style="display:flex; gap:6px;">
+              <button class="primary" id="fitSearchBtn" type="button">بحث التوافق</button>
+              <button id="fitClearBtn" type="button">إعادة ضبط</button>
+            </div>
+          </div>
+        </div>
+        <div id="statusBar" class="meta" style="margin-bottom:10px;">جاري تحميل الكتالوج...</div>
+        <div id="catalogGrid" class="catalog view-card"></div>
+      </div>
+
+      <aside class="sidebar">
+        <div class="panel">
+          <strong>مفتاح الكتابة للموظفين (X-API-Key)</strong>
+          <input id="apiKeyInput" dir="auto" type="password" placeholder="أدخل API_WRITE_TOKEN لعمليات الإضافة والتعديل" />
+          <div class="meta">يُحفظ في جلسة المتصفح عند تفعيل الحماية على الخادم.</div>
+        </div>
+
+        <div class="panel">
+          <strong>إدارة الطلبات ومحادثة القطعة</strong>
+          <select id="orderSelect" aria-label="الطلب">
+            <option value="">اختر طلباً...</option>
+          </select>
+          <div class="row-actions">
+            <button id="newOrderBtn" type="button">طلب سريع (1× أول قطعة)</button>
+            <select id="orderStatusSelect" aria-label="حالة الطلب">
+              <option value="confirmed">تأكيد الطلب وحجز المخزون (confirmed)</option>
+              <option value="fulfilled">صرف وتسليم الطلب (fulfilled)</option>
+              <option value="cancelled">إلغاء الطلب (cancelled)</option>
+            </select>
+            <button class="primary" id="updateOrderStatusBtn" type="button">تحديث الحالة</button>
+          </div>
+          <div id="orderStatusFeedback" class="meta"></div>
+          <div id="threadBox" class="thread-box"></div>
+          <textarea id="threadInput" dir="auto" rows="2" placeholder="استفسر عن التوافق أو قدرة الكيلو فولت أمبير أو أرفق ملاحظة..."></textarea>
+          <input id="threadAttach" dir="auto" type="text" placeholder="رابط مرفق اختياري (/api/v1/media/...)" />
+          <div class="row-actions">
+            <button class="primary" id="sendThreadBtn" type="button">إرسال رسالة</button>
+            <label class="badge" style="cursor:pointer; padding:7px 10px;">
+              إرفاق صورة للطلب
+              <input id="threadPhotoInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+            </label>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 4. ITEMS CONTROL PANEL -->
+  <section id="sec-items_admin" class="container hidden">
+    <div class="admin-grid">
+      <div class="panel">
+        <strong>إدارة الأصناف والصور</strong>
+        <p class="meta" style="margin:0;">أضف أصنافاً جديدة، عدّل الأسعار والحالة، أو ارفع صور القطع مباشرة إلى المستودع الإعلامي.</p>
+        <div class="row-actions">
+          <button class="primary" type="button" onclick="document.getElementById('openCreatePartBtn').click()">+ إضافة صنف جديد</button>
+          <button type="button" onclick="loadParts()">تحديث قائمة الأصناف</button>
+        </div>
+        <div id="itemsAdminList" style="display:flex; flex-direction:column; gap:8px; max-height:460px; overflow-y:auto;"></div>
+      </div>
+
+      <div class="panel">
+        <strong>تسوية مخزون المستودعات</strong>
+        <select id="stockWhSelect" aria-label="المستودع"></select>
+        <select id="stockPartSelect" aria-label="القطعة"></select>
+        <input id="stockDeltaInput" dir="auto" type="number" step="0.001" placeholder="الكمية (مثال: 5 للإضافة أو -2 للصرف)" />
+        <input id="stockReasonInput" dir="auto" type="text" value="تسوية_مباشرة" placeholder="سبب التسوية" />
+        <button class="primary" id="adjustStockBtn" type="button">تنفيذ تسوية المخزون</button>
+        <div id="stockStatus" class="meta"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. TENANTS CONTROL PANEL -->
+  <section id="sec-tenants_admin" class="container hidden">
+    <div class="admin-grid">
+      <div class="panel">
+        <strong>تخصيص هوية المستأجر والباقة والسوق المفتوح</strong>
+        <input id="tbBrandAr" dir="auto" type="text" placeholder="الاسم التجاري بالعربية" />
+        <input id="tbBrandEn" dir="auto" type="text" placeholder="الاسم التجاري بالإنجليزية / Brand EN" />
+        <input id="tbTaglineAr" dir="auto" type="text" placeholder="وصف المتجر في الواجهة (Tagline)" />
+        <input id="tbCity" dir="auto" type="text" placeholder="المدينة (صنعاء، عدن، تعز...)" />
+        <input id="tbPhone" dir="auto" type="text" placeholder="رقم التواصل / هاتف المبيعات" />
+        <select id="tbCurrency">
+          <option value="YER">YER — ريال يمني</option>
+          <option value="USD">USD — دولار أمريكي</option>
+          <option value="SAR">SAR — ريال سعودي</option>
+        </select>
+        <select id="tbAccent">
+          <option value="trading_emerald">الزمردي الداكن (trading_emerald)</option>
+          <option value="light">الوضع النهاري الفاتح (light)</option>
+          <option value="dark">الوضع الليلي الداكن (dark)</option>
+          <option value="slate_dark">أزرق أردوازي داكن (slate_dark)</option>
+          <option value="warm_sand">رملي دافئ (warm_sand)</option>
+        </select>
+        <select id="tbPlanTier">
+          <option value="starter">باقة البداية (Starter)</option>
+          <option value="pro">الباقة الاحترافية (Pro)</option>
+          <option value="enterprise">باقة المؤسسات والمولدات (Enterprise)</option>
+        </select>
+        <select id="tbPaymentMethod">
+          <option value="kuraimi">بنك الكريمي (Kuraimi)</option>
+          <option value="jawali">محفظة جوالي (Jawali)</option>
+          <option value="onecash">ون كاش (OneCash)</option>
+          <option value="bank_transfer">تحويل بنكي (Bank Transfer)</option>
+          <option value="card_usd">بطاقة دولية (USD Card)</option>
+        </select>
+        <label class="check-label">
+          <input id="tbMarketplace" type="checkbox" />
+          <span>المشاركة في السوق المفتوح (marketplace_opt_in)</span>
+        </label>
+        <label class="check-label">
+          <input id="tbActive" type="checkbox" />
+          <span>المتجر نشط (is_active)</span>
+        </label>
+        <button class="primary" id="saveBrandingBtn" type="button">حفظ إعدادات وهوية المستأجر</button>
+        <div id="brandingStatus" class="meta"></div>
+      </div>
+
+      <div class="panel">
+        <strong>إنشاء مستأجر SaaS جديد</strong>
+        <input id="newTenSlug" dir="auto" type="text" placeholder="المعرّف (slug) مثل: aden-trucks-co" />
+        <input id="newTenName" dir="auto" type="text" placeholder="اسم المنشأة الرسمي" />
+        <input id="newTenAr" dir="auto" type="text" placeholder="الاسم التجاري بالعربية" />
+        <input id="newTenTagline" dir="auto" type="text" placeholder="وصف المتجر المختصر" />
+        <input id="newTenCity" dir="auto" type="text" value="عدن" placeholder="المدينة" />
+        <select id="newTenCurrency">
+          <option value="YER">YER</option>
+          <option value="USD">USD</option>
+        </select>
+        <select id="newTenTier">
+          <option value="starter">Starter</option>
+          <option value="pro" selected>Pro</option>
+          <option value="enterprise">Enterprise</option>
+        </select>
+        <label class="check-label">
+          <input id="newTenMkt" type="checkbox" checked />
+          <span>تفعيل السوق المفتوح افتراضياً</span>
+        </label>
+        <button class="primary" id="createTenantBtn" type="button">إنشاء مستأجر جديد</button>
+        <div id="createTenantStatus" class="meta"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. SAAS TIERS & PAYMENTS -->
+  <section id="sec-plans" class="container hidden">
+    <div class="tier-grid">
+      <div class="tier-card">
+        <span class="badge" style="width:max-content;">Starter · البداية</span>
+        <strong>باقة المتجر الواحد</strong>
+        <div class="tier-price">15,000 YER <span class="meta">/ شهرياً (أو $29)</span></div>
+        <div class="meta">حتى 500 صنف · مستودع واحد · واجهة متجر مخصصة · طلبات ومحادثات بالصور.</div>
+        <button type="button" onclick="prefillPayment('starter', '15000.00', 'YER')">اختيار باقة Starter</button>
+      </div>
+      <div class="tier-card featured">
+        <span class="badge" style="width:max-content;">Pro · الأكثر طلباً</span>
+        <strong>الباقة الاحترافية والسوق المفتوح</strong>
+        <div class="tier-price">35,000 YER <span class="meta">/ شهرياً (أو $69)</span></div>
+        <div class="meta">حتى 5,000 صنف · 5 مستودعات · الظهور في السوق المفتوح · بحث التوافق والبدائل OEM.</div>
+        <button class="primary" type="button" onclick="prefillPayment('pro', '35000.00', 'YER')">اختيار باقة Pro</button>
+      </div>
+      <div class="tier-card">
+        <span class="badge" style="width:max-content;">Enterprise · المؤسسات</span>
+        <strong>باقة الوكالات والمولدات الصناعية</strong>
+        <div class="tier-price">$149 USD <span class="meta">/ شهرياً</span></div>
+        <div class="meta">أصناف ومستودعات غير محدودة · دعم فلاتر ومولدات kVA · ربط API ومفاتيح موظفين مخصصة.</div>
+        <button type="button" onclick="prefillPayment('enterprise', '149.00', 'USD')">اختيار باقة Enterprise</button>
+      </div>
+    </div>
+
+    <div class="admin-grid">
+      <div class="panel">
+        <strong>تسجيل دفعة اشتراك وتفعيل الباقة</strong>
+        <div class="badges">
+          <span class="badge">بنك الكريمي (Kuraimi)</span>
+          <span class="badge">جوالي (Jawali)</span>
+          <span class="badge">ون كاش (OneCash)</span>
+          <span class="badge">تحويل بنكي</span>
+          <span class="badge">بطاقة USD</span>
+        </div>
+        <select id="payTierSelect">
+          <option value="starter">Starter</option>
+          <option value="pro" selected>Pro</option>
+          <option value="enterprise">Enterprise</option>
+        </select>
+        <input id="payAmountInput" dir="auto" type="number" step="0.01" value="35000.00" placeholder="المبلغ" />
+        <select id="payCurrencySelect">
+          <option value="YER">YER</option>
+          <option value="USD">USD</option>
+        </select>
+        <select id="payMethodSelect">
+          <option value="kuraimi">بنك الكريمي (Kuraimi)</option>
+          <option value="jawali">محفظة جوالي (Jawali)</option>
+          <option value="onecash">ون كاش (OneCash)</option>
+          <option value="bank_transfer">تحويل بنكي (Bank Transfer)</option>
+          <option value="card_usd">بطاقة دولية (Card USD)</option>
+        </select>
+        <input id="payRefInput" dir="auto" type="text" placeholder="رقم الحوالة / المرجع البنكي (مثال: KRM-984210)" />
+        <button class="primary" id="recordPaymentBtn" type="button">تأكيد السداد وتفعيل الباقة</button>
+        <div id="paymentStatus" class="meta"></div>
+      </div>
+
+      <div class="panel">
+        <strong>سجل مدفوعات واشتراكات المستأجرين</strong>
+        <div id="paymentsList" style="display:flex; flex-direction:column; gap:8px; max-height:360px; overflow-y:auto;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. PLATFORM ADMIN PORTAL -->
+  <section id="sec-platform_admin" class="container hidden">
+    <div class="panel" style="margin-bottom:14px;">
+      <strong>ملخص المنصة الشامل (Platform Admin SaaS)</strong>
+      <div class="kpi-grid" id="platformKpis"></div>
+    </div>
+    <div class="panel">
+      <strong>دليل المستأجرين والباقات على المنصة</strong>
+      <div class="admin-grid" id="platformTenantsGrid"></div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div><strong>spareparts-ye.online</strong> · منصة قطع الغيار والمولدات والآلات متعددة المستأجرين</div>
+    <div class="row-actions">
+      <button type="button" onclick="switchSection('landing')">الرئيسية</button>
+      <button type="button" onclick="switchSection('portal')">الكتالوج</button>
+      <button type="button" onclick="switchSection('plans')">الباقات</button>
+      <button type="button" onclick="switchSection('platform_admin')">إدارة المنصة</button>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="hoverPopover" class="hover-popover"><img id="hoverImg" alt="معاينة مكبرة" /></div>
+
+  <dialog id="lightbox" class="modal-box">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <strong id="lbTitle">معاينة القطعة</strong>
+      <button id="closeLbBtn" type="button">إغلاق</button>
+    </div>
+    <img id="lbImg" alt="صورة القطعة الكاملة" />
+    <div id="lbMeta" class="meta"></div>
+  </dialog>
+
+  <dialog id="partFormModal" class="modal-box">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <strong id="partFormTitle">إضافة قطعة غيار جديدة</strong>
+      <button id="closePartFormBtn" type="button">إغلاق</button>
+    </div>
+    <form id="partForm">
+      <input type="hidden" id="editPartId" />
+      <div class="form-grid">
+        <input id="pfSku" dir="auto" type="text" placeholder="رمز المخزون SKU (مثال: TOY-90915-YZZD4)" required />
+        <input id="pfOem" dir="auto" type="text" placeholder="رقم القطعة الأصلي OEM" required />
+        <input id="pfBrand" dir="auto" type="text" placeholder="الماركة (مثال: Toyota، Perkins)" />
+        <input id="pfName" dir="auto" type="text" placeholder="اسم القطعة" required />
+        <select id="pfVertical">
+          <option value="auto_vehicle">السيارات والمركبات (auto_vehicle)</option>
+          <option value="industrial_generator_machinery">المولدات والمعدات الصناعية (industrial_generator_machinery)</option>
+        </select>
+        <select id="pfGrade">
+          <option value="oem">أصلي وكالة (oem)</option>
+          <option value="aftermarket">بديل تجاري (aftermarket)</option>
+          <option value="refurbished">مجدد / موضب (refurbished)</option>
+          <option value="used">مستعمل (used)</option>
+        </select>
+        <input id="pfUnit" dir="auto" type="text" value="قطعة" placeholder="الوحدة (قطعة، طقم)" />
+        <input id="pfCurrency" dir="auto" type="text" value="YER" placeholder="العملة (YER، USD)" />
+        <input id="pfPrice" dir="auto" type="number" step="0.01" min="0" placeholder="سعر الوحدة" required />
+        <input id="pfWarranty" dir="auto" type="text" placeholder="ملاحظات الضمان" />
+      </div>
+      <label class="check-label" style="margin-bottom:10px;">
+        <input id="pfPublished" type="checkbox" checked />
+        <span>منشور في الكتالوج والسوق (is_published)</span>
+      </label>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button type="submit" class="primary" id="savePartBtn">حفظ القطعة</button>
+      </div>
+      <div id="partFormStatus" class="meta" style="margin-top:8px;"></div>
+    </form>
+  </dialog>
+
+  <script>
+    const LS_VIEW = "spye_view_mode";
+    const LS_THEME = "spye_theme_name";
+    const LS_LANG = "spye_lang";
+    const SS_API_KEY = "spye_api_key";
+
+    const GRADE_AR = { oem: "أصلي (OEM)", aftermarket: "بديل تجاري", refurbished: "مجدد", used: "مستعمل" };
+    const ORDER_STATUS_AR = {
+      draft: "مسودة", submitted: "مقدم", confirmed: "مؤكد ومحجوز",
+      fulfilled: "تم الصرف والتسليم", cancelled: "ملغي",
+    };
+
+    const viewSelect = document.getElementById("viewSelect");
+    const themeSelect = document.getElementById("themeSelect");
+    const modeQuickBtn = document.getElementById("modeQuickBtn");
+    const tenantSelect = document.getElementById("tenantSelect");
+    const marketplaceToggle = document.getElementById("marketplaceToggle");
+    const verticalFilter = document.getElementById("verticalFilter");
+    const gradeFilter = document.getElementById("gradeFilter");
+    const searchInput = document.getElementById("searchInput");
+    const apiKeyInput = document.getElementById("apiKeyInput");
+    const fitMakeInput = document.getElementById("fitMakeInput");
+    const fitModelInput = document.getElementById("fitModelInput");
+    const fitYearInput = document.getElementById("fitYearInput");
+    const fitEquipInput = document.getElementById("fitEquipInput");
+    const fitRefInput = document.getElementById("fitRefInput");
+    const catalogGrid = document.getElementById("catalogGrid");
+    const storefrontCatalog = document.getElementById("storefrontCatalog");
+    const landingFeaturedCatalog = document.getElementById("landingFeaturedCatalog");
+    const statusBar = document.getElementById("statusBar");
+    const hoverPopover = document.getElementById("hoverPopover");
+    const hoverImg = document.getElementById("hoverImg");
+    const lightbox = document.getElementById("lightbox");
+    const partFormModal = document.getElementById("partFormModal");
+    const orderSelect = document.getElementById("orderSelect");
+    const orderStatusSelect = document.getElementById("orderStatusSelect");
+    const orderStatusFeedback = document.getElementById("orderStatusFeedback");
+    const threadBox = document.getElementById("threadBox");
+    const stockWhSelect = document.getElementById("stockWhSelect");
+    const stockPartSelect = document.getElementById("stockPartSelect");
+    const stockDeltaInput = document.getElementById("stockDeltaInput");
+    const stockReasonInput = document.getElementById("stockReasonInput");
+    const stockStatus = document.getElementById("stockStatus");
+    const langBtn = document.getElementById("langBtn");
+    const toastEl = document.getElementById("toast");
+
+    let currentParts = [];
+    let tenantParts = [];
+    let tenantsList = [];
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+    }
+
+    function applyPrefs() {
+      const savedView = localStorage.getItem(LS_VIEW) || "card";
+      const savedLang = localStorage.getItem(LS_LANG) || "ar";
+      const activeTenant = tenantsList.find((t) => t.tenant_slug === tenantSelect.value);
+      const savedTheme = localStorage.getItem(LS_THEME) || (activeTenant && activeTenant.accent_theme) || "trading_emerald";
+
+      apiKeyInput.value = sessionStorage.getItem(SS_API_KEY) || "";
+      viewSelect.value = savedView;
+      themeSelect.value = savedTheme;
+      document.documentElement.setAttribute("data-theme", savedTheme);
+      document.documentElement.setAttribute("lang", savedLang);
+      document.documentElement.setAttribute("dir", savedLang === "ar" ? "rtl" : "ltr");
+      langBtn.textContent = savedLang === "ar" ? "EN" : "العربية";
+      catalogGrid.className = `catalog view-${savedView}`;
+      storefrontCatalog.className = `catalog view-${savedView}`;
+      landingFeaturedCatalog.className = "catalog view-card";
+
+      if (activeTenant) {
+        const titleTxt = savedLang === "ar" ? activeTenant.brand_name_ar : activeTenant.brand_name_en;
+        document.getElementById("brandTitle").textContent = titleTxt;
+        document.title = `${titleTxt} — spareparts-ye.online`;
+        document.getElementById("brandSubtitle").textContent = [
+          activeTenant.city || "",
+          activeTenant.default_currency || "",
+          `باقة ${(activeTenant.plan_tier || "pro").toUpperCase()}`,
+        ].filter(Boolean).join(" · ");
+        renderStorefrontHero(activeTenant);
+      }
+    }
+
+    function renderStorefrontHero(t) {
+      document.getElementById("tenantHeroTitle").textContent = t.brand_name_ar;
+      document.getElementById("tenantHeroTagline").textContent = t.tagline_ar || "كتالوج قطع الغيار والمخزون المباشر";
+      document.getElementById("tenantHeroBadges").innerHTML = `
+        <span class="badge">${escapeHtml(t.tenant_slug)}</span>
+        <span class="badge">${escapeHtml(t.city || "اليمن")}</span>
+        <span class="badge">${escapeHtml(t.default_currency)}</span>
+        <span class="badge">باقة ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
+        <span class="badge">${t.marketplace_opt_in ? "مشارك بالسوق المفتوح" : "متجر خاص"}</span>
+      `;
+      document.getElementById("tenantHeroContact").innerHTML = `
+        <div>المدينة: <strong>${escapeHtml(t.city || "-")}</strong></div>
+        <div>الهاتف: <strong>${escapeHtml(t.phone || "غير محدد")}</strong></div>
+        <div>وسيلة الدفع المعتمدة: <strong>${escapeHtml(t.payment_method || "kuraimi")}</strong></div>
+        <div>حالة الاشتراك: <strong>${escapeHtml(t.billing_status || "active")}</strong></div>
+      `;
+    }
+
+    window.switchSection = (section) => {
+      document.querySelectorAll("[id^='sec-']").forEach((el) => el.classList.add("hidden"));
+      const target = document.getElementById(`sec-${section}`);
+      if (target) target.classList.remove("hidden");
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-section") === section);
+      });
+      if (window.location.hash !== `#${section}`) {
+        history.replaceState(null, "", `#${section}`);
+      }
+      if (section === "landing" || section === "platform_admin") loadPlatformSummary();
+      if (section === "plans") loadPayments();
+    };
+
+    window.openMarketplaceCatalog = async () => {
+      marketplaceToggle.checked = true;
+      switchSection("portal");
+      await loadParts();
+      showToast("تم عرض السوق المفتوح لجميع المتاجر المشاركة");
+    };
+
+    window.filterByVerticalFromLanding = async (vertical) => {
+      marketplaceToggle.checked = true;
+      verticalFilter.value = vertical;
+      switchSection("portal");
+      await loadParts();
+    };
+
+    window.runHeroQuickSearch = async () => {
+      const q = document.getElementById("heroQuickQuery").value.trim();
+      const v = document.getElementById("heroQuickVertical").value;
+      marketplaceToggle.checked = true;
+      searchInput.value = q;
+      verticalFilter.value = v;
+      switchSection("portal");
+      await loadParts();
+    };
+
+    window.openTenantStorefront = async (slug) => {
+      tenantSelect.value = slug;
+      localStorage.removeItem(LS_THEME);
+      fillBrandingForm();
+      applyPrefs();
+      await loadParts();
+      await loadWarehouses();
+      await loadOrders();
+      switchSection("storefront");
+      showToast(`تم فتح واجهة المتجر: ${slug}`);
+    };
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchSection(btn.getAttribute("data-section")));
+    });
+
+    function authHeaders(extra = {}) {
+      const h = { "X-Tenant-Slug": tenantSelect.value || "sanaa-auto-parts", ...extra };
+      const key = apiKeyInput.value.trim();
+      if (key) h["X-API-Key"] = key;
+      return h;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    function formatGrade(grade) {
+      const g = String(grade || "").toLowerCase();
+      return GRADE_AR[g] || g.toUpperCase();
+    }
+
+    function formatOrderStatus(st) {
+      const s = String(st || "").toLowerCase();
+      return ORDER_STATUS_AR[s] || s;
+    }
+
+    async function loadTenants() {
+      const res = await fetch("/api/v1/tenants");
+      if (!res.ok) return;
+      tenantsList = await res.json();
+      const prev = tenantSelect.value;
+      tenantSelect.innerHTML = tenantsList.map(
+        (t) => `<option value="${escapeHtml(t.tenant_slug)}">${escapeHtml(t.brand_name_ar)} (${escapeHtml(t.default_currency)})</option>`
+      ).join("");
+      if (prev && tenantsList.some((t) => t.tenant_slug === prev)) tenantSelect.value = prev;
+      else if (tenantsList[0]) tenantSelect.value = tenantsList[0].tenant_slug;
+      fillBrandingForm();
+      renderTenantCards();
+      applyPrefs();
+    }
+
+    function fillBrandingForm() {
+      const t = tenantsList.find((x) => x.tenant_slug === tenantSelect.value);
+      if (!t) return;
+      document.getElementById("tbBrandAr").value = t.brand_name_ar || "";
+      document.getElementById("tbBrandEn").value = t.brand_name_en || "";
+      document.getElementById("tbTaglineAr").value = t.tagline_ar || "";
+      document.getElementById("tbCity").value = t.city || "";
+      document.getElementById("tbPhone").value = t.phone || "";
+      document.getElementById("tbCurrency").value = t.default_currency || "YER";
+      document.getElementById("tbAccent").value = t.accent_theme || "trading_emerald";
+      document.getElementById("tbPlanTier").value = t.plan_tier || "pro";
+      document.getElementById("tbPaymentMethod").value = t.payment_method || "kuraimi";
+      document.getElementById("tbMarketplace").checked = Boolean(t.marketplace_opt_in);
+      document.getElementById("tbActive").checked = Boolean(t.is_active);
+    }
+
+    function renderTenantCards() {
+      const html = tenantsList.map((t) => `
+        <div class="tenant-item">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>${escapeHtml(t.brand_name_ar)}</strong>
+            <span class="badge">${escapeHtml(t.default_currency)} · ${escapeHtml((t.plan_tier || "pro").toUpperCase())}</span>
+          </div>
+          <div class="meta">${escapeHtml(t.tagline_ar || t.tenant_slug)}</div>
+          <div class="badges">
+            <span class="badge">${escapeHtml(t.city || "-")}</span>
+            <span class="badge">${t.is_active ? "نشط" : "موقوف"}</span>
+            <span class="badge">${t.marketplace_opt_in ? "السوق المفتوح" : "متجر خاص"}</span>
+          </div>
+          <div class="row-actions" style="margin-top:4px;">
+            <button class="primary" type="button" onclick="openTenantStorefront('${escapeHtml(t.tenant_slug)}')">زيارة واجهة المتجر</button>
+          </div>
+        </div>
+      `).join("");
+      document.getElementById("landingTenantsList").innerHTML = html;
+      document.getElementById("platformTenantsGrid").innerHTML = html;
+    }
+
+    async function loadPlatformSummary() {
+      const res = await fetch("/api/v1/platform/summary");
+      if (!res.ok) return;
+      const s = await res.json();
+      const kpiHtml = `
+        <div class="kpi-card"><div class="meta">إجمالي المتاجر (Tenants)</div><div class="kpi-val">${s.total_tenants}</div></div>
+        <div class="kpi-card"><div class="meta">متاجر السوق المفتوح</div><div class="kpi-val">${s.marketplace_tenants}</div></div>
+        <div class="kpi-card"><div class="meta">القطع المنشورة</div><div class="kpi-val">${s.published_parts} / ${s.total_parts}</div></div>
+        <div class="kpi-card"><div class="meta">الطلبات والصور</div><div class="kpi-val">${s.total_orders} · ${s.parts_with_images}</div></div>
+      `;
+      document.getElementById("landingKpis").innerHTML = kpiHtml;
+      document.getElementById("platformKpis").innerHTML = kpiHtml;
+    }
+
+    window.prefillPayment = (tier, amount, currency) => {
+      document.getElementById("payTierSelect").value = tier;
+      document.getElementById("payAmountInput").value = amount;
+      document.getElementById("payCurrencySelect").value = currency;
+      switchSection("plans");
+      showToast(`تم تحديد باقة ${tier.toUpperCase()}`);
+    };
+
+    async function loadPayments() {
+      const res = await fetch("/api/v1/saas/payments");
+      if (!res.ok) return;
+      const rows = await res.json();
+      document.getElementById("paymentsList").innerHTML = rows.map((r) => `
+        <div class="tenant-item">
+          <div style="display:flex; justify-content:space-between;">
+            <strong>${escapeHtml(r.tenant_slug)} — ${escapeHtml(r.plan_tier.toUpperCase())}</strong>
+            <span class="price">${escapeHtml(r.amount)} ${escapeHtml(r.currency)}</span>
+          </div>
+          <div class="meta">الوسيلة: ${escapeHtml(r.payment_method)} · المرجع: ${escapeHtml(r.reference_no)} · ${escapeHtml(r.status)}</div>
+        </div>
+      `).join("") || `<div class="meta">لا توجد مدفوعات مسجلة بعد.</div>`;
+    }
+
+    document.getElementById("recordPaymentBtn").addEventListener("click", async () => {
+      const statusEl = document.getElementById("paymentStatus");
+      statusEl.textContent = "جاري تسجيل الدفعة...";
+      const res = await fetch("/api/v1/saas/payments", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          tenant_slug: tenantSelect.value,
+          plan_tier: document.getElementById("payTierSelect").value,
+          amount: document.getElementById("payAmountInput").value.trim(),
+          currency: document.getElementById("payCurrencySelect").value,
+          payment_method: document.getElementById("payMethodSelect").value,
+          reference_no: document.getElementById("payRefInput").value.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        statusEl.textContent = `تم تسجيل السداد وتفعيل باقة ${data.plan_tier.toUpperCase()} للمتجر ${data.tenant_slug}.`;
+        document.getElementById("payRefInput").value = "";
+        showToast("تم تسجيل الدفعة وتفعيل الباقة");
+        await loadPayments();
+        await loadTenants();
+      } else {
+        statusEl.textContent = data.detail || `فشل تسجيل الدفعة (رمز ${res.status})`;
+      }
+    });
+
+    document.getElementById("saveBrandingBtn").addEventListener("click", async () => {
+      const slug = tenantSelect.value;
+      const statusEl = document.getElementById("brandingStatus");
+      statusEl.textContent = "جاري حفظ الهوية...";
+      const res = await fetch(`/api/v1/tenants/${slug}/branding`, {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          brand_name_ar: document.getElementById("tbBrandAr").value.trim(),
+          brand_name_en: document.getElementById("tbBrandEn").value.trim(),
+          tagline_ar: document.getElementById("tbTaglineAr").value.trim() || null,
+          city: document.getElementById("tbCity").value.trim() || null,
+          phone: document.getElementById("tbPhone").value.trim() || null,
+          default_currency: document.getElementById("tbCurrency").value,
+          accent_theme: document.getElementById("tbAccent").value,
+          plan_tier: document.getElementById("tbPlanTier").value,
+          payment_method: document.getElementById("tbPaymentMethod").value,
+          marketplace_opt_in: document.getElementById("tbMarketplace").checked,
+          is_active: document.getElementById("tbActive").checked,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        statusEl.textContent = "تم تحديث هوية وباقة المستأجر.";
+        localStorage.setItem(LS_THEME, data.accent_theme);
+        showToast("تم حفظ هوية المستأجر");
+        await loadTenants();
+        await loadParts();
+      } else {
+        statusEl.textContent = data.detail || `فشل التحديث (رمز ${res.status})`;
+      }
+    });
+
+    document.getElementById("createTenantBtn").addEventListener("click", async () => {
+      const statusEl = document.getElementById("createTenantStatus");
+      statusEl.textContent = "جاري إنشاء المستأجر...";
+      const res = await fetch("/api/v1/tenants", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          slug: document.getElementById("newTenSlug").value.trim().toLowerCase(),
+          name: document.getElementById("newTenName").value.trim(),
+          brand_name_ar: document.getElementById("newTenAr").value.trim() || null,
+          tagline_ar: document.getElementById("newTenTagline").value.trim() || null,
+          city: document.getElementById("newTenCity").value.trim() || null,
+          default_currency: document.getElementById("newTenCurrency").value,
+          plan_tier: document.getElementById("newTenTier").value,
+          marketplace_opt_in: document.getElementById("newTenMkt").checked,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        statusEl.textContent = `تم إنشاء المستأجر ${data.tenant_slug}.`;
+        showToast(`تم إنشاء المستأجر ${data.tenant_slug}`);
+        await loadTenants();
+        tenantSelect.value = data.tenant_slug;
+        fillBrandingForm();
+        await loadParts();
+        await loadWarehouses();
+      } else {
+        statusEl.textContent = data.detail || `فشل الإنشاء (رمز ${res.status})`;
+      }
+    });
+
+    function hasActiveFitmentFilter() {
+      return Boolean(
+        fitMakeInput.value.trim() || fitModelInput.value.trim() ||
+        fitYearInput.value.trim() || fitEquipInput.value.trim() || fitRefInput.value.trim()
+      );
+    }
+
+    async function loadParts() {
+      statusBar.textContent = "جاري تحميل القطع...";
+      if (hasActiveFitmentFilter()) {
+        await runFitmentSearch();
+        return;
+      }
+      const params = new URLSearchParams();
+      if (searchInput.value.trim()) params.set("q", searchInput.value.trim());
+      if (verticalFilter.value) params.set("vertical", verticalFilter.value);
+      if (gradeFilter.value) params.set("condition_grade", gradeFilter.value);
+      if (marketplaceToggle.checked) params.set("marketplace", "true");
+
+      const res = await fetch(`/api/v1/parts?${params.toString()}`, { headers: authHeaders() });
+      if (!res.ok) {
+        statusBar.textContent = `تعذر تحميل القطع (رمز الخطأ ${res.status})`;
+        return;
+      }
+      currentParts = await res.json();
+      if (!marketplaceToggle.checked && !searchInput.value.trim() && !verticalFilter.value && !gradeFilter.value) {
+        tenantParts = currentParts;
+        syncStockPartSelect();
+      }
+      const scopeLabel = marketplaceToggle.checked ? "السوق المفتوح" : tenantSelect.value;
+      statusBar.textContent = `عدد القطع: ${currentParts.length} في ${scopeLabel}`;
+      renderParts();
+      renderItemsAdminList();
+    }
+
+    async function runFitmentSearch() {
+      statusBar.textContent = "جاري البحث عن التوافق والمراجع البديلة...";
+      const params = new URLSearchParams();
+      if (fitMakeInput.value.trim()) params.set("make", fitMakeInput.value.trim());
+      if (fitModelInput.value.trim()) params.set("model", fitModelInput.value.trim());
+      if (fitYearInput.value.trim()) params.set("year", fitYearInput.value.trim());
+      if (fitEquipInput.value.trim()) params.set("equipment", fitEquipInput.value.trim());
+      if (fitRefInput.value.trim()) params.set("ref", fitRefInput.value.trim());
+
+      const res = await fetch(`/api/v1/fitment/search?${params.toString()}`, { headers: authHeaders() });
+      if (!res.ok) {
+        statusBar.textContent = `خطأ في بحث التوافق (رمز ${res.status})`;
+        return;
+      }
+      const matches = await res.json();
+      const byId = new Map(tenantParts.map((p) => [p.id, p]));
+      currentParts = matches.map((m) => {
+        const base = byId.get(m.part_id) || {};
+        return {
+          id: m.part_id,
+          tenant_slug: base.tenant_slug || tenantSelect.value,
+          sku: m.sku,
+          oem_part_number: m.oem_part_number,
+          name: m.name,
+          vertical: m.vertical,
+          condition_grade: m.condition_grade,
+          currency: m.currency,
+          unit_price: m.unit_price,
+          on_hand_qty: base.on_hand_qty ?? "-",
+          image_url: base.image_url || null,
+          fitment_summary: [
+            [m.make, m.model].filter(Boolean).join(" "),
+            (m.year_from || m.year_to) ? `السنوات: ${m.year_from || ""}-${m.year_to || ""}` : "",
+            m.equipment_spec || "",
+            m.matched_cross_ref ? `بديل: ${m.matched_cross_ref}` : "",
+          ].filter(Boolean).join(" · "),
+        };
+      });
+      statusBar.textContent = `نتائج التوافق والمراجع: ${currentParts.length} في ${tenantSelect.value}`;
+      renderParts();
+    }
+
+    function syncStockPartSelect() {
+      const prev = stockPartSelect.value;
+      stockPartSelect.innerHTML = `<option value="">اختر القطعة...</option>` + tenantParts.map(
+        (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)} (المخزون: ${escapeHtml(p.on_hand_qty)})</option>`
+      ).join("");
+      if (prev && tenantParts.some((p) => p.id === prev)) stockPartSelect.value = prev;
+      else if (tenantParts[0]) stockPartSelect.value = tenantParts[0].id;
+    }
+
+    async function loadWarehouses() {
+      const res = await fetch("/api/v1/warehouses", { headers: authHeaders() });
+      if (!res.ok) return;
+      const whs = await res.json();
+      const prev = stockWhSelect.value;
+      stockWhSelect.innerHTML = `<option value="">اختر المستودع...</option>` + whs.map(
+        (w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.code)} — ${escapeHtml(w.name)}</option>`
+      ).join("");
+      if (prev && whs.some((w) => w.id === prev)) stockWhSelect.value = prev;
+      else if (whs[0]) stockWhSelect.value = whs[0].id;
+    }
+
+    function buildCardsHtml(list) {
+      if (!list.length) return `<div class="panel">لا توجد قطع غيار مطابقة للبحث.</div>`;
+      return list.map((p) => {
+        const imgSrc = p.image_url || "";
+        return `
+          <article class="part-card" data-part-id="${escapeHtml(p.id)}">
+            <div class="thumb-wrap" data-img="${escapeHtml(imgSrc)}">
+              ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" />` : `<span class="meta">لا توجد صورة</span>`}
+            </div>
+            <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
+              <div class="badges">
+                <span class="badge">${escapeHtml(p.tenant_slug)}</span>
+                <span class="badge">${escapeHtml(p.sku)}</span>
+                <span class="badge">OEM: ${escapeHtml(p.oem_part_number)}</span>
+                <span class="badge">${escapeHtml(formatGrade(p.condition_grade))}</span>
+                <span class="badge">المخزون: ${escapeHtml(p.on_hand_qty)}</span>
+              </div>
+              <strong>${escapeHtml(p.name)}</strong>
+              ${p.fitment_summary ? `<div class="meta">${escapeHtml(p.fitment_summary)}</div>` : ""}
+              <div class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)}</div>
+              <div class="actions">
+                <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل</button>
+                ${imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">عرض</button>` : ""}
+                ${imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">تحميل</button></a>` : ""}
+                <label class="badge" style="cursor:pointer;">
+                  رفع صورة
+                  <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadPartImg('${escapeHtml(p.id)}', this)" />
+                </label>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    function renderParts() {
+      catalogGrid.innerHTML = buildCardsHtml(currentParts);
+      storefrontCatalog.innerHTML = buildCardsHtml(tenantParts);
+      const featured = (currentParts.length ? currentParts : tenantParts).slice(0, 4);
+      landingFeaturedCatalog.innerHTML = buildCardsHtml(featured);
+
+      document.querySelectorAll(".thumb-wrap").forEach((el) => {
+        const url = el.getAttribute("data-img");
+        if (!url) return;
+        el.addEventListener("mousemove", (e) => {
+          if (!window.matchMedia("(hover: hover)").matches) return;
+          hoverImg.src = url;
+          hoverPopover.style.display = "block";
+          hoverPopover.style.left = `${Math.min(window.innerWidth - 300, Math.max(10, e.clientX + 18))}px`;
+          hoverPopover.style.top = `${Math.min(window.innerHeight - 300, Math.max(10, e.clientY + 18))}px`;
+        });
+        el.addEventListener("mouseleave", () => { hoverPopover.style.display = "none"; });
+      });
+    }
+
+    function renderItemsAdminList() {
+      const box = document.getElementById("itemsAdminList");
+      if (!tenantParts.length) {
+        box.innerHTML = `<div class="meta">لا توجد أصناف مسجلة لهذا المستأجر.</div>`;
+        return;
+      }
+      box.innerHTML = tenantParts.map((p) => `
+        <div class="tenant-item">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>${escapeHtml(p.sku)} — ${escapeHtml(p.name)}</strong>
+            <span class="price">${escapeHtml(p.unit_price)} ${escapeHtml(p.currency)}</span>
+          </div>
+          <div class="meta">OEM: ${escapeHtml(p.oem_part_number)} · المخزون: ${escapeHtml(p.on_hand_qty)} · ${p.image_url ? "يوجد صورة" : "بدون صورة"}</div>
+          <div class="row-actions">
+            <button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">تعديل البيانات</button>
+            <label class="badge" style="cursor:pointer;">
+              رفع / تغيير صورة
+              <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadPartImg('${escapeHtml(p.id)}', this)" />
+            </label>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("openCreatePartBtn").addEventListener("click", () => {
+      const activeT = tenantsList.find((x) => x.tenant_slug === tenantSelect.value);
+      document.getElementById("partFormTitle").textContent = "إضافة قطعة غيار جديدة";
+      document.getElementById("editPartId").value = "";
+      document.getElementById("pfSku").disabled = false;
+      document.getElementById("pfSku").value = "";
+      document.getElementById("pfOem").value = "";
+      document.getElementById("pfBrand").value = "";
+      document.getElementById("pfName").value = "";
+      document.getElementById("pfVertical").value = tenantSelect.value === "yemen-power-gen" ? "industrial_generator_machinery" : "auto_vehicle";
+      document.getElementById("pfGrade").value = "oem";
+      document.getElementById("pfUnit").value = "قطعة";
+      document.getElementById("pfCurrency").value = (activeT && activeT.default_currency) || "YER";
+      document.getElementById("pfPrice").value = "";
+      document.getElementById("pfWarranty").value = "";
+      document.getElementById("pfPublished").checked = true;
+      document.getElementById("partFormStatus").textContent = "";
+      partFormModal.showModal();
+    });
+
+    window.openEditPart = (partId) => {
+      const part = currentParts.find((x) => x.id === partId) || tenantParts.find((x) => x.id === partId);
+      if (!part) return;
+      document.getElementById("partFormTitle").textContent = `تعديل قطعة — ${part.sku}`;
+      document.getElementById("editPartId").value = part.id;
+      document.getElementById("pfSku").disabled = true;
+      document.getElementById("pfSku").value = part.sku;
+      document.getElementById("pfOem").value = part.oem_part_number || "";
+      document.getElementById("pfBrand").value = part.brand || "";
+      document.getElementById("pfName").value = part.name || "";
+      document.getElementById("pfVertical").value = part.vertical || "auto_vehicle";
+      document.getElementById("pfGrade").value = part.condition_grade || "oem";
+      document.getElementById("pfUnit").value = part.unit_label || "قطعة";
+      document.getElementById("pfCurrency").value = part.currency || "YER";
+      document.getElementById("pfPrice").value = part.unit_price || "0.00";
+      document.getElementById("pfWarranty").value = part.warranty_notes || "";
+      document.getElementById("pfPublished").checked = part.is_published !== false;
+      document.getElementById("partFormStatus").textContent = "";
+      partFormModal.showModal();
+    };
+
+    document.getElementById("closePartFormBtn").addEventListener("click", () => partFormModal.close());
+
+    document.getElementById("partForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const editId = document.getElementById("editPartId").value.trim();
+      const statusEl = document.getElementById("partFormStatus");
+      statusEl.textContent = "جاري الحفظ...";
+
+      const payload = {
+        oem_part_number: document.getElementById("pfOem").value.trim(),
+        brand: document.getElementById("pfBrand").value.trim() || null,
+        name: document.getElementById("pfName").value.trim(),
+        vertical: document.getElementById("pfVertical").value,
+        condition_grade: document.getElementById("pfGrade").value,
+        unit_label: document.getElementById("pfUnit").value.trim() || "قطعة",
+        currency: document.getElementById("pfCurrency").value.trim().toUpperCase() || "YER",
+        unit_price: document.getElementById("pfPrice").value.trim(),
+        warranty_notes: document.getElementById("pfWarranty").value.trim() || null,
+        is_published: document.getElementById("pfPublished").checked,
+      };
+
+      const url = editId ? `/api/v1/parts/${editId}` : "/api/v1/parts";
+      const method = editId ? "PATCH" : "POST";
+      if (!editId) payload.sku = document.getElementById("pfSku").value.trim();
+
+      const res = await fetch(url, {
+        method,
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        statusEl.textContent = "تم الحفظ بنجاح.";
+        partFormModal.close();
+        showToast("تم حفظ بيانات القطعة");
+        await loadParts();
+      } else {
+        statusEl.textContent = data.detail || `فشل الحفظ (رمز ${res.status})`;
+      }
+    });
+
+    window.openLightbox = (partId) => {
+      const part = currentParts.find((x) => x.id === partId) || tenantParts.find((x) => x.id === partId);
+      if (!part || !part.image_url) return;
+      document.getElementById("lbTitle").textContent = `${part.sku} — ${part.name}`;
+      document.getElementById("lbImg").src = part.image_url;
+      document.getElementById("lbMeta").textContent = `OEM: ${part.oem_part_number} | الحالة: ${formatGrade(part.condition_grade)} | السعر: ${part.unit_price} ${part.currency}`;
+      lightbox.showModal();
+    };
+
+    window.uploadPartImg = async (partId, inputEl) => {
+      const file = inputEl.files?.[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`/api/v1/parts/${partId}/image`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: fd,
+      });
+      if (res.ok) {
+        showToast("تم رفع صورة القطعة");
+        await loadParts();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || "فشل رفع الصورة");
+      }
+    };
+
+    document.getElementById("adjustStockBtn").addEventListener("click", async () => {
+      const warehouse_id = stockWhSelect.value;
+      const part_id = stockPartSelect.value;
+      const delta_qty = stockDeltaInput.value.trim();
+      const reason = stockReasonInput.value.trim() || "تسوية_مباشرة";
+      if (!warehouse_id || !part_id || !delta_qty) {
+        stockStatus.textContent = "يرجى اختيار المستودع والقطعة وإدخال كمية غير صفرية.";
+        return;
+      }
+      const res = await fetch("/api/v1/stock/adjust", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ warehouse_id, part_id, delta_qty, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        stockStatus.textContent = `تم تحديث ${data.sku} في ${data.warehouse_code}: الرصيد الحالي = ${data.qty_on_hand}`;
+        stockDeltaInput.value = "";
+        showToast("تم تحديث رصيد المخزون");
+        await loadParts();
+      } else {
+        stockStatus.textContent = data.detail || `فشلت التسوية (رمز ${res.status})`;
+      }
+    });
+
+    async function loadOrders() {
+      const res = await fetch("/api/v1/orders", { headers: authHeaders() });
+      if (!res.ok) return;
+      const orders = await res.json();
+      const prev = orderSelect.value;
+      orderSelect.innerHTML = `<option value="">اختر طلباً...</option>` + orders.map(
+        (o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.order_number)} — ${escapeHtml(formatOrderStatus(o.status))} (${escapeHtml(o.total_amount)} ${escapeHtml(o.currency)})</option>`
+      ).join("");
+      if (prev && orders.some((o) => o.id === prev)) orderSelect.value = prev;
+      else if (orders[0]) orderSelect.value = orders[0].id;
+      await loadThreads();
+    }
+
+    document.getElementById("updateOrderStatusBtn").addEventListener("click", async () => {
+      const oid = orderSelect.value;
+      const nextStatus = orderStatusSelect.value;
+      if (!oid) {
+        orderStatusFeedback.textContent = "يرجى اختيار طلب أولاً.";
+        return;
+      }
+      const res = await fetch(`/api/v1/orders/${oid}/status`, {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        orderStatusFeedback.textContent = `تم تحديث حالة الطلب ${data.order_number} إلى: ${formatOrderStatus(data.status)}`;
+        showToast(`تم تحديث حالة الطلب إلى ${formatOrderStatus(data.status)}`);
+        await loadOrders();
+        await loadParts();
+      } else {
+        orderStatusFeedback.textContent = data.detail || `تعذر تحديث الحالة (رمز ${res.status})`;
+      }
+    });
+
+    async function loadThreads() {
+      const oid = orderSelect.value;
+      if (!oid) { threadBox.innerHTML = `<div class="meta">لم يتم اختيار طلب.</div>`; return; }
+      const res = await fetch(`/api/v1/orders/${oid}/threads`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const msgs = await res.json();
+      threadBox.innerHTML = msgs.map((m) => `
+        <div class="msg">
+          <div class="meta"><strong>${escapeHtml(m.sender_role)}</strong> · ${escapeHtml(m.created_at)}</div>
+          <div>${escapeHtml(m.body)}</div>
+          ${m.attachment_url ? `<div class="meta"><a href="${escapeHtml(m.attachment_url)}" target="_blank">عرض المرفق</a> · <a href="${escapeHtml(m.attachment_url)}?download=1">تحميل</a></div>` : ""}
+        </div>
+      `).join("") || `<div class="meta">لا توجد رسائل بعد.</div>`;
+    }
+
+    document.getElementById("newOrderBtn").addEventListener("click", async () => {
+      const targetPart = tenantParts[0] || currentParts[0];
+      if (!targetPart) return;
+      const res = await fetch("/api/v1/orders", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ currency: targetPart.currency, items: [{ part_id: targetPart.id, quantity: "1" }] }),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        showToast("تم إنشاء طلب جديد");
+        await loadOrders();
+        orderSelect.value = created.id;
+        await loadThreads();
+      }
+    });
+
+    document.getElementById("sendThreadBtn").addEventListener("click", async () => {
+      const oid = orderSelect.value;
+      const body = document.getElementById("threadInput").value.trim();
+      const attachment_url = document.getElementById("threadAttach").value.trim() || null;
+      if (!oid || !body) return;
+      const res = await fetch(`/api/v1/orders/${oid}/threads`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ sender_role: "buyer", body, attachment_url }),
+      });
+      if (res.ok) {
+        document.getElementById("threadInput").value = "";
+        document.getElementById("threadAttach").value = "";
+        showToast("تم إرسال الرسالة");
+        await loadThreads();
+      }
+    });
+
+    document.getElementById("threadPhotoInput").addEventListener("change", async (e) => {
+      const oid = orderSelect.value;
+      const file = e.target.files?.[0];
+      if (!oid || !file) return;
+      const fd = new FormData();
+      fd.append("sender_role", "buyer");
+      fd.append("body", document.getElementById("threadInput").value.trim() || "صورة مرفقة للطلب");
+      fd.append("file", file);
+      const res = await fetch(`/api/v1/orders/${oid}/threads/attachment`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: fd,
+      });
+      e.target.value = "";
+      if (res.ok) {
+        document.getElementById("threadInput").value = "";
+        showToast("تم إرفاق الصورة بالطلب");
+        await loadThreads();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || "فشل رفع صورة المرفق");
+      }
+    });
+
+    apiKeyInput.addEventListener("change", () => {
+      sessionStorage.setItem(SS_API_KEY, apiKeyInput.value.trim());
+    });
+
+    document.getElementById("fitSearchBtn").addEventListener("click", runFitmentSearch);
+    document.getElementById("fitClearBtn").addEventListener("click", () => {
+      fitMakeInput.value = ""; fitModelInput.value = ""; fitYearInput.value = "";
+      fitEquipInput.value = ""; fitRefInput.value = "";
+      loadParts();
+    });
+
+    document.getElementById("closeLbBtn").addEventListener("click", () => lightbox.close());
+    document.getElementById("searchBtn").addEventListener("click", loadParts);
+    searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") loadParts(); });
+    tenantSelect.addEventListener("change", () => {
+      stockStatus.textContent = "";
+      orderStatusFeedback.textContent = "";
+      localStorage.removeItem(LS_THEME);
+      fillBrandingForm();
+      applyPrefs();
+      loadParts(); loadWarehouses(); loadOrders();
+    });
+    marketplaceToggle.addEventListener("change", loadParts);
+    verticalFilter.addEventListener("change", loadParts);
+    gradeFilter.addEventListener("change", loadParts);
+    orderSelect.addEventListener("change", loadThreads);
+
+    viewSelect.addEventListener("change", () => {
+      localStorage.setItem(LS_VIEW, viewSelect.value);
+      applyPrefs();
+    });
+    themeSelect.addEventListener("change", () => {
+      localStorage.setItem(LS_THEME, themeSelect.value);
+      applyPrefs();
+      showToast(`تم تطبيق سمة: ${themeSelect.value}`);
+    });
+    modeQuickBtn.addEventListener("click", () => {
+      const current = themeSelect.value;
+      const next = (current === "light" || current === "light_crisp") ? "dark" : "light";
+      localStorage.setItem(LS_THEME, next);
+      applyPrefs();
+      showToast(next === "light" ? "تم تفعيل الوضع النهاري" : "تم تفعيل الوضع الليلي");
+    });
+    langBtn.addEventListener("click", () => {
+      const current = localStorage.getItem(LS_LANG) || "ar";
+      const next = current === "ar" ? "en" : "ar";
+      localStorage.setItem(LS_LANG, next);
+      applyPrefs();
+    });
+
+    (async function init() {
+      await loadTenants();
+      await loadParts();
+      await loadWarehouses();
+      await loadOrders();
+      await loadPlatformSummary();
+      const initialHash = (window.location.hash || "#landing").replace("#", "");
+      const validSections = new Set(["landing", "storefront", "portal", "items_admin", "tenants_admin", "plans", "platform_admin"]);
+      switchSection(validSections.has(initialHash) ? initialHash : "landing");
+    })();
+  </script>
+</body>
+</html>

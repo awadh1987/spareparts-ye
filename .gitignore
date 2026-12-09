@@ -1,0 +1,35 @@
+# Byte-compiled / cache / test / lint artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments & build/dist
+.venv/
+venv/
+ENV/
+build/
+dist/
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Runtime data, local DBs, & logs (uncomment data/item-images/ if you don't want image blobs in git)
+data/*.db
+data/*.sqlite*
+data/uploads/
+logs/
+*.log
+data/item-images/
