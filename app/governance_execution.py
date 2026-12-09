@@ -14,6 +14,7 @@ from app.branding import parse_hex_color
 from app.governance_audit import write_governance_audit
 from app.main import ALLOWED_GRADES, ALLOWED_VERTICALS, AuthVerifyOut, validate_currency
 from app.media import validate_tenant_slug
+from app.notifications import notify_low_stock, notify_payment_reviewed
 from app.plans import (
     BILLING_CYCLE_DAYS,
     PLAN_CATALOG,
@@ -458,6 +459,13 @@ async def _apply_stock_adjustment(
             "qty_on_hand_after": str(new_qty),
         },
     )
+    await notify_low_stock(
+        db,
+        tenant_id=tenant_id,
+        part_id=part_id,
+        sku=str(part["sku"]),
+        available_qty=new_qty - reserved_qty,
+    )
     return {
         "warehouse_id": str(warehouse_id),
         "part_id": str(part_id),
@@ -846,6 +854,13 @@ async def _apply_payment_review(
             "notes": payload.notes.strip() if payload.notes else None,
             "payment_id": payment_id,
         },
+    )
+    await notify_payment_reviewed(
+        db,
+        tenant_id=tenant_id,
+        payment_id=payment_id,
+        tenant_slug=str(tenant["slug"]),
+        decision=payload.status,
     )
     return {
         "payment_id": str(payment_id),

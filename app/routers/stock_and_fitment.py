@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.governance_audit import write_governance_audit
 from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id
 from app.media import validate_tenant_slug
+from app.notifications import notify_low_stock
 
 router = APIRouter(prefix="/api/v1", tags=["stock-and-fitment"])
 
@@ -247,6 +248,13 @@ async def adjust_warehouse_stock(
         },
     )
 
+    await notify_low_stock(
+        db,
+        tenant_id=wh["tenant_id"],
+        part_id=part["id"],
+        sku=str(part["sku"]),
+        available_qty=new_qty - reserved_qty,
+    )
     await write_governance_audit(
         db,
         tenant_id=wh["tenant_id"],

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.main import get_db, require_staff_token, require_tenant_id, validate_currency
 from app.media import validate_tenant_slug
+from app.notifications import notify_order_created
 
 router = APIRouter(prefix="/api/v1", tags=["orders-and-threads"])
 
@@ -508,6 +509,12 @@ async def create_order(
             },
         )
 
+    await notify_order_created(
+        db,
+        tenant_id=tenant_uuid,
+        order_id=order_id,
+        order_number=order_number,
+    )
     await db.commit()
     return OrderOut(
         id=str(order_id),

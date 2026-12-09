@@ -23,6 +23,7 @@ from app.main import (
     require_tenant_id,
 )
 from app.media import validate_tenant_slug
+from app.notifications import notify_governance_reviewed, notify_governance_submitted
 
 router = APIRouter(prefix="/api/v1", tags=["governance"])
 logger = logging.getLogger(__name__)
@@ -184,6 +185,15 @@ async def create_governance_request(
         notes=None,
         details={"request_id": str(request_id), "requested_action": payload.requested_action},
     )
+    if payload.status == "pending_approval":
+        await notify_governance_submitted(
+            db,
+            tenant_id=tenant["id"],
+            entity_type=payload.entity_type,
+            entity_id=payload.entity_id,
+            request_id=request_id,
+            requested_action=payload.requested_action,
+        )
     await db.commit()
     return _request_out({**row, "tenant_slug": safe_tenant})
 
@@ -374,6 +384,14 @@ async def review_governance_request(
             notes=review_notes,
             details={"request_id": str(row["id"]), "requested_action": row["requested_action"]},
         )
+        await notify_governance_reviewed(
+            db,
+            tenant_id=row["tenant_id"],
+            entity_type=str(row["entity_type"]),
+            entity_id=row["entity_id"],
+            request_id=row["id"],
+            decision="rejected",
+        )
         await db.commit()
         return _request_out({**row, **reviewed})
 
@@ -438,6 +456,14 @@ async def review_governance_request(
                     "execution_status": "succeeded",
                     "execution_result": execution_result,
                 },
+            )
+            await notify_governance_reviewed(
+                db,
+                tenant_id=row["tenant_id"],
+                entity_type=str(row["entity_type"]),
+                entity_id=row["entity_id"],
+                request_id=row["id"],
+                decision="approved",
             )
     except HTTPException as exc:
         error_result: dict[str, object] = {

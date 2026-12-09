@@ -30,6 +30,7 @@ from app.media import (
     validate_and_detect_image,
     validate_tenant_slug,
 )
+from app.notifications import notify_payment_reviewed, notify_payment_submitted
 from app.plans import (
     PLAN_CATALOG,
     next_subscription_expiry,
@@ -995,6 +996,13 @@ async def record_saas_payment(
         .one()
     )
 
+    await notify_payment_submitted(
+        db,
+        tenant_id=tenant["id"],
+        payment_id=pid,
+        tenant_slug=slug,
+        plan_tier=payload.plan_tier,
+    )
     await db.commit()
     return PaymentRecordOut(**row)
 
@@ -1159,6 +1167,13 @@ async def review_saas_payment(
             "plan_tier": payment["plan_tier"],
             "billing_cycle": payment["billing_cycle"],
         },
+    )
+    await notify_payment_reviewed(
+        db,
+        tenant_id=tenant_id,
+        payment_id=payment["id"],
+        tenant_slug=str(payment["tenant_slug"]),
+        decision=payload.status,
     )
     await db.commit()
     return PaymentRecordOut(**row)

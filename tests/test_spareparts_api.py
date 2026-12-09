@@ -559,7 +559,7 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
         # Verify Alembic revision and stock_movements audit rows directly in DB
         async with SessionLocal() as db:
             ver = (await db.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert ver == "20261216_0004"
+            assert ver == "20261217_0005"
 
             movements = (
                 (

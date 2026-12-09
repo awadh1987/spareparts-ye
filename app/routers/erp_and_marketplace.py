@@ -26,6 +26,7 @@ from app.media import (
     validate_and_detect_image,
     validate_tenant_slug,
 )
+from app.notifications import notify_low_stock, notify_order_status_changed
 from app.plans import enforce_tenant_write_quota
 from app.routers.orders_and_threads import MAX_MONEY_AMOUNT, ThreadMessageOut
 
@@ -907,6 +908,46 @@ async def _transition_order_status(
             "next_status": next_status,
         },
     )
+    await notify_order_status_changed(
+        db,
+        tenant_id=order_row["tenant_id"],
+        order_id=order_row["id"],
+        order_number=str(order_row["order_number"]),
+        status_value=next_status,
+    )
+    if reserved_wh_id is not None and next_status in {"confirmed", "fulfilled", "cancelled"}:
+        for item in items:
+            stock_row = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT p.sku, s.qty_on_hand - s.qty_reserved AS available_qty
+                            FROM warehouse_stock s
+                            JOIN spare_parts p ON p.id = s.part_id
+                            WHERE s.tenant_id = :tenant_id
+                              AND s.warehouse_id = :warehouse_id
+                              AND s.part_id = :part_id
+                            """
+                        ),
+                        {
+                            "tenant_id": order_row["tenant_id"],
+                            "warehouse_id": reserved_wh_id,
+                            "part_id": item["part_id"],
+                        },
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if stock_row:
+                await notify_low_stock(
+                    db,
+                    tenant_id=order_row["tenant_id"],
+                    part_id=item["part_id"],
+                    sku=str(stock_row["sku"]),
+                    available_qty=Decimal(str(stock_row["available_qty"])),
+                )
     if commit:
         await db.commit()
 

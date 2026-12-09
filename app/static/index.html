@@ -603,14 +603,33 @@
       border-top: 1px solid var(--border); color: var(--muted); font-size: 0.84rem;
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
     }
-    .toast {
-      position: fixed; bottom: 20px; left: 20px; z-index: 60;
-      background: var(--surface); color: var(--text); border: 1px solid var(--accent);
-      border-radius: 10px; padding: 10px 14px; font-size: 0.88rem; font-weight: 600;
-      box-shadow: var(--shadow); opacity: 0; transform: translateY(10px);
-      transition: opacity 0.2s ease, transform 0.2s ease; pointer-events: none;
+    #toast {
+      position: fixed; inset-block-end: 18px; inset-inline-start: 18px; z-index: 80;
+      display: flex; flex-direction: column; gap: 8px; width: min(390px, calc(100vw - 36px));
+      pointer-events: none;
     }
-    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast-item {
+      display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px;
+      border: 1px solid var(--border); border-inline-start: 4px solid var(--accent);
+      border-radius: 10px; background: var(--surface); color: var(--text);
+      box-shadow: var(--shadow); font-size: 0.88rem; font-weight: 600;
+      animation: toast-enter 0.18s ease-out; pointer-events: auto;
+    }
+    .toast-item.success { border-inline-start-color: #16a34a; }
+    .toast-item.warning { border-inline-start-color: #d97706; }
+    .toast-item.error { border-inline-start-color: #dc2626; }
+    .toast-item button { margin-inline-start: auto; padding: 1px 6px; flex: 0 0 auto; }
+    @keyframes toast-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes button-spin { to { transform: rotate(360deg); } }
+    button.is-busy::before {
+      content: ""; display: inline-block; width: .8em; height: .8em; margin-inline-end: .45em;
+      border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%;
+      vertical-align: -.1em; animation: button-spin .7s linear infinite;
+    }
+    .notification-count { min-width: 1.35rem; padding: 1px 5px; border-radius: 999px; background: #dc2626; color: white; font-size: .72rem; }
+    .notification-list { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+    .notification-item { padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+    .notification-item.unread { border-inline-start: 4px solid var(--accent); }
 
     dialog.modal-box { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 14px; max-width: 760px; width: 92%; padding: 16px; }
     dialog.modal-box img { max-width: 100%; max-height: 62vh; display: block; margin: 10px auto; border-radius: 8px; }
@@ -641,6 +660,9 @@
 
     <div class="controls">
       <span class="badge mode-badge" id="surfaceModeBadge"></span>
+      <button id="notificationBell" class="hidden" type="button" aria-label="Notifications">
+        <span aria-hidden="true">♢</span> <span id="notificationUnreadCount" class="notification-count">0</span>
+      </button>
       <div id="workspaceTenantControls" class="surface-links">
         <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
         <a id="publicStoreLink" href="/store/" data-i18n="surface.workspace.storefront">عرض واجهة المتجر ↗</a>
@@ -1276,7 +1298,24 @@
     <small data-i18n="legal.governance">SPMP governance: customer data is tenant-scoped; approvals and material changes are recorded for audit.</small>
   </footer>
 
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="toast" aria-live="polite" aria-relevant="additions"></div>
+  <dialog id="notificationDrawer" class="modal-box" style="max-width:620px;">
+    <div class="row-actions" style="justify-content:space-between;">
+      <strong data-i18n="notifications.title">الإشعارات</strong>
+      <div class="row-actions">
+        <select id="notificationCategory" aria-label="Notification category">
+          <option value="" data-i18n="notifications.all">كل الفئات</option>
+          <option value="orders" data-i18n="notifications.orders">الطلبات</option>
+          <option value="stock" data-i18n="notifications.stock">المخزون</option>
+          <option value="governance" data-i18n="notifications.governance">الحوكمة</option>
+          <option value="payments" data-i18n="notifications.payments">المدفوعات</option>
+        </select>
+        <button id="markAllNotificationsRead" type="button" data-i18n="notifications.markAll">تحديد الكل كمقروء</button>
+        <button id="closeNotifications" type="button" data-i18n="modal.close">إغلاق</button>
+      </div>
+    </div>
+    <div id="notificationList" class="notification-list" role="list"></div>
+  </dialog>
   <div id="hoverPopover" class="hover-popover"><img id="hoverImg" alt="معاينة مكبرة" /></div>
 
   <dialog id="lightbox" class="modal-box">
@@ -1389,6 +1428,17 @@
       "surface.login.invalid": "This token is invalid or does not have the required role.",
       "surface.login.failed": "Could not verify access. Try again.",
       "legal.governance": "SPMP governance: customer data is tenant-scoped; approvals and material changes are recorded for audit.",
+      "notifications.title": "Notifications",
+      "notifications.all": "All categories",
+      "notifications.orders": "Orders",
+      "notifications.stock": "Stock",
+      "notifications.governance": "Governance",
+      "notifications.payments": "Payments",
+      "notifications.markAll": "Mark all as read",
+      "notifications.markRead": "Mark as read",
+      "notifications.empty": "No notifications to show.",
+      "notifications.failed": "Could not load notifications.",
+      "notifications.unread": "unread",
       "governance.tenant.title": "Tenant review requests & governance audit",
       "governance.entityType": "Change type",
       "governance.action": "Requested action",
@@ -1803,6 +1853,10 @@
     const stockStatus = document.getElementById("stockStatus");
     const langBtn = document.getElementById("langBtn");
     const toastEl = document.getElementById("toast");
+    const notificationBell = document.getElementById("notificationBell");
+    const notificationDrawer = document.getElementById("notificationDrawer");
+    const notificationList = document.getElementById("notificationList");
+    const notificationCategory = document.getElementById("notificationCategory");
 
     let currentParts = [];
     let tenantParts = [];
@@ -1811,7 +1865,7 @@
     let ordersCache = [];
     let lbScale = 1;
     let lbActivePartId = null;
-    let toastTimer = null;
+    let notificationRefreshTimer = null;
     let saasPlansCache = [];
     let paymentsAdminMode = false;
 
@@ -1969,11 +2023,43 @@
       root.style.setProperty("--badge", `rgba(${red}, ${green}, ${blue}, 0.16)`);
     }
 
-    function showToast(msg) {
-      toastEl.textContent = msg;
-      toastEl.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+    function showToast(message, type = "info") {
+      const toast = document.createElement("div");
+      toast.className = `toast-item ${["success", "info", "warning", "error"].includes(type) ? type : "info"}`;
+      toast.setAttribute("role", type === "error" ? "alert" : "status");
+      toast.dir = currentLang === "ar" ? "rtl" : "ltr";
+      const text = document.createElement("span");
+      text.textContent = typeof message === "object"
+        ? (currentLang === "ar" ? message.ar : message.en)
+        : String(message);
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "×";
+      close.setAttribute("aria-label", currentLang === "ar" ? "إغلاق الإشعار" : "Dismiss notification");
+      close.addEventListener("click", () => toast.remove());
+      toast.append(text, close);
+      toastEl.append(toast);
+      while (toastEl.children.length > 5) toastEl.firstElementChild.remove();
+      window.setTimeout(() => toast.remove(), 5000);
+    }
+
+    function setButtonBusy(button, busy, label = "") {
+      if (!button) return;
+      if (busy) {
+        if (!button.classList.contains("is-busy")) {
+          button.dataset.busyLabel = button.textContent;
+          button.dataset.busyDisabled = button.disabled ? "true" : "false";
+        }
+        button.disabled = true;
+        button.classList.add("is-busy");
+        if (label) button.textContent = label;
+      } else {
+        button.classList.remove("is-busy");
+        button.textContent = button.dataset.busyLabel || button.textContent;
+        button.disabled = button.dataset.busyDisabled === "true";
+        delete button.dataset.busyLabel;
+        delete button.dataset.busyDisabled;
+      }
     }
 
     function applyPrefs() {
@@ -2188,6 +2274,108 @@
       const key = surfaceAuthenticated ? (sessionStorage.getItem(SS_API_KEY) || "") : "";
       if (key) h.Authorization = `Bearer ${key}`;
       return h;
+    }
+
+    function notificationBasePath() {
+      return currentSurface === "admin" ? "/api/v1/admin/notifications" : "/api/v1/notifications";
+    }
+
+    function notificationText(notification, field) {
+      const suffix = field === "title" ? "title" : "body";
+      return currentLang === "ar" ? notification[`${suffix}_ar`] : notification[`${suffix}_en`];
+    }
+
+    async function refreshNotificationCount() {
+      if (!surfaceAuthenticated || !["workspace", "admin"].includes(currentSurface)) return;
+      const response = await fetch(`${notificationBasePath()}/unread-count`, {
+        headers: authHeaders(),
+      });
+      if (!response.ok) throw new Error(`Notification count request failed (${response.status})`);
+      const result = await response.json();
+      const count = Number(result.unread_count || 0);
+      document.getElementById("notificationUnreadCount").textContent = count > 99 ? "99+" : String(count);
+      notificationBell.setAttribute(
+        "aria-label",
+        `${currentLang === "ar" ? "الإشعارات غير المقروءة" : "Unread notifications"}: ${count}`,
+      );
+    }
+
+    async function loadNotifications() {
+      const category = notificationCategory.value;
+      const params = new URLSearchParams({ limit: "100" });
+      if (category) params.set("category", category);
+      const response = await fetch(`${notificationBasePath()}?${params}`, {
+        headers: authHeaders(),
+      });
+      if (!response.ok) throw new Error(`Notifications request failed (${response.status})`);
+      const rows = await response.json();
+      notificationList.replaceChildren();
+      if (!rows.length) {
+        const empty = document.createElement("p");
+        empty.className = "meta";
+        empty.textContent = currentLang === "ar" ? "لا توجد إشعارات." : I18N_EN["notifications.empty"];
+        notificationList.append(empty);
+      }
+      for (const notification of rows) {
+        const item = document.createElement("article");
+        item.className = `notification-item${notification.is_read ? "" : " unread"}`;
+        item.setAttribute("role", "listitem");
+        const title = document.createElement("strong");
+        title.textContent = notificationText(notification, "title");
+        const body = document.createElement("p");
+        body.className = "meta";
+        body.textContent = notificationText(notification, "body");
+        const metadata = document.createElement("div");
+        metadata.className = "row-actions";
+        metadata.style.justifyContent = "space-between";
+        const date = document.createElement("time");
+        date.className = "meta";
+        date.dateTime = notification.created_at;
+        date.textContent = new Date(notification.created_at).toLocaleString(currentLang === "ar" ? "ar-YE" : "en");
+        metadata.append(date);
+        if (!notification.is_read) {
+          const markRead = document.createElement("button");
+          markRead.type = "button";
+          markRead.textContent = currentLang === "ar" ? "تحديد كمقروء" : I18N_EN["notifications.markRead"];
+          markRead.addEventListener("click", async () => {
+            setButtonBusy(
+              markRead,
+              true,
+              currentLang === "ar" ? "جارٍ التحديث…" : "Updating…",
+            );
+            try {
+              const result = await fetch(
+                `${notificationBasePath()}/${encodeURIComponent(notification.id)}/read`,
+                { method: "PATCH", headers: authHeaders() },
+              );
+              if (!result.ok) throw new Error(`Mark read failed (${result.status})`);
+              await Promise.all([loadNotifications(), refreshNotificationCount()]);
+            } catch (error) {
+              console.error("Could not mark notification as read", error);
+              showToast(
+                { ar: "تعذر تحديث الإشعار.", en: "Could not update notification." },
+                "error",
+              );
+            } finally {
+              setButtonBusy(markRead, false);
+            }
+          });
+          metadata.append(markRead);
+        }
+        item.append(title, body, metadata);
+        notificationList.append(item);
+      }
+      await refreshNotificationCount();
+    }
+
+    async function openNotificationDrawer() {
+      notificationDrawer.showModal();
+      try {
+        await loadNotifications();
+      } catch (error) {
+        console.error("Could not load notifications", error);
+        showToast({ ar: "تعذر تحميل الإشعارات.", en: I18N_EN["notifications.failed"] }, "error");
+      }
     }
 
     function escapeHtml(s) {
@@ -2545,21 +2733,38 @@
       if (surfaceIsAdmin) await loadPlatformGovernance();
     }
 
-    async function reviewGovernanceRequest(id, decision) {
+    async function reviewGovernanceRequest(id, decision, button) {
       const notes = window.prompt(currentLang === "ar" ? "أدخل ملاحظات المراجعة" : "Enter review notes");
       if (!notes || notes.trim().length < 2) return;
-      const response = await fetch(`/api/v1/admin/governance/requests/${encodeURIComponent(id)}/review`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ decision, notes: notes.trim() }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        showToast(result.detail || `Review failed (${response.status})`);
-        return;
+      setButtonBusy(button, true, currentLang === "ar" ? "جارٍ المراجعة…" : "Reviewing…");
+      try {
+        const response = await fetch(`/api/v1/admin/governance/requests/${encodeURIComponent(id)}/review`, {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ decision, notes: notes.trim() }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          showToast(result.detail || `Review failed (${response.status})`, "error");
+          return;
+        }
+        await loadTenantGovernance();
+        await loadPlatformGovernance();
+        showToast(
+          decision === "approved"
+            ? { ar: "تمت الموافقة على طلب الحوكمة.", en: "Governance request approved." }
+            : { ar: "تم رفض طلب الحوكمة.", en: "Governance request rejected." },
+          "success",
+        );
+      } catch (error) {
+        console.error("Could not review governance request", error);
+        showToast(
+          { ar: "تعذرت مراجعة طلب الحوكمة.", en: "Could not review governance request." },
+          "error",
+        );
+      } finally {
+        setButtonBusy(button, false);
       }
-      await loadTenantGovernance();
-      await loadPlatformGovernance();
     }
 
     document.getElementById("saveGovernanceDraftBtn").addEventListener("click", () => submitGovernanceRequest("draft"));
@@ -2568,11 +2773,11 @@
     document.getElementById("refreshPlatformGovernanceBtn").addEventListener("click", loadPlatformGovernance);
     document.getElementById("tenantGovernanceQueue").addEventListener("click", (event) => {
       const button = event.target.closest("[data-governance-review]");
-      if (button && surfaceIsAdmin) reviewGovernanceRequest(button.dataset.governanceReview, button.dataset.governanceDecision);
+      if (button && surfaceIsAdmin) reviewGovernanceRequest(button.dataset.governanceReview, button.dataset.governanceDecision, button);
     });
     document.getElementById("platformGovernanceQueue").addEventListener("click", (event) => {
       const button = event.target.closest("[data-governance-review]");
-      if (button) reviewGovernanceRequest(button.dataset.governanceReview, button.dataset.governanceDecision);
+      if (button) reviewGovernanceRequest(button.dataset.governanceReview, button.dataset.governanceDecision, button);
     });
 
     async function loadPayments() {
@@ -2610,40 +2815,60 @@
       `).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد مدفوعات مسجلة بعد." : "No payments have been submitted."}</div>`;
     }
 
-    document.getElementById("recordPaymentBtn").addEventListener("click", async () => {
+    document.getElementById("recordPaymentBtn").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setButtonBusy(button, true, currentLang === "ar" ? "جارٍ الإرسال…" : "Submitting…");
       const statusEl = document.getElementById("paymentStatus");
       statusEl.textContent = currentLang === "ar" ? "جارٍ إرسال إثبات الدفع..." : "Submitting payment proof…";
-      const res = await fetch("/api/v1/saas/payments", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          tenant_slug: tenantSelect.value,
-          plan_tier: document.getElementById("payTierSelect").value,
-          billing_cycle: document.getElementById("payCycleSelect").value,
-          amount: document.getElementById("payAmountInput").value.trim(),
-          currency: document.getElementById("payCurrencySelect").value,
-          payment_method: document.getElementById("payMethodSelect").value,
-          reference_no: document.getElementById("payRefInput").value.trim(),
-          payer_name: document.getElementById("payPayerInput").value.trim() || null,
-          proof_url: document.getElementById("payProofInput").value.trim() || null,
-          notes: document.getElementById("payNotesInput").value.trim() || null,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        statusEl.textContent = currentLang === "ar"
-          ? `تم إرسال طلب باقة ${data.plan_tier.toUpperCase()} للمتجر ${data.tenant_slug} وهو بانتظار المراجعة.`
-          : `Plan ${data.plan_tier.toUpperCase()} for ${data.tenant_slug} was submitted for review.`;
-        document.getElementById("payRefInput").value = "";
-        document.getElementById("payPayerInput").value = "";
-        document.getElementById("payProofInput").value = "";
-        document.getElementById("payNotesInput").value = "";
-        showToast(currentLang === "ar" ? "تم إرسال الدفعة للمراجعة" : "Payment submitted for review");
-        await loadPayments();
-      } else {
-        statusEl.textContent = typeof data.detail === "string"
-          ? data.detail
-          : `Request failed (${res.status})`;
+      try {
+        const res = await fetch("/api/v1/saas/payments", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            tenant_slug: tenantSelect.value,
+            plan_tier: document.getElementById("payTierSelect").value,
+            billing_cycle: document.getElementById("payCycleSelect").value,
+            amount: document.getElementById("payAmountInput").value.trim(),
+            currency: document.getElementById("payCurrencySelect").value,
+            payment_method: document.getElementById("payMethodSelect").value,
+            reference_no: document.getElementById("payRefInput").value.trim(),
+            payer_name: document.getElementById("payPayerInput").value.trim() || null,
+            proof_url: document.getElementById("payProofInput").value.trim() || null,
+            notes: document.getElementById("payNotesInput").value.trim() || null,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          statusEl.textContent = currentLang === "ar"
+            ? `تم إرسال طلب باقة ${data.plan_tier.toUpperCase()} للمتجر ${data.tenant_slug} وهو بانتظار المراجعة.`
+            : `Plan ${data.plan_tier.toUpperCase()} for ${data.tenant_slug} was submitted for review.`;
+          document.getElementById("payRefInput").value = "";
+          document.getElementById("payPayerInput").value = "";
+          document.getElementById("payProofInput").value = "";
+          document.getElementById("payNotesInput").value = "";
+          showToast(
+            { ar: "تم إرسال الدفعة للمراجعة.", en: "Payment submitted for review." },
+            "success",
+          );
+          await loadPayments();
+        } else {
+          statusEl.textContent = typeof data.detail === "string"
+            ? data.detail
+            : `Request failed (${res.status})`;
+          showToast(
+            { ar: "تعذر إرسال إثبات الدفع.", en: "Could not submit payment proof." },
+            "error",
+          );
+        }
+      } catch (error) {
+        console.error("Could not submit payment proof", error);
+        statusEl.textContent = currentLang === "ar" ? "تعذر الاتصال بالخادم." : "Could not reach the server.";
+        showToast(
+          { ar: "تعذر إرسال إثبات الدفع.", en: "Could not submit payment proof." },
+          "error",
+        );
+      } finally {
+        setButtonBusy(button, false);
       }
     });
 
@@ -2657,19 +2882,30 @@
           : (currentLang === "ar" ? "ملاحظات المراجعة (اختياري)" : "Review notes (optional)"),
       ) || "";
       if (needsNotes && !notes.trim()) return;
-      const res = await fetch(`/api/v1/saas/payments/${encodeURIComponent(button.dataset.reviewPayment)}/review`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ status: button.dataset.reviewStatus, notes }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(typeof data.detail === "string" ? data.detail : `Review failed (${res.status})`);
-        return;
+      setButtonBusy(button, true, currentLang === "ar" ? "جارٍ المراجعة…" : "Reviewing…");
+      try {
+        const res = await fetch(`/api/v1/saas/payments/${encodeURIComponent(button.dataset.reviewPayment)}/review`, {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ status: button.dataset.reviewStatus, notes }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(typeof data.detail === "string" ? data.detail : `Review failed (${res.status})`, "error");
+          return;
+        }
+        await loadPayments();
+        await loadTenants();
+        showToast(
+          { ar: "تم حفظ قرار مراجعة الدفع.", en: "Payment review saved." },
+          "success",
+        );
+      } catch (error) {
+        console.error("Could not review payment", error);
+        showToast({ ar: "تعذرت مراجعة الدفعة.", en: "Could not review payment." }, "error");
+      } finally {
+        setButtonBusy(button, false);
       }
-      await loadPayments();
-      await loadTenants();
-      showToast(currentLang === "ar" ? "تم حفظ قرار مراجعة الدفع" : "Payment review saved");
     });
 
     document.getElementById("saveBrandingBtn").addEventListener("click", async () => {
@@ -3180,6 +3416,12 @@
 
     document.getElementById("partForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const submitButton = e.submitter || e.currentTarget.querySelector('button[type="submit"]');
+      setButtonBusy(
+        submitButton,
+        true,
+        currentLang === "ar" ? "جارٍ الحفظ…" : "Saving…",
+      );
       const editId = document.getElementById("editPartId").value.trim();
       const statusEl = document.getElementById("partFormStatus");
       statusEl.textContent = "جاري الحفظ...";
@@ -3201,19 +3443,39 @@
       const method = editId ? "PATCH" : "POST";
       if (!editId) payload.sku = document.getElementById("pfSku").value.trim();
 
-      const res = await fetch(url, {
-        method,
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        statusEl.textContent = "تم الحفظ بنجاح.";
-        partFormModal.close();
-        showToast("تم حفظ بيانات القطعة");
-        await loadParts();
-      } else {
-        statusEl.textContent = data.detail || `فشل الحفظ (رمز ${res.status})`;
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          statusEl.textContent = currentLang === "ar" ? "تم الحفظ بنجاح." : "Saved successfully.";
+          partFormModal.close();
+          showToast(
+            { ar: "تم حفظ بيانات القطعة.", en: "Part details saved." },
+            "success",
+          );
+          await loadParts();
+        } else {
+          statusEl.textContent = typeof data.detail === "string"
+            ? data.detail
+            : `Request failed (${res.status})`;
+          showToast(
+            { ar: "تعذر حفظ بيانات القطعة.", en: "Could not save part details." },
+            "error",
+          );
+        }
+      } catch (error) {
+        console.error("Could not save part", error);
+        statusEl.textContent = currentLang === "ar" ? "تعذر الاتصال بالخادم." : "Could not reach the server.";
+        showToast(
+          { ar: "تعذر حفظ بيانات القطعة.", en: "Could not save part details." },
+          "error",
+        );
+      } finally {
+        setButtonBusy(submitButton, false);
       }
     });
 
@@ -3391,21 +3653,39 @@
         orderStatusFeedback.textContent = "يرجى اختيار طلب وحالة انتقال متاحة.";
         return;
       }
-      const res = await fetch(`/api/v1/orders/${oid}/status`, {
-        method: "PATCH",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        orderStatusFeedback.innerHTML = currentLang === "ar"
-          ? `تم تحديث حالة الطلب <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi> إلى: ${escapeHtml(formatOrderStatus(data.status))}`
-          : `Order <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi> updated to: ${escapeHtml(formatOrderStatus(data.status))}`;
-        showToast(`${currentLang === "ar" ? "تم تحديث حالة الطلب إلى" : "Order status updated to"} ${formatOrderStatus(data.status)}`);
-        await loadOrders();
-        await loadParts();
-      } else {
-        orderStatusFeedback.textContent = data.detail || `تعذر تحديث الحالة (رمز ${res.status})`;
+      setButtonBusy(updateOrderStatusBtn, true, currentLang === "ar" ? "جارٍ التحديث…" : "Updating…");
+      try {
+        const res = await fetch(`/api/v1/orders/${oid}/status`, {
+          method: "PATCH",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          orderStatusFeedback.innerHTML = currentLang === "ar"
+            ? `تم تحديث حالة الطلب <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi> إلى: ${escapeHtml(formatOrderStatus(data.status))}`
+            : `Order <bdi dir="ltr">${escapeHtml(data.order_number)}</bdi> updated to: ${escapeHtml(formatOrderStatus(data.status))}`;
+          showToast(
+            { ar: `تم تحديث حالة الطلب إلى ${formatOrderStatus(data.status)}`, en: `Order status updated to ${formatOrderStatus(data.status)}` },
+            "success",
+          );
+          await loadOrders();
+          await loadParts();
+        } else {
+          orderStatusFeedback.textContent = data.detail || `تعذر تحديث الحالة (رمز ${res.status})`;
+          showToast(
+            { ar: "تعذر تحديث حالة الطلب.", en: "Could not update order status." },
+            "error",
+          );
+        }
+      } catch (error) {
+        console.error("Could not update order status", error);
+        showToast(
+          { ar: "تعذر تحديث حالة الطلب.", en: "Could not update order status." },
+          "error",
+        );
+      } finally {
+        setButtonBusy(updateOrderStatusBtn, false);
       }
     });
 
@@ -3628,6 +3908,50 @@
       loadParts();
     });
 
+    notificationBell.addEventListener("click", openNotificationDrawer);
+    document.getElementById("closeNotifications").addEventListener("click", () => notificationDrawer.close());
+    notificationCategory.addEventListener("change", () => {
+      void loadNotifications().catch((error) => {
+        console.error("Could not filter notifications", error);
+        showToast({ ar: "تعذر تحميل الإشعارات.", en: I18N_EN["notifications.failed"] }, "error");
+      });
+    });
+    document.getElementById("markAllNotificationsRead").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setButtonBusy(button, true, currentLang === "ar" ? "جارٍ التحديث…" : "Updating…");
+      try {
+        const response = await fetch(`${notificationBasePath()}/read-all`, {
+          method: "POST",
+          headers: authHeaders(),
+        });
+        if (!response.ok) throw new Error(`Mark all read failed (${response.status})`);
+        await loadNotifications();
+        showToast({ ar: "تم تحديد الإشعارات كمقروءة.", en: "Notifications marked as read." }, "success");
+      } catch (error) {
+        console.error("Could not mark all notifications as read", error);
+        showToast({ ar: "تعذر تحديث الإشعارات.", en: "Could not update notifications." }, "error");
+      } finally {
+        setButtonBusy(button, false);
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+      }
+      if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const target = event.target;
+        const typing = target instanceof HTMLElement &&
+          (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+        if (!typing) {
+          event.preventDefault();
+          const search = currentSurface === "storefront"
+            ? document.getElementById("storefrontSearchInput")
+            : searchInput;
+          search?.focus();
+        }
+      }
+    });
+
     document.getElementById("closeLbBtn").addEventListener("click", () => lightbox.close());
     document.getElementById("searchBtn").addEventListener("click", loadParts);
     searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") loadParts(); });
@@ -3643,6 +3967,7 @@
       fillBrandingForm();
       applyPrefs();
       loadParts(); loadWarehouses(); loadOrders();
+      if (surfaceAuthenticated) void loadNotifications();
     });
     marketplaceToggle.addEventListener("change", loadParts);
     marketplaceTenantFilter.addEventListener("change", loadParts);
@@ -3690,6 +4015,7 @@
       const next = current === "ar" ? "en" : "ar";
       localStorage.setItem(LS_LANG, next);
       applyPrefs();
+      if (notificationDrawer.open) void loadNotifications();
     });
 
     async function verifySurfaceToken(token) {
@@ -3752,6 +4078,7 @@
         tenantSelect.value = initialTenantSlug;
       }
       applyPrefs();
+      notificationBell.classList.remove("hidden");
 
       if (currentSurface === "workspace") {
         document.getElementById("adminIncludeUnpublished").checked = true;
@@ -3768,6 +4095,17 @@
       document.getElementById("authGate").classList.add("hidden");
       switchSection(currentSurface === "admin" ? "platform_admin" : "portal");
       document.body.dataset.uiReady = "true";
+      try {
+        await refreshNotificationCount();
+      } catch (error) {
+        console.error("Could not refresh notification count", error);
+      }
+      if (notificationRefreshTimer) window.clearInterval(notificationRefreshTimer);
+      notificationRefreshTimer = window.setInterval(() => {
+        void refreshNotificationCount().catch((error) =>
+          console.error("Could not refresh notification count", error),
+        );
+      }, 60000);
     }
 
     document.getElementById("authForm").addEventListener("submit", async (event) => {
@@ -3775,7 +4113,7 @@
       const token = document.getElementById("authTokenInput").value.trim();
       const submit = document.getElementById("authSubmitBtn");
       const feedback = document.getElementById("authFeedback");
-      submit.disabled = true;
+      setButtonBusy(submit, true, currentLang === "ar" ? "جارٍ التحقق…" : "Verifying…");
       feedback.textContent = "";
       try {
         if (!(await verifySurfaceToken(token))) {
@@ -3787,7 +4125,7 @@
         console.error("Could not initialize the authenticated surface", error);
         feedback.textContent = SURFACE_COPY[currentLang].failed;
       } finally {
-        submit.disabled = false;
+        setButtonBusy(submit, false);
       }
     });
 
