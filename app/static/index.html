@@ -311,27 +311,29 @@
 
     .part-card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-      padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow);
+      min-width: 0; overflow: hidden; padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow);
       transition: border-color 0.15s ease, transform 0.15s ease;
     }
     .part-card:hover { border-color: var(--accent); transform: translateY(-2px); }
     .catalog.view-list .part-card { flex-direction: row; align-items: center; justify-content: space-between; }
     .thumb-wrap {
-      position: relative; border-radius: 8px; overflow: hidden; background: var(--surface-2);
+      position: relative; width: 100%; aspect-ratio: 4 / 3; height: auto; min-height: 0; flex: 0 0 auto;
+      border-radius: 8px; overflow: hidden; background: var(--surface-2);
       display: flex; align-items: center; justify-content: center; border: 1px solid var(--border);
       cursor: zoom-in;
     }
-    .view-card .thumb-wrap { height: 150px; }
-    .view-list .thumb-wrap { width: 84px; height: 84px; flex: 0 0 84px; }
-    .view-small_icons .thumb-wrap { height: 96px; }
-    .view-medium_icons .thumb-wrap { height: 130px; }
-    .view-large_icons .thumb-wrap { height: 220px; }
+    .view-list .thumb-wrap { width: 96px; aspect-ratio: 1 / 1; flex: 0 0 96px; }
+    .view-small_icons .thumb-wrap { aspect-ratio: 1 / 1; }
+    .view-large_icons .thumb-wrap { aspect-ratio: 5 / 4; }
     .thumb-wrap img {
-      width: 100%; height: 100%; object-fit: cover;
+      display: block; position: relative; z-index: 0; width: 100%; height: 100%; object-fit: contain;
       transition: transform 0.14s ease-out; will-change: transform;
     }
 
-    @media (hover: hover) { .thumb-wrap:hover img { transform: scale(1.85); } }
+    @media (hover: hover) { .thumb-wrap:hover img { transform: scale(1.04); } }
+    .part-card > div[style*="flex-direction:column"] { min-width: 0; overflow-wrap: anywhere; }
+    .part-card .badges { min-width: 0; }
+    .part-card .actions { min-width: 0; }
     .hover-popover {
       display: none; position: fixed; z-index: 40; pointer-events: none;
       width: 290px; height: 290px; border-radius: 12px; overflow: hidden;
@@ -463,13 +465,17 @@
     .workspace-shell.sidebar-collapsed .workspace-heading strong { display: none !important; }
     body[data-surface="workspace"] .nav-tabs { display: none; }
     body[data-surface="workspace"] .workspace-shell { display: grid; }
-    body[data-surface="workspace"] #workspaceSidebar,
-    body[data-surface="workspace"] #workspacePageTitle,
-    body[data-surface="workspace"] #workspaceShell .workspace-heading { display: none; }
+    #workspaceSidebar,
+    #workspacePageTitle,
+    #workspaceShell .workspace-heading { display: none; }
     body[data-surface="workspace"][data-authenticated="true"] #workspaceSidebar,
     body[data-surface="workspace"][data-authenticated="true"] #workspaceShell .workspace-heading { display: flex; }
     body[data-surface="workspace"][data-authenticated="true"] #workspacePageTitle { display: block; }
     body[data-surface="marketplace"] #portalSurfaceHeading { display: none; }
+    @media (max-width: 620px) {
+      .catalog.view-list .part-card { flex-direction: column; align-items: stretch; }
+      .catalog.view-list .thumb-wrap { width: 100%; aspect-ratio: 4 / 3; }
+    }
     body[data-surface="workspace"] #sec-portal .panel,
     body[data-surface="workspace"] #sec-items_admin > .admin-grid > .panel { scroll-margin-top: 16px; }
     body[data-surface="admin"] .nav-tabs { display: none; }
@@ -543,6 +549,8 @@
     body[data-surface="marketplace"] #sec-portal #portalCartPanel,
     body[data-surface="marketplace"] #sec-portal #publicVerifyPanel,
     body[data-surface="marketplace"] #sec-portal #publicPortalThreads,
+    body[data-surface="marketplace"] #sec-portal #ordersManagementPanel,
+    body[data-surface="marketplace"] #sec-portal #staffKeyPanel,
     body[data-surface="portal"] #sec-portal #ordersManagementPanel,
     body[data-surface="portal"] #sec-portal #staffKeyPanel,
     body[data-surface="portal"] #marketplaceToggleLabel,
@@ -669,7 +677,9 @@
         <span aria-hidden="true">♢</span> <span id="notificationUnreadCount" class="notification-count">0</span>
       </button>
       <div id="workspaceTenantControls" class="surface-links">
-        <select id="tenantSelect" aria-label="المتجر"></select>
+        <select id="tenantSelect" aria-label="المتجر">
+          <option value="">جارٍ تحميل المتاجر...</option>
+        </select>
         <a id="publicStoreLink" href="/store/" data-i18n="surface.workspace.storefront">عرض واجهة المتجر ↗</a>
       </div>
       <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()"><span data-i18n="header.cart">🛒 السلة</span> (<span id="headerCartCount">0</span>)</button>
@@ -2082,6 +2092,10 @@
     let tenantParts = [];
     let storefrontParts = null;
     let tenantsList = [];
+    const STORE_FALLBACKS = [
+      { tenant_slug: "sanaa-auto-parts", brand_name_ar: "Sanaa Auto & Genuine Parts", brand_name_en: "sanaa-auto-parts", default_currency: "YER", marketplace_opt_in: true },
+      { tenant_slug: "yemen-power-gen", brand_name_ar: "Yemen Industrial & Generator Parts", brand_name_en: "yemen-power-gen", default_currency: "YER", marketplace_opt_in: true },
+    ];
     let ordersCache = [];
     let lbScale = 1;
     let lbActivePartId = null;
@@ -2656,13 +2670,37 @@
         params.set("tenant_slug", initialTenantSlug);
       }
       const endpoint = publicSurface ? "/api/v1/public/tenants" : "/api/v1/tenants";
-      const res = await fetch(`${endpoint}?${params.toString()}`, { headers: authHeaders() });
-      if (!res.ok) throw new Error(`Tenant directory request failed (${res.status})`);
-      tenantsList = await res.json();
+      let rows = [];
+      try {
+        const res = await fetch(`${endpoint}?${params.toString()}`, { headers: authHeaders() });
+        if (res.ok) rows = await res.json();
+      } catch (error) {
+        console.warn("Could not load the primary store list", error);
+      }
+      if (!rows.length && !params.has("tenant_slug")) {
+        try {
+          const fallbackResponse = await fetch("/api/v1/public/tenants", { headers: authHeaders() });
+          if (fallbackResponse.ok) rows = await fallbackResponse.json();
+        } catch (error) {
+          console.warn("Could not load the public store list", error);
+        }
+      }
+      if (!rows.length) {
+        rows = params.has("tenant_slug")
+          ? [{
+              tenant_slug: initialTenantSlug,
+              brand_name_ar: initialTenantSlug,
+              brand_name_en: initialTenantSlug,
+              default_currency: "YER",
+              marketplace_opt_in: false,
+            }]
+          : STORE_FALLBACKS;
+      }
+      tenantsList = Array.isArray(rows) ? rows : [];
       const prev = tenantSelect.value;
       tenantSelect.innerHTML = tenantsList.map(
         (t) => `<option value="${escapeHtml(t.tenant_slug)}">${escapeHtml(currentLang === "ar" ? t.brand_name_ar : t.brand_name_en)} (${escapeHtml(t.default_currency)})</option>`
-      ).join("");
+      ).join("") || `<option value="">${currentLang === "ar" ? "لا توجد متاجر متاحة" : "No stores available"}</option>`;
       marketplaceTenantFilter.innerHTML =
         `<option value="">${currentLang === "ar" ? "جميع المتاجر" : I18N_EN["marketplace.allTenants"]}</option>` +
         tenantsList.map((t) =>
@@ -2679,7 +2717,7 @@
     function renderStoreDirectory() {
       const directory = document.getElementById("storeDirectoryGrid");
       if (!directory) return;
-      const stores = tenantsList.filter((store) => store.is_active && store.marketplace_opt_in);
+      const stores = tenantsList.filter((store) => store.is_active !== false && store.marketplace_opt_in);
       directory.innerHTML = stores.map((store) => `
         <a class="panel directory-store" href="/store/${encodeURIComponent(store.tenant_slug)}" data-directory-search="${escapeHtml(`${store.brand_name_ar || ""} ${store.brand_name_en || ""} ${store.city || ""} ${store.tagline_ar || ""} ${store.tagline_en || ""}`.toLowerCase())}">
           <div class="row-actions" style="justify-content:space-between;"><strong>${escapeHtml(currentLang === "ar" ? store.brand_name_ar : store.brand_name_en)}</strong><span class="badge">${escapeHtml(store.city || (currentLang === "ar" ? "اليمن" : "Yemen"))}</span></div>
