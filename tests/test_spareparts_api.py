@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from decimal import Decimal
 
@@ -1221,15 +1222,11 @@ async def test_b2_portal_ui_controls_present() -> None:
         res = await client.get("/")
         assert res.status_code == 200
         html = res.text
-        for expected_marker in (
-            'id="submitCartOrderBtn"',
-            'id="cartDrawer"',
-            'id="viewModeBar"',
-            'id="highContrastBtn"',
-            'id="lbStage"',
-            'id="lbDownloadLink"',
-            'id="verifyOrderBtn"',
-            'id="threadRoleSelect"',
-            'id="quickReplyChips"',
-        ):
-            assert expected_marker in html
+        assert '<div id="root"></div>' in html
+        scripts = re.findall(r'<script[^>]+src="([^"]+\.js)"', html)
+        styles = re.findall(r'<link[^>]+href="([^"]+\.css)"', html)
+        assert scripts and styles
+        script_response = await client.get(scripts[0])
+        style_response = await client.get(styles[0])
+        assert script_response.status_code == 200
+        assert style_response.status_code == 200

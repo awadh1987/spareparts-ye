@@ -14,6 +14,7 @@ ENV/
 build/
 dist/
 *.egg-info/
+node_modules/
 
 # Environment & secrets
 .env
@@ -25,6 +26,10 @@ dist/
 Thumbs.db
 *.swp
 *.swo
+
+# The FastAPI service serves this production Vite bundle.
+!frontend/dist/
+!frontend/dist/**
 
 # Runtime data, local DBs, & logs (uncomment data/item-images/ if you don't want image blobs in git)
 data/*.db

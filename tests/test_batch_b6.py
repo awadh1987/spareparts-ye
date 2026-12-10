@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 
 import pytest
@@ -46,15 +47,17 @@ async def test_b6_marketplace_portal_and_order_token_isolation() -> None:
             landing = await client.get("/")
             assert landing.status_code == 200
             assert 'data-surface="landing"' in landing.text
-            assert (
-                'id="marketplaceLaunchCard" class="launch-card" href="/marketplace"' in landing.text
-            )
-            assert "Marketplace for Spare Parts - Yemen Platform" in landing.text
+            assert '<div id="root"></div>' in landing.text
+            script = re.search(r'<script[^>]+src="([^"]+\.js)"', landing.text)
+            assert script
+            bundle = await client.get(script.group(1))
+            assert bundle.status_code == 200
+            assert "Marketplace for Spare Parts - Yemen Platform" in bundle.text
 
             marketplace = await client.get("/marketplace")
             assert marketplace.status_code == 200
             assert 'data-surface="marketplace"' in marketplace.text
-            assert 'id="marketplaceTenantFilter"' in marketplace.text
+            assert '<div id="root"></div>' in marketplace.text
 
             for path in ("/store", "/store/", "/portal", "/portal/"):
                 picker = await client.get(path, follow_redirects=False)
@@ -77,7 +80,7 @@ async def test_b6_marketplace_portal_and_order_token_isolation() -> None:
             assert portal.status_code == 200
             assert 'data-surface="portal"' in portal.text
             assert f'data-initial-tenant="{slug}"' in portal.text
-            assert "بوابة العملاء" in portal.text
+            assert "Store Client Portal" in bundle.text
             missing_portal = await client.get("/portal/not-a-real-store")
             assert missing_portal.status_code == 404
             assert missing_portal.headers["content-type"].startswith("text/html")
