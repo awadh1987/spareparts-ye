@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useCallback } from "react";
 import {
   CreditCard,
   FileQuestion,
@@ -28,6 +29,7 @@ import {
 type PortalTabId = "quick_order" | "rfq" | "orders_messages" | "payment_proof";
 
 export const StoreClientPortalShell: React.FC = () => {
+  const portalWorkflows = useClientPortalWorkflows();
   const {
     state,
     lang,
@@ -223,6 +225,45 @@ export const StoreClientPortalShell: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex flex-col">
+      <section data-testid="spmp-client-portal-live-panel" className="mb-3 rounded border p-3 space-y-2">
+        <div className="text-xs font-medium">B2B Quick-Order &amp; Portal Workflows</div>
+        <textarea
+          value={portalWorkflows.quickOrderRaw}
+          onChange={(e) => portalWorkflows.setQuickOrderRaw(e.target.value)}
+          placeholder="SKU, QTY (e.g. TOY-04465-0K350, 2)"
+          rows={2}
+          className="w-full rounded border p-2 text-xs font-mono"
+        />
+        <button
+          type="button"
+          onClick={() => void portalWorkflows.runQuickOrderPreview()}
+          className="rounded border px-2.5 py-1 text-xs"
+        >
+          Preview Quick Order ({portalWorkflows.parsedQuickLines.length} lines)
+        </button>
+        {portalWorkflows.previewLines.length > 0 && (
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr>
+                <th className="text-left p-1">SKU</th>
+                <th className="text-left p-1">Qty</th>
+                <th className="text-left p-1">Status</th>
+                <th className="text-left p-1">Fitment</th>
+              </tr>
+            </thead>
+            <tbody>
+              {portalWorkflows.previewLines.map((row, idx) => (
+                <tr key={`${row.rawSku}-${idx}`}>
+                  <td className="p-1"><bdi dir="ltr">{row.rawSku}</bdi></td>
+                  <td className="p-1 tabular-nums">{row.qty}</td>
+                  <td className="p-1">{row.status}</td>
+                  <td className="p-1">{row.fitmentClassification ?? "UNVERIFIED"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
       {/* Strict 3-Zone Top Bar Contract for Store Client Portal */}
       <header className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15]">
         <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-8 px-6 py-4">
@@ -1095,3 +1136,143 @@ export const StoreClientPortalShell: React.FC = () => {
     </div>
   );
 };
+
+export interface QuickOrderLineInput {
+  rawSku: string;
+  qty: number;
+}
+
+export function parseQuickOrderLines(rawText: string): QuickOrderLineInput[] {
+  return rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [skuPart, qtyPart] = line.split(/[;,\t]+/).map((s) => s.trim());
+      const parsedQty = Number.parseInt(qtyPart || "1", 10);
+      return {
+        rawSku: skuPart || "",
+        qty: Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+      };
+    })
+    .filter((item) => item.rawSku.length > 0);
+}
+
+export interface QuickOrderPreviewLineResult {
+  rawSku: string;
+  qty: number;
+  status: "RESOLVED" | "UNKNOWN_SKU" | "INSUFFICIENT_STOCK" | "MULTI_STORE_SPLIT";
+  partId?: string;
+  skuCanonical?: string;
+  title?: string;
+  storeId?: string;
+  storeName?: string;
+  unitPrice?: number;
+  currencyCode?: string;
+  tierApplied?: string;
+  fitmentClassification?: "VERIFIED_FIT" | "CONDITIONAL_FIT" | "UNVERIFIED";
+}
+
+export async function previewQuickOrderBatch(
+  rawText: string,
+  vehicle: { make?: string; model?: string; year?: number; engine_spec?: string; chassis_code?: string } | null,
+  token?: string | null,
+): Promise<{ lines: QuickOrderPreviewLineResult[] }> {
+  const parsed = parseQuickOrderLines(rawText);
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/v1/quick-order/preview", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      lines: parsed.map((l) => ({
+        sku: l.rawSku,
+        qty: l.qty,
+        ...(vehicle ?? {}),
+      })),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Quick-order preview failed (${res.status})`);
+  }
+  return (await res.json()) as { lines: QuickOrderPreviewLineResult[] };
+}
+
+export async function fetchBuyerVehicles(token?: string | null) {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/v1/me/vehicles", { headers });
+  if (!res.ok) return [];
+  return res.json();
+}
+
+export async function fetchBuyerOrders(cursor?: string | null, token?: string | null) {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const params = new URLSearchParams({ buyer: "me", limit: "25" });
+  if (cursor) params.set("cursor", cursor);
+  const res = await fetch(`/api/v1/orders?${params.toString()}`, { headers });
+  if (!res.ok) return { items: [], nextCursor: null };
+  return res.json();
+}
+
+export async function createSubOrderRma(
+  subOrderId: string,
+  idempotencyKey: string,
+  payload: Record<string, unknown>,
+  token?: string | null,
+) {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Idempotency-Key": idempotencyKey,
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`/api/v1/sub-orders/${encodeURIComponent(subOrderId)}/rmas`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`RMA request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+
+export function useClientPortalWorkflows(token?: string | null) {
+  const [quickOrderRaw, setQuickOrderRaw] = useState("");
+  const [previewLines, setPreviewLines] = useState<QuickOrderPreviewLineResult[]>([]);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const runQuickOrderPreview = useCallback(
+    async (
+      vehicle?: { make?: string; model?: string; year?: number; engine_spec?: string; chassis_code?: string } | null,
+    ) => {
+      setPreviewing(true);
+      setPreviewError(null);
+      try {
+        const res = await previewQuickOrderBatch(quickOrderRaw, vehicle ?? null, token);
+        setPreviewLines(res.lines ?? []);
+      } catch (err) {
+        setPreviewError(err instanceof Error ? err.message : "Failed to preview quick order");
+      } finally {
+        setPreviewing(false);
+      }
+    },
+    [quickOrderRaw, token],
+  );
+
+  return {
+    quickOrderRaw,
+    setQuickOrderRaw,
+    parsedQuickLines: parseQuickOrderLines(quickOrderRaw),
+    previewLines,
+    previewing,
+    previewError,
+    runQuickOrderPreview,
+    fetchBuyerVehicles,
+    fetchBuyerOrders,
+    createSubOrderRma,
+  };
+}

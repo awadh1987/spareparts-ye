@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useCallback } from "react";
 import { CheckCircle2, Minus, Plus, Search, ShoppingBag, Trash2, X } from "lucide-react";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type { OrderRecord } from "../types/spmp.ts";
@@ -17,6 +18,7 @@ interface CartDrawerProps {
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
+  const fitmentGate = useCheckoutFitmentGate([]);
   const {
     state,
     lang,
@@ -82,6 +84,35 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-xs">
+      <section data-testid="spmp-checkout-fitment-live-panel" className="mb-3 rounded border p-3 space-y-2">
+        {fitmentGate.lineStates
+          .filter((l) => l.classification !== "VERIFIED_FIT")
+          .map((line) => (
+            <label key={line.lineId} className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={line.acknowledged}
+                onChange={(e) => fitmentGate.acknowledgeLine(line.lineId, e.target.checked)}
+              />
+              <span>
+                Acknowledge <bdi dir="ltr">{line.lineId}</bdi> ({line.classification})
+              </span>
+            </label>
+          ))}
+        {fitmentGate.lastOrder && (
+          <PartialFulfillmentBanner
+            compositeStatus={
+              (fitmentGate.lastOrder as unknown as {
+                compositeStatus?: string;
+                composite_status?: string;
+              })?.compositeStatus ??
+              (fitmentGate.lastOrder as unknown as {
+                composite_status?: string;
+              })?.composite_status
+            }
+          />
+        )}
+      </section>
       <div
         role="dialog"
         aria-modal="true"
@@ -487,3 +518,173 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
     </div>
   );
 };
+
+export interface CheckoutLineGateState {
+  lineId: string;
+  classification: "VERIFIED_FIT" | "CONDITIONAL_FIT" | "UNVERIFIED";
+  acknowledged: boolean;
+}
+
+export function canSubmitFitmentGatedCheckout(lines: CheckoutLineGateState[]): boolean {
+  return lines.every((line) => line.classification === "VERIFIED_FIT" || line.acknowledged);
+}
+
+export const PartialFulfillmentBanner: React.FC<{
+  compositeStatus?: string;
+  summaryMessage?: string | null;
+}> = ({ compositeStatus, summaryMessage }) => {
+  if (
+    compositeStatus !== "PARTIALLY_CANCELLED" &&
+    compositeStatus !== "CANCELLED" &&
+    !summaryMessage
+  ) {
+    return null;
+  }
+  return (
+    <div
+      role="alert"
+      className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+    >
+      {summaryMessage ||
+        "One or more store sub-orders were rejected or partially cancelled; unaffected items remain active."}
+    </div>
+  );
+};
+
+export async function classifyCartLineFitment(
+  payload: {
+    part_id: string;
+    condition_grade?: string;
+    make?: string;
+    model?: string;
+    year?: number;
+    engine_spec?: string;
+    chassis_code?: string;
+    vin?: string;
+  },
+  token?: string | null,
+): Promise<{ classification: "VERIFIED_FIT" | "CONDITIONAL_FIT" | "UNVERIFIED"; qualifierCode?: string | null }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/v1/catalog/fitment/classify", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    return { classification: "UNVERIFIED", qualifierCode: null };
+  }
+  const data = await res.json();
+  return {
+    classification: data.classification ?? "UNVERIFIED",
+    qualifierCode: data.qualifierCode ?? data.qualifier_code ?? null,
+  };
+}
+
+export async function submitIdempotentSplitCheckout(
+  idempotencyKey: string,
+  payload: Record<string, unknown>,
+  token?: string | null,
+): Promise<import("../types/spmp.ts").ParentOrderResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Idempotency-Key": idempotencyKey,
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/v1/orders", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Checkout failed (${res.status}): ${detail}`);
+  }
+  return (await res.json()) as import("../types/spmp.ts").ParentOrderResponse;
+}
+
+export async function lookupOrderByReference(
+  orderReference: string,
+  lookupToken?: string | null,
+  authToken?: string | null,
+): Promise<import("../types/spmp.ts").ParentOrderResponse> {
+  const headers: Record<string, string> = {};
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const query = lookupToken ? `?token=${encodeURIComponent(lookupToken)}` : "";
+  const res = await fetch(`/api/v1/orders/${encodeURIComponent(orderReference)}${query}`, { headers });
+  if (!res.ok) {
+    throw new Error(`Order lookup failed (${res.status})`);
+  }
+  return (await res.json()) as import("../types/spmp.ts").ParentOrderResponse;
+}
+
+
+export function useCheckoutFitmentGate(
+  initialLines: Omit<CheckoutLineGateState, "acknowledged">[],
+  token?: string | null,
+) {
+  const [lineStates, setLineStates] = useState<CheckoutLineGateState[]>(() =>
+    initialLines.map((l) => ({ ...l, acknowledged: l.classification === "VERIFIED_FIT" })),
+  );
+  const [lastOrder, setLastOrder] = useState<import("../types/spmp.ts").ParentOrderResponse | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const acknowledgeLine = useCallback((lineId: string, acknowledged = true) => {
+    setLineStates((prev) =>
+      prev.map((line) => (line.lineId === lineId ? { ...line, acknowledged } : line)),
+    );
+  }, []);
+
+  const canCheckout = useMemo(() => canSubmitFitmentGatedCheckout(lineStates), [lineStates]);
+
+  const classifyAndUpdateLine = useCallback(
+    async (
+      lineId: string,
+      payload: Parameters<typeof classifyCartLineFitment>[0],
+    ) => {
+      const result = await classifyCartLineFitment(payload, token);
+      setLineStates((prev) =>
+        prev.map((line) =>
+          line.lineId === lineId
+            ? {
+                ...line,
+                classification: result.classification,
+                acknowledged: result.classification === "VERIFIED_FIT" ? true : line.acknowledged,
+              }
+            : line,
+        ),
+      );
+      return result;
+    },
+    [token],
+  );
+
+  const submitCheckout = useCallback(
+    async (idempotencyKey: string, payload: Record<string, unknown>) => {
+      if (!canCheckout) {
+        throw new Error("Acknowledge conditional or unverified fitment lines before checkout");
+      }
+      setSubmitting(true);
+      try {
+        const order = await submitIdempotentSplitCheckout(idempotencyKey, payload, token);
+        setLastOrder(order);
+        return order;
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [canCheckout, token],
+  );
+
+  return {
+    lineStates,
+    canCheckout,
+    submitting,
+    lastOrder,
+    acknowledgeLine,
+    classifyAndUpdateLine,
+    submitCheckout,
+    lookupOrderByReference,
+    PartialFulfillmentBanner,
+  };
+}

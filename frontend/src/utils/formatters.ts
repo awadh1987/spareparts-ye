@@ -424,3 +424,35 @@ export function canStaffRole(roleId: StaffRoleId, perm: RbacPermissionKey): bool
   const found = STAFF_ROLES.find((r) => r.id === roleId);
   return found ? Boolean(found.permissions[perm]) : false;
 }
+
+// --- Hardened Bidi & Multi-Currency Helpers (Doc 02 / Doc 04 / Doc 05) ---
+export function formatBidiCode(code: string | null | undefined): string {
+  if (!code) return "";
+  return `\u2066${code.trim()}\u2069`; // LRI ... PDI bidi isolation for SKUs/references/VINs inside RTL text
+}
+
+export function getBidiCodeProps(code: string | null | undefined) {
+  return {
+    dir: "ltr" as const,
+    className: "font-mono tabular-nums inline-block [unicode-bidi:isolate]",
+    children: code ?? "",
+  };
+}
+
+export function formatCurrencyAmount(
+  amount: number,
+  currencyCode: string,
+  locale: Language = "ar",
+  options?: { isIndicative?: boolean; fxRateToBase?: number },
+): string {
+  const numLocale = locale === "ar" ? "ar-YE-u-nu-latn" : "en-US";
+  const formatted = new Intl.NumberFormat(numLocale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+  const baseLabel = `${formatted} ${currencyCode}`;
+  if (options?.isIndicative) {
+    return locale === "ar" ? `≈ ${baseLabel} (تقديري)` : `≈ ${baseLabel} (Indicative)`;
+  }
+  return baseLabel;
+}

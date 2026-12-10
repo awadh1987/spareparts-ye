@@ -443,3 +443,112 @@ export interface CartItem {
   storeSlug: string;
   quantity: number;
 }
+
+// --- Canonical Hardened Contract Types (Doc 02 / Doc 03 §5) ---
+export type SubOrderStatus =
+  | "AWAITING_STORE"
+  | "STORE_REJECTED"
+  | "PACKING_READY"
+  | "PARTIALLY_DISPATCHED"
+  | "IN_DISPATCH"
+  | "DELIVERED"
+  | "RETURNED_DISPUTED"
+  | "PARTIALLY_CANCELLED"
+  | "CANCELLED_REFUNDED"
+  | "SETTLED";
+
+export type ParentOrderCompositeStatus =
+  | "PENDING_PAYMENT"
+  | "PROCESSING"
+  | "PARTIALLY_DISPATCHED"
+  | "COMPLETED"
+  | "PARTIALLY_CANCELLED"
+  | "CANCELLED";
+
+export type SyncStateStatus = "synced" | "syncing" | "offline_readonly" | "locked";
+
+export interface WorkspaceSyncState {
+  transport: "polling" | "sse";
+  status: SyncStateStatus;
+  outboxPendingCount: number;
+  lastSyncedAt: string | null;
+}
+
+export type StorePermission =
+  | "catalog:read"
+  | "catalog:write"
+  | "procurement:read"
+  | "procurement:write"
+  | "procurement:receive"
+  | "dispatch:read"
+  | "dispatch:ship"
+  | "dispatch:override"
+  | "treasury:read"
+  | "treasury:post"
+  | "rbac:manage"
+  | "backup:manage";
+
+export type LockKind = "PERMISSION" | "STORE_LOCKED" | "FISCAL_PERIOD";
+
+export type ActionLockState =
+  | { locked: false }
+  | {
+      locked: true;
+      kind: LockKind;
+      reason: string;
+      requiredAction: string;
+    };
+
+export interface StoreWorkspaceContext {
+  storeId: string;
+  storeSlug: string;
+  storeName: string;
+  baseCurrencyCode: string;
+  schemaVersion: string;
+  supportedCapabilities: string[];
+  permissions: StorePermission[];
+  isWriteLocked: boolean;
+  lockReason?: string | null;
+  lockedAt?: string | null;
+  lockedBy?: string | null;
+  activePeriodCode: string;
+  closedPeriodCodes: string[];
+  syncState: WorkspaceSyncState;
+}
+
+export interface AdminStoreFleetItem {
+  storeId: string;
+  slug: string;
+  displayName: string;
+  dbName: string;
+  dbHost: string;
+  provisioningState: "PROVISIONING" | "MIGRATING" | "READY" | "FAILED";
+  status: "PENDING" | "ACTIVE" | "READ_ONLY" | "SUSPENDED";
+  schemaVersion: string;
+  currencyCode: string;
+}
+
+export interface SubOrderRoutingSummary {
+  subOrderId: string;
+  storeId: string;
+  storeName: string;
+  status: SubOrderStatus;
+  trackingCode: string | null;
+  currencyCode: string;
+  subtotal: number;
+  deliveryFee: number;
+  refundedAmount: number;
+}
+
+export interface ParentOrderResponse {
+  parentOrderId: string;
+  orderReference: string;
+  compositeStatus: ParentOrderCompositeStatus;
+  paymentStatus: string;
+  currencyCode: string;
+  baseCurrencyCode: string;
+  fxRateToBase: number;
+  fxRateCapturedAt: string;
+  grandTotal: number;
+  subOrders: SubOrderRoutingSummary[];
+}

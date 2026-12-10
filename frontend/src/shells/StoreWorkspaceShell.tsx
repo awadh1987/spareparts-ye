@@ -1,4 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { evaluateActionLock } from "../components/workspace/RbacLockBadge.tsx";
+import type { StorePermission, StoreWorkspaceContext } from "../types/spmp.ts";
+import { useCallback } from "react";
 import {
   ArrowLeftRight,
   Bell,
@@ -78,6 +81,7 @@ interface NavGroup {
 }
 
 export const StoreWorkspaceShell: React.FC = () => {
+  const workspaceSession = useStoreWorkspaceSession(undefined);
   const {
     state,
     lang,
@@ -619,6 +623,9 @@ export const StoreWorkspaceShell: React.FC = () => {
 
   return (
     <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex">
+      <div data-testid="spmp-workspace-live-panel" className="mb-3 space-y-2">
+        <RbacReadOnlyBanner lockState={workspaceSession.getActionGate()} />
+      </div>
       {/* Collapsible Grouped trading-ye ERP Sidebar */}
       <aside
         className={`no-print border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] flex flex-col justify-between shrink-0 transition-all duration-150 ${
@@ -2680,3 +2687,97 @@ export const StoreWorkspaceShell: React.FC = () => {
     </div>
   );
 };
+
+export function isWorkspaceCapabilityEnabled(
+  supportedCapabilities: string[] | undefined,
+  capability: string,
+): boolean {
+  if (!supportedCapabilities || supportedCapabilities.length === 0) return true;
+  return supportedCapabilities.includes(capability);
+}
+
+export async function handleWorkspaceMutationResponse(
+  res: Response,
+  refreshWorkspaceContext: () => Promise<void> | void,
+): Promise<boolean> {
+  if (res.status === 403 || res.status === 409) {
+    await refreshWorkspaceContext();
+    return false;
+  }
+  return res.ok;
+}
+
+export async function fetchStoreWorkspaceContext(
+  storeId: string,
+  token?: string | null,
+): Promise<import("../types/spmp.ts").StoreWorkspaceContext | null> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return null;
+  }
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`/api/v1/stores/${encodeURIComponent(storeId)}/workspace/context`, { headers });
+  if (!res.ok) return null;
+  return (await res.json()) as import("../types/spmp.ts").StoreWorkspaceContext;
+}
+
+
+export function useStoreWorkspaceSession(storeId: string | null | undefined, token?: string | null) {
+  const [context, setContext] = useState<StoreWorkspaceContext | null>(null);
+  const [loadingContext, setLoadingContext] = useState(false);
+
+  const refreshContext = useCallback(async () => {
+    if (!storeId) return;
+    setLoadingContext(true);
+    try {
+      const next = await fetchStoreWorkspaceContext(storeId, token);
+      if (next) setContext(next);
+    } finally {
+      setLoadingContext(false);
+    }
+  }, [storeId, token]);
+
+  useEffect(() => {
+    void refreshContext();
+  }, [refreshContext]);
+
+  const isOfflineReadOnly =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    context?.syncState?.status === "offline_readonly";
+
+  const getActionGate = useCallback(
+    (requiredPermission?: StorePermission, periodCode?: string) => {
+      if (isOfflineReadOnly) {
+        return {
+          locked: true as const,
+          kind: "STORE_LOCKED" as const,
+          reason: "Workspace is in offline_readonly mode",
+          requiredAction: "Reconnect to refresh live store state",
+        };
+      }
+      return evaluateActionLock(context, requiredPermission, periodCode);
+    },
+    [context, isOfflineReadOnly],
+  );
+
+  const canUseCapability = useCallback(
+    (capability: string) => isWorkspaceCapabilityEnabled(context?.supportedCapabilities, capability),
+    [context],
+  );
+
+  const submitGuardedMutation = useCallback(
+    async (res: Response) => handleWorkspaceMutationResponse(res, refreshContext),
+    [refreshContext],
+  );
+
+  return {
+    context,
+    loadingContext,
+    isOfflineReadOnly,
+    refreshContext,
+    getActionGate,
+    canUseCapability,
+    submitGuardedMutation,
+    RbacReadOnlyBanner,
+  };
+}
