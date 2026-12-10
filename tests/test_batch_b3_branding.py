@@ -132,6 +132,10 @@ async def test_b5_surface_routes_and_host_resolution() -> None:
             landing = await client.get("/")
             assert landing.status_code == 200
             assert 'data-surface="landing"' in landing.text
+            assert 'body:not([data-surface="workspace"]) #workspaceSidebar' in landing.text
+            assert (
+                'body[data-surface="landing"] #sec-landing { padding-top: 32px; }' in landing.text
+            )
 
             storefront = await client.get(f"/store/{slug}")
             assert storefront.status_code == 200
@@ -140,6 +144,7 @@ async def test_b5_surface_routes_and_host_resolution() -> None:
             workspace = await client.get("/app")
             assert workspace.status_code == 200
             assert 'data-surface="workspace"' in workspace.text
+            assert 'body[data-surface="workspace"] #workspaceShell' in workspace.text
 
             tenant_workspace = await client.get(f"/app/{slug}")
             assert tenant_workspace.status_code == 200
