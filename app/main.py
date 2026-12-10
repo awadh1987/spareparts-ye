@@ -754,11 +754,11 @@ async def list_parts(
               OR p.oem_part_number ILIKE :pattern
               OR (
                 :normalized_pattern <> ''
-                AND regexp_replace(lower(p.sku), '[[:space:].-]', '', 'g') LIKE :normalized_pattern
+                AND regexp_replace(lower(p.sku), '[^[:alnum:]]', '', 'g') LIKE :normalized_pattern
               )
               OR (
                 :normalized_pattern <> ''
-                AND regexp_replace(lower(p.oem_part_number), '[[:space:].-]', '', 'g') LIKE :normalized_pattern
+                AND regexp_replace(lower(p.oem_part_number), '[^[:alnum:]]', '', 'g') LIKE :normalized_pattern
               )
               OR COALESCE(p.brand, '') ILIKE :pattern
               OR p.name ILIKE :pattern
@@ -768,7 +768,7 @@ async def list_parts(
                     cr.reference_number ILIKE :pattern
                     OR (
                       :normalized_pattern <> ''
-                      AND regexp_replace(lower(cr.reference_number), '[[:space:].-]', '', 'g') LIKE :normalized_pattern
+                      AND regexp_replace(lower(cr.reference_number), '[^[:alnum:]]', '', 'g') LIKE :normalized_pattern
                     )
                   )
               )
@@ -780,11 +780,7 @@ async def list_parts(
           )
         """
         params["pattern"] = f"%{q.strip()}%"
-        normalized_query = "".join(
-            character
-            for character in q.lower()
-            if not character.isspace() and character not in ".-"
-        )
+        normalized_query = "".join(character for character in q.lower() if character.isalnum())
         params["normalized_pattern"] = f"%{normalized_query}%"
 
     sql += """

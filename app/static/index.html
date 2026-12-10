@@ -2,13 +2,13 @@
 <html lang="ar" dir="rtl" data-surface="landing">
 <head>
   <meta charset="utf-8" />
-  <meta name="description" content="SPMP Yemen — Spare Parts Marketplace Platform: multi-tenant spare parts ERP, governed inventory, tenant storefronts, and buyer portal." />
+  <meta name="description" content="SPMP Yemen — Spare Parts Marketplace Platform: multi-store spare parts ERP, governed inventory, independent storefronts, and buyer portal." />
   <link rel="canonical" href="https://spareparts-ye.online/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SPMP Yemen" />
   <meta property="og:url" content="https://spareparts-ye.online/" />
   <meta property="og:title" content="SPMP Yemen — Spare Parts Marketplace Platform" />
-  <meta property="og:description" content="منصة SPMP لإدارة قطع الغيار والمخزون والموافقات ومتاجر المستأجرين وبوابة العملاء." />
+  <meta property="og:description" content="منصة SPMP لإدارة قطع الغيار والمخزون والموافقات والمتاجر وبوابة العملاء." />
   <meta property="og:image" content="https://spareparts-ye.online/static/logo.png?v=7" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="256" />
@@ -442,6 +442,45 @@
     .launch-card strong { max-width: 26ch; font-size: 1.15rem; line-height: 1.5; }
     .launch-card:hover { transform: translateY(-2px); border-color: var(--accent-hover); }
     .launch-arrow { position: absolute; inset-inline-end: 18px; bottom: 12px; color: var(--accent); font-size: 1.2rem; }
+    .marketplace-directory { margin: 0 0 18px; }
+    .store-directory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .directory-store { min-height: 150px; color: var(--text); text-decoration: none; }
+    .directory-store:hover { border-color: var(--accent); transform: translateY(-2px); }
+    body:not([data-surface="marketplace"]) #marketplaceStoreDirectory { display: none !important; }
+    #workspaceShell { display: block; }
+    body[data-surface="workspace"] #workspaceShell { display: grid; grid-template-columns: 245px minmax(0, 1fr); gap: 16px; max-width: 1540px; margin: 0 auto; padding: 14px 18px; }
+    .workspace-sidebar { position: sticky; top: 12px; align-self: start; max-height: calc(100vh - 24px); overflow: auto; }
+    .workspace-sidebar details { border-bottom: 1px solid var(--border); padding: 8px 0; }
+    .workspace-sidebar summary { cursor: pointer; font-weight: 750; padding: 5px 2px; }
+    .workspace-sidebar button { width: 100%; text-align: start; margin-top: 5px; }
+    .workspace-sidebar .module-link[aria-current="page"] { border-color: var(--accent); background: var(--badge); }
+    .workspace-main { min-width: 0; }
+    .workspace-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 12px; }
+    .workspace-sidebar-toggle { display: inline-flex; }
+    .workspace-shell.sidebar-collapsed { grid-template-columns: 52px minmax(0, 1fr) !important; }
+    .workspace-shell.sidebar-collapsed .workspace-sidebar { padding: 8px; }
+    .workspace-shell.sidebar-collapsed .workspace-nav-groups,
+    .workspace-shell.sidebar-collapsed .workspace-heading strong { display: none !important; }
+    body[data-surface="workspace"] .nav-tabs { display: none; }
+    body[data-surface="workspace"] .workspace-shell { display: grid; }
+    body[data-surface="workspace"] #workspaceSidebar,
+    body[data-surface="workspace"] #workspacePageTitle,
+    body[data-surface="workspace"] #workspaceShell .workspace-heading { display: none; }
+    body[data-surface="workspace"][data-authenticated="true"] #workspaceSidebar,
+    body[data-surface="workspace"][data-authenticated="true"] #workspaceShell .workspace-heading { display: flex; }
+    body[data-surface="workspace"][data-authenticated="true"] #workspacePageTitle { display: block; }
+    body[data-surface="marketplace"] #portalSurfaceHeading { display: none; }
+    body[data-surface="workspace"] #sec-portal .panel,
+    body[data-surface="workspace"] #sec-items_admin > .admin-grid > .panel { scroll-margin-top: 16px; }
+    body[data-surface="admin"] .nav-tabs { display: none; }
+    body[data-surface="admin"] .admin-shell-heading { display: flex; }
+    .admin-shell-heading { display: none; max-width: 1400px; margin: 18px auto 0; padding: 0 22px; align-items: center; justify-content: space-between; }
+    @media (max-width: 850px) {
+      body[data-surface="workspace"] .workspace-shell { grid-template-columns: 1fr; }
+      .workspace-sidebar { position: static; max-height: none; }
+      .workspace-sidebar.collapsed .workspace-nav-groups { display: none; }
+      body[data-surface="workspace"] #workspaceShell.sidebar-collapsed { grid-template-columns: 1fr !important; }
+    }
     .landing-pricing { margin: 0 0 18px; }
     .landing-pricing .tier-card button { display: none; }
     .portal-heading { margin-bottom: 12px; }
@@ -450,32 +489,39 @@
       color: var(--muted); background: linear-gradient(145deg, var(--surface-2), var(--surface));
     }
     .image-placeholder svg { width: 54px; height: 54px; opacity: 0.72; }
+    .interchange-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .code-tag {
+      padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--badge); color: var(--text); font-size: 0.78rem;
+    }
 
-    body[data-surface="landing"] .ticker-bar,
-    body[data-surface="storefront"] .ticker-bar,
-    body[data-surface="workspace"] .ticker-bar,
-    body[data-surface="admin"] .ticker-bar,
-    body[data-surface="marketplace"] .ticker-bar,
-    body[data-surface="portal"] .ticker-bar { display: none; }
-    body[data-surface="landing"] #tenantSelect,
-    body[data-surface="landing"] #headerCartBtn,
-    body[data-surface="landing"] #openCreatePartBtn,
-    body[data-surface="storefront"] #tenantSelect,
-    body[data-surface="storefront"] #openCreatePartBtn,
-    body[data-surface="workspace"] #headerCartBtn,
-    body[data-surface="admin"] #tenantSelect,
-    body[data-surface="admin"] #headerCartBtn,
-    body[data-surface="admin"] #openCreatePartBtn { display: none; }
-    body[data-surface="landing"] #highContrastBtn,
-    body[data-surface="storefront"] #highContrastBtn { display: none; }
+    body[data-surface] .ticker-bar { display: none; }
+    #openCreatePartBtn,
+    #headerCartBtn,
+    #workspaceTenantControls,
+    #publicNavLinks,
+    #adminNavLinks,
+    #storefrontNavLinks,
+    #portalNavLinks,
+    #workspaceNavLinks { display: none; }
     body[data-surface="landing"] #sec-storefront,
     body[data-surface="landing"] #sec-items_admin,
     body[data-surface="landing"] #sec-tenants_admin,
     body[data-surface="landing"] #sec-platform_admin,
+    body[data-surface="marketplace"] #sec-landing,
+    body[data-surface="marketplace"] #sec-storefront,
+    body[data-surface="marketplace"] #sec-items_admin,
+    body[data-surface="marketplace"] #sec-tenants_admin,
+    body[data-surface="marketplace"] #sec-platform_admin,
     body[data-surface="storefront"] #sec-landing,
     body[data-surface="storefront"] #sec-items_admin,
     body[data-surface="storefront"] #sec-tenants_admin,
     body[data-surface="storefront"] #sec-platform_admin,
+    body[data-surface="portal"] #sec-landing,
+    body[data-surface="portal"] #sec-storefront,
+    body[data-surface="portal"] #sec-items_admin,
+    body[data-surface="portal"] #sec-tenants_admin,
+    body[data-surface="portal"] #sec-platform_admin,
     body[data-surface="workspace"] #sec-landing,
     body[data-surface="workspace"] #sec-storefront,
     body[data-surface="workspace"] #sec-platform_admin,
@@ -483,38 +529,13 @@
     body[data-surface="admin"] #sec-storefront,
     body[data-surface="admin"] #sec-portal,
     body[data-surface="admin"] #sec-items_admin { display: none !important; }
-    body[data-surface="marketplace"] #sec-landing,
-    body[data-surface="marketplace"] #sec-storefront,
-    body[data-surface="marketplace"] #sec-items_admin,
-    body[data-surface="marketplace"] #sec-tenants_admin,
-    body[data-surface="marketplace"] #sec-platform_admin,
-    body[data-surface="portal"] #sec-landing,
-    body[data-surface="portal"] #sec-storefront,
-    body[data-surface="portal"] #sec-items_admin,
-    body[data-surface="portal"] #sec-tenants_admin,
-    body[data-surface="portal"] #sec-platform_admin { display: none !important; }
     body[data-surface="landing"] #legacyLandingHero,
     body[data-surface="landing"] #legacyLandingCatalog,
     body[data-surface="landing"] #legacyLandingTenants { display: none !important; }
     body[data-surface="landing"] #ordersManagementPanel,
     body[data-surface="storefront"] #ordersManagementPanel,
     body[data-surface="landing"] #staffKeyPanel,
-    body[data-surface="storefront"] #staffKeyPanel,
-    body[data-surface="landing"] #workspaceTenantControls,
-    body[data-surface="storefront"] #workspaceTenantControls,
-    body[data-surface="landing"] #workspaceNavLinks,
-    body[data-surface="storefront"] #workspaceNavLinks,
-    body[data-surface="workspace"] #publicNavLinks,
-    body[data-surface="admin"] #publicNavLinks,
-    body[data-surface="marketplace"] #workspaceTenantControls,
-    body[data-surface="marketplace"] #storefrontNavLinks,
-    body[data-surface="marketplace"] #workspaceNavLinks,
-    body[data-surface="marketplace"] #adminNavLinks,
-    body[data-surface="portal"] #workspaceTenantControls,
-    body[data-surface="portal"] #publicNavLinks,
-    body[data-surface="portal"] #storefrontNavLinks,
-    body[data-surface="portal"] #workspaceNavLinks,
-    body[data-surface="portal"] #adminNavLinks { display: none !important; }
+    body[data-surface="storefront"] #staffKeyPanel { display: none !important; }
     body[data-surface="landing"] #sec-portal #portalCartPanel,
     body[data-surface="landing"] #sec-portal #publicVerifyPanel,
     body[data-surface="workspace"] #sec-portal #portalCartPanel,
@@ -533,30 +554,16 @@
     body[data-surface="landing"] #sec-portal .portal-grid,
     body[data-surface="storefront"] #sec-portal .portal-grid,
     body[data-surface="workspace"] #sec-portal .portal-grid { grid-template-columns: 1fr; }
-    body[data-surface="landing"] #storefrontNavLinks,
-    body[data-surface="landing"] #workspaceNavLinks,
-    body[data-surface="landing"] #adminNavLinks,
-    body[data-surface="landing"] #workspaceTenantControls,
-    body[data-surface="storefront"] #publicNavLinks,
-    body[data-surface="storefront"] #workspaceNavLinks,
-    body[data-surface="storefront"] #adminNavLinks,
-    body[data-surface="marketplace"] #storefrontNavLinks,
-    body[data-surface="marketplace"] #portalNavLinks,
-    body[data-surface="portal"] #storefrontNavLinks,
-    body[data-surface="portal"] #portalNavLinks,
-    body[data-surface="storefront"] #workspaceTenantControls,
-    body[data-surface="workspace"] #publicNavLinks,
-    body[data-surface="workspace"] #storefrontNavLinks,
-    body[data-surface="workspace"] #adminNavLinks,
-    body[data-surface="admin"] #publicNavLinks,
-    body[data-surface="admin"] #storefrontNavLinks,
-    body[data-surface="admin"] #workspaceNavLinks { display: none !important; }
-    body[data-surface="admin"] #adminNavLinks { display: flex; }
     body[data-surface="landing"] #publicNavLinks,
-    body[data-surface="storefront"] #storefrontNavLinks,
-    body[data-surface="workspace"] #workspaceNavLinks { display: flex; }
-    body[data-surface="marketplace"] #publicNavLinks,
+    body[data-surface="marketplace"] #publicNavLinks { display: flex; }
+    body[data-surface="marketplace"] #publicNavLinks a[href="/marketplace"] { display: none; }
+    body[data-surface="storefront"] #storefrontNavLinks { display: flex; }
     body[data-surface="portal"] #portalNavLinks { display: flex; }
+    body[data-surface="workspace"][data-authenticated="true"] #workspaceTenantControls,
+    body[data-surface="workspace"][data-authenticated="true"] #workspaceNavLinks,
+    body[data-surface="workspace"][data-authenticated="true"] #openCreatePartBtn { display: flex; }
+    body[data-surface="admin"] #adminNavLinks { display: flex; }
+    body[data-surface="storefront"] #headerCartBtn { display: inline-flex; }
     body[data-surface="workspace"] #sec-portal .sidebar > .panel:not(#ordersManagementPanel),
     body[data-surface="workspace"] #marketplaceToggleLabel,
     body[data-surface="workspace"] #sec-tenants_admin .tenant-create-panel,
@@ -585,21 +592,16 @@
     body[data-surface="landing"] #sec-landing .feature-card:nth-child(n+3) { display: none; }
     body[data-surface="landing"] #landingTenantsList .row-actions a { display: inline-flex; }
     body[data-surface="admin"] #sec-plans .admin-grid > .panel:first-child { display: none; }
-    body[data-surface="landing"] .nav-tabs [data-section="items_admin"],
-    body[data-surface="landing"] .nav-tabs [data-section="tenants_admin"],
-    body[data-surface="landing"] .nav-tabs [data-section="platform_admin"],
-    body[data-surface="storefront"] .nav-tabs [data-section="items_admin"],
-    body[data-surface="storefront"] .nav-tabs [data-section="tenants_admin"],
-    body[data-surface="storefront"] .nav-tabs [data-section="platform_admin"],
-    body[data-surface="workspace"] .nav-tabs [data-section="landing"],
-    body[data-surface="workspace"] .nav-tabs [data-section="storefront"],
-    body[data-surface="workspace"] .nav-tabs [data-section="platform_admin"],
-    body[data-surface="admin"] .nav-tabs [data-section="landing"],
-    body[data-surface="admin"] .nav-tabs [data-section="storefront"],
-    body[data-surface="admin"] .nav-tabs [data-section="portal"],
-    body[data-surface="admin"] .nav-tabs [data-section="items_admin"],
+    body[data-surface="landing"] .nav-tabs,
     body[data-surface="marketplace"] .nav-tabs,
-    body[data-surface="portal"] .nav-tabs { display: none; }
+    body[data-surface="storefront"] .nav-tabs,
+    body[data-surface="portal"] .nav-tabs { display: none !important; }
+    body[data-surface="landing"] #highContrastBtn,
+    body[data-surface="marketplace"] #highContrastBtn,
+    body[data-surface="storefront"] #highContrastBtn,
+    body[data-surface="portal"] #highContrastBtn { display: none; }
+    #themeSelect { width: 150px; max-width: 32vw; font-size: 0.78rem; }
+    .controls { gap: 6px; }
 
     footer.site-footer {
       margin-top: 28px; padding: 18px 22px; background: var(--surface);
@@ -667,7 +669,7 @@
         <span aria-hidden="true">♢</span> <span id="notificationUnreadCount" class="notification-count">0</span>
       </button>
       <div id="workspaceTenantControls" class="surface-links">
-        <select id="tenantSelect" aria-label="المتجر المستأجر"></select>
+        <select id="tenantSelect" aria-label="المتجر"></select>
         <a id="publicStoreLink" href="/store/" data-i18n="surface.workspace.storefront">عرض واجهة المتجر ↗</a>
       </div>
       <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()"><span data-i18n="header.cart">🛒 السلة</span> (<span id="headerCartCount">0</span>)</button>
@@ -696,20 +698,15 @@
         <a href="/" data-i18n="surface.marketplace.home">العودة للمنصة</a>
       </div>
       <div id="adminNavLinks" class="surface-links">
-        <a href="/app" data-i18n="surface.workspace.link">مساحة عمل المستأجر</a>
+        <a href="/app" data-i18n="surface.workspace.link">مساحة عمل المتجر</a>
         <a href="/marketplace" data-i18n="surface.marketplace.open">Marketplace</a>
         <a href="/" data-i18n="surface.marketplace.home">العودة للمنصة</a>
       </div>
       <button id="highContrastBtn" type="button" aria-pressed="false" title="تبديل وضع التباين العالي" data-i18n="header.contrast">◐ تباين عالٍ</button>
       <button id="modeQuickBtn" type="button" title="تبديل الوضع النهاري / الليلي">☀ / 🌙</button>
       <select id="themeSelect" aria-label="السمة اللونية">
-        <option value="trading_emerald">الزمردي الداكن (Trading Emerald)</option>
-        <option value="light">الوضع النهاري الفاتح (Light)</option>
-        <option value="light_crisp">النهاري الناصع (Light Crisp)</option>
-        <option value="dark">الوضع الليلي الداكن (Dark)</option>
-        <option value="slate_dark">أزرق أردوازي داكن (Slate Dark)</option>
-        <option value="warm_sand">رملي دافئ (Warm Sand)</option>
-        <option value="royal">الملكي البنفسجي (Royal)</option>
+        <option value="light_crisp">الزمردي الفاتح (Trading Emerald Light)</option>
+        <option value="trading_emerald">الزمردي الداكن (Trading Emerald Dark)</option>
       </select>
       <button id="langBtn" type="button">EN</button>
     </div>
@@ -717,12 +714,22 @@
 
   <nav class="nav-tabs" aria-label="أقسام المنصة">
     <button class="tab-btn active" data-section="landing" type="button" data-i18n="nav.home">الصفحة الرئيسية للمنصة</button>
-    <button class="tab-btn" data-section="storefront" type="button" data-i18n="nav.storefront">واجهة المتجر المستأجر</button>
+    <button class="tab-btn" data-section="storefront" type="button" data-i18n="nav.storefront">واجهة المتجر</button>
     <button class="tab-btn" data-section="portal" type="button" data-i18n="nav.portal">بوابة العملاء والكتالوج</button>
     <button class="tab-btn" data-section="items_admin" type="button" data-i18n="nav.items">لوحة تحكم الأصناف والمخزون</button>
-    <button class="tab-btn" data-section="tenants_admin" type="button" data-i18n="nav.tenants">المستأجرون والهوية</button>
+    <button class="tab-btn" data-section="tenants_admin" type="button" data-i18n="nav.tenants">المتاجر والهوية</button>
     <button class="tab-btn" data-section="plans" type="button" data-i18n="nav.plans">الباقات والمدفوعات</button>
     <button class="tab-btn" data-section="platform_admin" type="button" data-i18n="nav.admin">إدارة المنصة SaaS Admin</button>
+  </nav>
+
+  <div id="workspaceAdminHeading" class="admin-shell-heading">
+    <h1 id="adminShellTitle" data-i18n="surface.admin.link">Platform Admin</h1>
+    <span class="badge" data-i18n="surface.badge.admin">PLATFORM SUPER-ADMIN</span>
+  </div>
+  <nav id="adminShellNav" class="surface-links admin-shell-heading" aria-label="Platform administration">
+    <button type="button" class="admin-module-link" data-section="platform_admin" data-target="platformKpis" data-i18n="admin.module.overview">نظرة عامة وسجل التدقيق</button>
+    <button type="button" class="admin-module-link" data-section="platform_admin" data-target="platformTenantsGrid" data-i18n="admin.module.stores">كل المتاجر</button>
+    <button type="button" class="admin-module-link" data-section="plans" data-target="paymentsList" data-i18n="admin.module.billing">الباقات وموافقات الدفع</button>
   </nav>
 
   <section id="authGate" class="container hidden">
@@ -739,19 +746,42 @@
     </div>
   </section>
 
+  <div id="workspaceShell" class="workspace-shell">
+    <aside id="workspaceSidebar" class="panel workspace-sidebar" aria-label="Store workspace modules">
+      <div class="workspace-heading">
+        <strong data-i18n="surface.workspace.link">مساحة عمل المتجر</strong>
+        <button id="workspaceSidebarToggle" class="workspace-sidebar-toggle" type="button" aria-expanded="true" data-i18n="workspace.sidebar.collapse">طي القائمة</button>
+      </div>
+      <div class="workspace-nav-groups">
+        <details open><summary data-i18n="workspace.group.overview">نظرة عامة</summary><button class="module-link" type="button" data-section="portal" data-i18n="workspace.module.overview">لوحة المتجر</button></details>
+        <details open><summary data-i18n="workspace.group.catalog">الكتالوج والملاءمة</summary><button class="module-link" type="button" data-section="portal" data-target="searchInput" data-i18n="workspace.module.catalog">البحث والكتالوج</button><button class="module-link" type="button" data-section="items_admin" data-i18n="workspace.module.parts">إدارة القطع</button></details>
+        <details><summary data-i18n="workspace.group.sales">المبيعات والطلبات وطلبات التسعير</summary><button class="module-link" type="button" data-section="portal" data-target="ordersManagementPanel" data-i18n="workspace.module.sales">الطلبات والمحادثات</button><button class="module-link" type="button" data-section="portal" data-target="tenantGovernanceQueue" data-i18n="workspace.module.rfq">طلبات التسعير والحوكمة</button></details>
+        <details><summary data-i18n="workspace.group.procurement">المشتريات</summary><button class="module-link" type="button" data-module-unavailable="true" data-i18n="workspace.module.procurement">طلبات الشراء</button></details>
+        <details><summary data-i18n="workspace.group.warehouses">المستودعات وأرصدة المخزون</summary><button class="module-link" type="button" data-section="items_admin" data-target="inventoryBucketList" data-i18n="workspace.module.inventory">أرصدة المخزون والحركات</button></details>
+        <details><summary data-i18n="workspace.group.outbound">الصرف والتوصيل</summary><button class="module-link" type="button" data-section="items_admin" data-target="orderStockFeedback" data-i18n="workspace.module.dispatch">التجهيز والإرسال</button></details>
+        <details><summary data-i18n="workspace.group.treasury">الخزينة والمحاسبة والكشوفات</summary><button class="module-link" type="button" data-section="portal" data-target="paymentOrderSelect" data-i18n="workspace.module.treasury">المدفوعات والكشوفات</button></details>
+        <details><summary data-i18n="workspace.group.governance">الحوكمة</summary><button class="module-link" type="button" data-section="portal" data-target="tenantGovernanceQueue" data-i18n="workspace.module.governance">الموافقات وسجل التدقيق</button></details>
+        <details><summary data-i18n="workspace.group.settings">إعدادات المتجر والصلاحيات والنسخة</summary><button class="module-link" type="button" data-section="tenants_admin" data-i18n="workspace.module.settings">هوية المتجر والإعدادات</button><button class="module-link" type="button" data-module-unavailable="true" data-i18n="workspace.module.rbac">الأدوار والصلاحيات والنسخة</button></details>
+      </div>
+    </aside>
+    <main class="workspace-main">
+      <div class="workspace-heading">
+        <h1 id="workspacePageTitle" data-i18n="workspace.module.overview">لوحة المتجر</h1>
+        <span class="badge" data-i18n="surface.badge.workspace">STORE WORKSPACE</span>
+      </div>
   <!-- 1. SAAS LANDING PAGE -->
   <section id="sec-landing" class="container">
     <section id="spmpLandingIntro" class="hero">
       <div>
         <div class="badges">
-          <span class="badge" data-i18n="landing.badge.saas">SPMP · منصة سحابية متعددة المستأجرين</span>
+          <span class="badge" data-i18n="landing.badge.saas">SPMP · منصة سحابية متعددة المتاجر</span>
           <span class="badge" data-i18n="landing.badge.governance">حوكمة وموافقات قابلة للتدقيق</span>
         </div>
         <h1 data-i18n="landing.spmp.title">SPMP — Spare Parts Marketplace Platform</h1>
-        <p class="meta" data-i18n="landing.spmp.description">منصة يمنية موحدة لكتالوج قطع الغيار، إدارة المستودعات، الفوترة، متاجر المستأجرين، ومتابعة العملاء.</p>
+        <p class="meta" data-i18n="landing.spmp.description">منصة يمنية موحدة لكتالوج قطع الغيار، إدارة المستودعات، الفوترة، المتاجر المستقلة، ومتابعة العملاء.</p>
         <div class="row-actions">
-          <a class="primary" href="/app" data-i18n="surface.workspace.link">Tenant Workspace</a>
-          <a href="/portal/sanaa-auto-parts" data-i18n="surface.portal.open">Client Portal</a>
+          <a class="primary" href="/app" data-i18n="surface.workspace.link">مساحة عمل المتجر</a>
+          <a href="/portal/sanaa-auto-parts" data-i18n="surface.portal.open">بوابة عملاء المتجر</a>
           <a href="/admin" data-i18n="surface.admin.link">Platform Admin</a>
         </div>
       </div>
@@ -765,7 +795,7 @@
 
     <section class="trust-strip" aria-label="SPMP platform governance">
       <article class="panel">
-        <strong data-i18n="landing.erp.title">ERP متعدد المستأجرين</strong>
+        <strong data-i18n="landing.erp.title">ERP متعدد المتاجر</strong>
         <span class="meta" data-i18n="landing.erp.description">كتالوج وملاءمة OEM والمخزون والمستودعات والطلبات ضمن مساحات عمل معزولة.</span>
       </article>
       <article class="panel">
@@ -789,7 +819,7 @@
     <div class="hero" id="legacyLandingHero">
       <div style="display:flex; flex-direction:column; gap:14px;">
         <div class="badges">
-          <span class="badge" data-i18n="landing.badge.saas">منصة سحابية متعددة المستأجرين SaaS</span>
+          <span class="badge" data-i18n="landing.badge.saas">منصة سحابية متعددة المتاجر SaaS</span>
           <span class="badge" data-i18n="landing.badge.verticals">السيارات · المولدات · المعدات الصناعية</span>
           <span class="badge" data-i18n="landing.badge.search">توافق القطع · أرقام OEM · قدرة kVA</span>
         </div>
@@ -811,7 +841,6 @@
 
         <div class="row-actions">
           <button class="primary" type="button" onclick="openMarketplaceCatalog()" data-i18n="landing.marketplace">تصفح السوق المفتوح</button>
-          <button type="button" onclick="openMarketplaceCatalog()" data-i18n="landing.marketplace">تصفح السوق المفتوح</button>
           <button type="button" onclick="switchSection('plans')" data-i18n="landing.plans">الباقات والاشتراكات</button>
         </div>
       </div>
@@ -855,7 +884,7 @@
 
     <div class="panel" id="legacyLandingTenants" style="margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <strong data-i18n="landing.tenants">واجهات المتاجر المستأجرة النشطة (Tenants Storefronts)</strong>
+        <strong data-i18n="landing.tenants">واجهات المتاجر النشطة</strong>
         <a class="primary" href="/app" data-i18n="surface.openStore">افتح متجرك</a>
       </div>
       <div class="admin-grid" id="landingTenantsList"></div>
@@ -866,8 +895,8 @@
       <div class="steps-grid">
         <div class="tenant-item">
           <span class="step-num">1</span>
-          <strong data-i18n="landing.step.one.title">أنشئ حساب المستأجر وهويته</strong>
-          <div class="meta" data-i18n="landing.step.one.body">حدد الاسم التجاري، المدينة، العملة (YER/USD)، والسمة اللونية من تبويب المستأجرون والهوية.</div>
+          <strong data-i18n="landing.step.one.title">أنشئ متجرك وهويته</strong>
+          <div class="meta" data-i18n="landing.step.one.body">حدد الاسم التجاري، المدينة، العملة (YER/USD)، والسمة اللونية من تبويب المتاجر والهوية.</div>
         </div>
         <div class="tenant-item">
           <span class="step-num">2</span>
@@ -886,7 +915,7 @@
       <strong data-i18n="landing.faq.title">الأسئلة الشائعة (FAQ)</strong>
       <details class="faq-item" open>
         <summary data-i18n="landing.faq.marketplace">كيف يعمل السوق المفتوح (Marketplace) مقارنة بواجهة المتجر المستقلة؟</summary>
-        <div class="meta" style="margin-top:6px;" data-i18n="landing.faq.marketplace.body">يمكن لكل متجر إدارة واجهته الخاصة (`واجهة المتجر المستأجر`) والظهور كذلك في البحث الموحد للسوق المفتوح عند تفعيل `marketplace_opt_in`.</div>
+        <div class="meta" style="margin-top:6px;" data-i18n="landing.faq.marketplace.body">يمكن لكل متجر إدارة واجهته الخاصة والظهور كذلك في البحث الموحد للسوق المفتوح عند تفعيل المشاركة.</div>
       </details>
       <details class="faq-item">
         <summary data-i18n="landing.faq.fitment">هل يمكن البحث حسب قدرة المولد (kVA) أو الرقم البديل للقطعة؟</summary>
@@ -942,6 +971,13 @@
       <strong id="portalSurfaceTitle" data-i18n="portal.heading">بوابة عملاء المتجر</strong>
       <span class="meta" data-i18n="portal.description">كتالوج المتجر والطلبات والتواصل الآمن مع فريقه.</span>
     </div>
+    <section id="marketplaceStoreDirectory" class="panel marketplace-directory">
+      <div class="row-actions" style="justify-content:space-between;">
+        <div><strong data-i18n="marketplace.directory.title">دليل المتاجر</strong><div class="meta" data-i18n="marketplace.directory.description">اكتشف المتاجر المشاركة وافتح واجهاتها المستقلة.</div></div>
+        <input id="storeDirectorySearch" type="search" dir="auto" placeholder="ابحث عن متجر أو مدينة" aria-label="ابحث عن متجر أو مدينة" />
+      </div>
+      <div id="storeDirectoryGrid" class="store-directory-grid"></div>
+    </section>
     <div class="portal-grid">
       <div>
         <div class="filter-toolbar">
@@ -1226,7 +1262,7 @@
         <div id="orderPaymentList" class="thread-box"></div>
       </div>
       <div class="panel">
-        <strong data-i18n="governance.tenant.title">مراجعات المستأجر وسجل الحوكمة</strong>
+        <strong data-i18n="governance.tenant.title">مراجعات المتجر وسجل الحوكمة</strong>
         <label for="governanceEntityType" data-i18n="governance.entityType">نوع التغيير</label>
         <select id="governanceEntityType">
           <option value="part">part</option>
@@ -1259,7 +1295,7 @@
   <section id="sec-tenants_admin" class="container hidden">
     <div class="admin-grid">
       <div class="panel tenant-branding-panel">
-        <strong>تخصيص هوية المستأجر والسوق المفتوح</strong>
+        <strong>تخصيص هوية المتجر والسوق المفتوح</strong>
         <input id="tbBrandAr" dir="auto" type="text" placeholder="الاسم التجاري بالعربية" />
         <input id="tbBrandEn" dir="auto" type="text" placeholder="الاسم التجاري بالإنجليزية / Brand EN" />
         <input id="tbTaglineAr" dir="auto" type="text" placeholder="وصف المتجر في الواجهة (Tagline)" />
@@ -1299,12 +1335,12 @@
           <input id="tbActive" type="checkbox" />
           <span>المتجر نشط (is_active)</span>
         </label>
-        <button class="primary" id="saveBrandingBtn" type="button">حفظ إعدادات وهوية المستأجر</button>
+        <button class="primary" id="saveBrandingBtn" type="button">حفظ إعدادات وهوية المتجر</button>
         <div id="brandingStatus" class="meta"></div>
       </div>
 
       <div class="panel tenant-create-panel">
-        <strong>إنشاء مستأجر SaaS جديد</strong>
+        <strong>إنشاء متجر SaaS جديد</strong>
         <input id="newTenSlug" dir="auto" type="text" placeholder="المعرّف (slug) مثل: aden-trucks-co" />
         <input id="newTenName" dir="auto" type="text" placeholder="اسم المنشأة الرسمي" />
         <input id="newTenAr" dir="auto" type="text" placeholder="الاسم التجاري بالعربية" />
@@ -1323,7 +1359,7 @@
           <input id="newTenMkt" type="checkbox" checked />
           <span>تفعيل السوق المفتوح افتراضياً</span>
         </label>
-        <button class="primary" id="createTenantBtn" type="button">إنشاء مستأجر جديد</button>
+        <button class="primary" id="createTenantBtn" type="button">إنشاء متجر جديد</button>
         <div id="createTenantStatus" class="meta"></div>
       </div>
     </div>
@@ -1386,7 +1422,7 @@
       <div class="kpi-grid" id="platformKpis"></div>
     </div>
     <div class="panel">
-      <strong>دليل المستأجرين والباقات على المنصة</strong>
+      <strong>دليل المتاجر والباقات على المنصة</strong>
       <div class="admin-grid" id="platformTenantsGrid"></div>
     </div>
     <div class="panel" style="margin-top:14px;">
@@ -1398,6 +1434,8 @@
       <div id="platformGovernanceAudit" class="thread-box"></div>
     </div>
   </section>
+    </main>
+  </div>
 
   <footer class="site-footer">
     <div><strong>SPMP Yemen</strong> — Spare Parts Marketplace Platform · منصة قطع الغيار — SPMP · <bdi dir="ltr">spareparts-ye.online</bdi></div>
@@ -1407,7 +1445,7 @@
       <a href="/app" data-i18n="surface.workspace.link">مساحة العمل</a>
       <a href="/admin" data-i18n="surface.admin.link">إدارة المنصة</a>
     </div>
-    <small data-i18n="legal.governance">SPMP governance: customer data is tenant-scoped; approvals and material changes are recorded for audit.</small>
+    <small data-i18n="legal.governance">SPMP governance: customer data is store-scoped; approvals and material changes are recorded for audit.</small>
   </footer>
 
   <div id="toast" aria-live="polite" aria-relevant="additions"></div>
@@ -1512,6 +1550,37 @@
     let surfaceIsAdmin = false;
 
     const I18N_EN = {
+      "marketplace.directory.title": "Stores directory",
+      "marketplace.directory.description": "Discover participating stores and open their independent storefronts.",
+      "marketplace.directory.visit": "Visit store ↗",
+      "workspace.sidebar.collapse": "Collapse menu",
+      "workspace.sidebar.expand": "Expand menu",
+      "workspace.group.overview": "Overview",
+      "workspace.group.catalog": "Catalog & fitment",
+      "workspace.group.sales": "Sales, orders & RFQs",
+      "workspace.group.procurement": "Procurement",
+      "workspace.group.warehouses": "Warehouses & stock buckets",
+      "workspace.group.outbound": "Outbound & dispatch",
+      "workspace.group.treasury": "Treasury, accounting & statements",
+      "workspace.group.governance": "Governance",
+      "workspace.group.settings": "Store settings, roles & snapshot",
+      "workspace.module.overview": "Store overview",
+      "workspace.module.catalog": "Search & catalog",
+      "workspace.module.parts": "Parts administration",
+      "workspace.module.sales": "Orders & messages",
+      "workspace.module.rfq": "RFQs & governance",
+      "workspace.module.procurement": "Purchase orders",
+      "workspace.module.inventory": "Stock buckets & movements",
+      "workspace.module.dispatch": "Pick, stage & dispatch",
+      "workspace.module.treasury": "Payments & statements",
+      "workspace.module.governance": "Approvals & audit log",
+      "workspace.module.settings": "Store identity & settings",
+      "workspace.module.rbac": "Roles, access & snapshot",
+      "admin.module.overview": "Overview & audit log",
+      "admin.module.stores": "All stores",
+      "admin.module.billing": "Plans & payment approvals",
+      "landing.marketplace.badge": "Marketplace",
+      "landing.marketplace.link": "Marketplace for Spare Parts - Yemen Platform",
       "inventory.buckets.title": "Warehouse inventory buckets",
       "inventory.refresh": "Refresh inventory",
       "inventory.ledger.title": "Recent stock movement ledger",
@@ -1556,10 +1625,10 @@
       "surface.badge.marketplace": "SPMP MARKETPLACE",
       "surface.badge.storefront": "PUBLIC STOREFRONT",
       "surface.badge.portal": "CLIENT PORTAL",
-      "surface.badge.workspace": "TENANT WORKSPACE",
+      "surface.badge.workspace": "STORE WORKSPACE",
       "surface.badge.admin": "PLATFORM SUPER-ADMIN",
       "surface.marketplace.open": "Marketplace",
-      "surface.portal.open": "Client Portal",
+      "surface.portal.open": "Store Client Portal",
       "surface.portal.store": "Storefront",
       "surface.openStore": "Open Your Store",
       "surface.workspace.login": "Workspace / Admin Login",
@@ -1569,16 +1638,16 @@
       "surface.storefront.whatsapp": "WhatsApp",
       "surface.workspace.storefront": "View Public Storefront ↗",
       "surface.admin.link": "Platform Admin",
-      "surface.workspace.link": "Tenant Workspace",
+      "surface.workspace.link": "Store Workspace",
       "surface.login.staff.title": "Staff Login",
-      "surface.login.staff.description": "Sign in with a valid tenant staff or admin API token to open operational tools.",
+      "surface.login.staff.description": "Sign in with a valid store staff or admin API token to open operational tools.",
       "surface.login.admin.title": "Super-Admin Login",
-      "surface.login.admin.description": "Sign in with a platform admin token to unlock tenant and billing controls.",
+      "surface.login.admin.description": "Sign in with a platform admin token to unlock store and billing controls.",
       "surface.login.token": "Access token",
       "surface.login.submit": "Verify and continue",
       "surface.login.invalid": "This token is invalid or does not have the required role.",
       "surface.login.failed": "Could not verify access. Try again.",
-      "legal.governance": "SPMP governance: customer data is tenant-scoped; approvals and material changes are recorded for audit.",
+      "legal.governance": "SPMP governance: customer data is store-scoped; approvals and material changes are recorded for audit.",
       "notifications.title": "Notifications",
       "notifications.all": "All categories",
       "notifications.orders": "Orders",
@@ -1590,7 +1659,7 @@
       "notifications.empty": "No notifications to show.",
       "notifications.failed": "Could not load notifications.",
       "notifications.unread": "unread",
-      "governance.tenant.title": "Tenant review requests & governance audit",
+      "governance.tenant.title": "Store review requests & governance audit",
       "governance.entityType": "Change type",
       "governance.action": "Requested action",
       "governance.payload": "Change data (JSON)",
@@ -1603,7 +1672,7 @@
       "governance.empty": "No governance requests found.",
       "governance.saved": "Governance request saved.",
       "governance.failed": "Could not save governance request.",
-      "portal.heading": "Tenant Client Portal",
+      "portal.heading": "Store Client Portal",
       "portal.description": "Browse this store's catalog, submit orders and communicate securely with its team.",
       "portal.token": "Secure order access token",
       "portal.thread.title": "Order messages & attachments",
@@ -1614,8 +1683,8 @@
       "marketplace.allTenants": "All stores",
       "surface.empty.parts": "No published parts are available yet.",
       "surface.empty.stores": "No public stores are currently listed.",
-      "surface.empty.tenants": "No tenants have been created yet.",
-      "surface.empty.items": "No parts are registered for this tenant.",
+      "surface.empty.tenants": "No stores have been created yet.",
+      "surface.empty.items": "No parts are registered for this store.",
       "surface.empty.orders": "No orders have been submitted yet.",
       "surface.nav.landing": "Marketplace",
       "surface.nav.storefront": "Store catalog",
@@ -1625,28 +1694,28 @@
       "surface.nav.plans": "Plans & billing",
       "surface.nav.admin": "Platform overview",
       "nav.home": "Platform home",
-      "nav.storefront": "Tenant storefront",
+      "nav.storefront": "Store storefront",
       "nav.portal": "Customer portal & catalog",
       "nav.items": "Parts & inventory",
-      "nav.tenants": "Tenants & branding",
+      "nav.tenants": "Stores & branding",
       "nav.plans": "Plans & payments",
       "nav.admin": "SaaS administration",
       "header.cart": "Cart",
       "header.addPart": "+ Add part",
       "header.contrast": "◐ High contrast",
-      "landing.badge.saas": "Multi-tenant cloud platform (SaaS)",
+      "landing.badge.saas": "Multi-store cloud platform (SaaS)",
       "landing.badge.verticals": "Automotive · generators · industrial equipment",
       "landing.badge.search": "Part fitment · OEM numbers · kVA capacity",
       "landing.title": "SPMP — Spare Parts Marketplace Platform",
       "landing.description": "Launch your own branded store or search the marketplace for automotive and generator parts by OEM number, fitment or kVA capacity, with live stock reservation and order tracking.",
       "landing.spmp.title": "SPMP — Spare Parts Marketplace Platform",
-      "landing.spmp.description": "A unified Yemen platform for spare-parts catalogs, warehouse ERP, billing, tenant storefronts, buyer portals and accountable approvals.",
+      "landing.spmp.description": "A unified Yemen platform for spare-parts catalogs, warehouse ERP, billing, independent stores, buyer portals and accountable approvals.",
       "landing.badge.governance": "Governed approvals & audit trails",
       "landing.marketplace.badge": "SPMP PUBLIC MARKETPLACE",
       "landing.marketplace.link": "Marketplace for Spare Parts - Yemen Platform",
       "landing.marketplace.description": "Search participating stores by part, OEM number, vertical and condition.",
-      "landing.erp.title": "Multi-tenant ERP",
-      "landing.erp.description": "Catalog, OEM fitment, inventory, warehouses and orders in tenant-scoped workspaces.",
+      "landing.erp.title": "Multi-store ERP",
+      "landing.erp.description": "Catalog, OEM fitment, inventory, warehouses and orders in isolated store workspaces.",
       "landing.approval.title": "Draft, then approval",
       "landing.approval.description": "Catalog changes and sensitive decisions move through review requests with notes and timestamps.",
       "landing.trust.title": "Governance & transparency",
@@ -1665,7 +1734,7 @@
       "landing.create": "Create a store",
       "landing.featured": "Featured catalog & uploaded images",
       "landing.fullCatalog": "View full catalog",
-      "landing.tenants": "Active tenant storefronts",
+      "landing.tenants": "Active store storefronts",
       "landing.newTenant": "+ Register a store",
       "landing.steps": "Getting started",
       "landing.feature.auto.title": "Automotive & vehicle spare parts",
@@ -1684,8 +1753,8 @@
       "landing.feature.badge.industry": "Industrial",
       "landing.feature.badge.stock": "Inventory & orders",
       "landing.feature.badge.branding": "Branding & SaaS",
-      "landing.step.one.title": "Create a tenant and its brand",
-      "landing.step.one.body": "Set the business name, city, currency (YER/USD) and theme in Tenants & Branding.",
+      "landing.step.one.title": "Create your store and its brand",
+      "landing.step.one.body": "Set the business name, city, currency (YER/USD) and theme in Stores & Branding.",
       "landing.step.two.title": "Add parts, images and stock",
       "landing.step.two.body": "Record SKU and OEM numbers, upload clear part images and set warehouse balances.",
       "landing.step.three.title": "Activate a plan and marketplace",
@@ -1741,7 +1810,7 @@
       "orders.update": "Update status",
       "orders.send": "Send message",
       "catalog.filter": "Search and filter",
-      "catalog.noneParts": "No parts are registered for this tenant.",
+      "catalog.noneParts": "No parts are registered for this store.",
       "catalog.loading": "Loading catalog…",
       "orders.noSelection": "Select an order to view customer, items and reservation status.",
       "store.noPhone": "Not provided",
@@ -1768,7 +1837,7 @@
       "orders.reference": "Order number (e.g. SP-… or ORD-…)",
       "orders.loading": "Choose an order to view its details.",
       "modal.cartEmpty": "Your cart is empty.",
-      "landing.kpi.tenants": "Total stores (tenants)",
+      "landing.kpi.tenants": "Total stores",
       "landing.kpi.marketplace": "Marketplace stores",
       "landing.kpi.parts": "Published parts",
       "landing.kpi.orders": "Orders · imaged parts",
@@ -1888,7 +1957,7 @@
           marketplace: "سوق SPMP",
           storefront: "واجهة متجر عامة",
           portal: "بوابة العملاء",
-          workspace: "مساحة عمل المستأجر",
+          workspace: "مساحة عمل المتجر",
           admin: "إدارة المنصة العليا",
         },
         title: {
@@ -1897,7 +1966,7 @@
         },
         description: {
           staff: "سجّل الدخول برمز موظف أو مدير صالح لفتح أدوات التشغيل.",
-          admin: "سجّل الدخول برمز مدير المنصة لفتح إدارة المستأجرين والفوترة.",
+          admin: "سجّل الدخول برمز مدير المنصة لفتح إدارة المتاجر والفوترة.",
         },
         token: "رمز الدخول",
         submit: "تحقق والمتابعة",
@@ -1916,7 +1985,7 @@
           },
           admin: {
             platform_admin: "المؤشرات",
-            tenants_admin: "دليل المستأجرين",
+            tenants_admin: "دليل المتاجر",
             plans: "الباقات ومراجعة المدفوعات",
           },
         },
@@ -1955,7 +2024,7 @@
           },
           admin: {
             platform_admin: "Overview & KPIs",
-            tenants_admin: "Tenants directory",
+            tenants_admin: "Stores directory",
             plans: "Plans & payment approvals",
           },
         },
@@ -2107,7 +2176,7 @@
         currentSurface === "marketplace"
           ? (currentLang === "ar" ? "سوق قطع الغيار — SPMP Yemen" : "Spare Parts Marketplace — SPMP Yemen")
           : currentSurface === "portal"
-            ? (currentLang === "ar" ? "بوابة عملاء المتجر" : "Tenant client portal")
+            ? (currentLang === "ar" ? "بوابة عملاء المتجر" : "Store client portal")
             : document.getElementById("portalSurfaceTitle").textContent;
 
       document.querySelectorAll(".tab-btn").forEach((button) => {
@@ -2285,7 +2354,7 @@
         document.title = currentSurface === "admin"
           ? (savedLang === "ar" ? "إدارة المنصة — SPMP Yemen" : "Platform Admin — SPMP Yemen")
           : currentSurface === "workspace"
-            ? (savedLang === "ar" ? "مساحة عمل المستأجر — SPMP Yemen" : "Tenant Workspace — SPMP Yemen")
+            ? (savedLang === "ar" ? "مساحة عمل المتجر — SPMP Yemen" : "Store Workspace — SPMP Yemen")
             : currentSurface === "marketplace"
               ? "Marketplace — SPMP Yemen"
               : currentSurface === "landing"
@@ -2340,11 +2409,13 @@
     window.switchSection = (section) => {
       const allowedSections = {
         landing: ["landing", "portal", "plans"],
+        marketplace: ["portal"],
         storefront: ["storefront", "portal"],
+        portal: ["portal"],
         workspace: ["portal", "items_admin", "tenants_admin", "plans"],
         admin: ["platform_admin", "tenants_admin", "plans"],
-      }[currentSurface];
-      if (!allowedSections.includes(section)) return;
+      }[currentSurface] || [];
+      if (!allowedSections.includes(section)) return false;
       if (["workspace", "admin"].includes(currentSurface) && !surfaceAuthenticated) return;
       document.querySelectorAll("[id^='sec-']").forEach((el) => el.classList.add("hidden"));
       const target = document.getElementById(`sec-${section}`);
@@ -2362,6 +2433,7 @@
         loadSaasPlans();
         if (surfaceAuthenticated) loadPayments();
       }
+      return true;
     };
 
     window.openMarketplaceCatalog = async () => {
@@ -2416,6 +2488,40 @@
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchSection(btn.getAttribute("data-section")));
     });
+
+    document.getElementById("workspaceSidebarToggle").addEventListener("click", (event) => {
+      const sidebar = document.getElementById("workspaceSidebar");
+      sidebar.classList.toggle("collapsed");
+      document.getElementById("workspaceShell").classList.toggle("sidebar-collapsed", sidebar.classList.contains("collapsed"));
+      const expanded = !sidebar.classList.contains("collapsed");
+      event.currentTarget.setAttribute("aria-expanded", String(expanded));
+      event.currentTarget.textContent = currentLang === "ar"
+        ? (expanded ? "طي القائمة" : "فتح القائمة")
+        : I18N_EN[expanded ? "workspace.sidebar.collapse" : "workspace.sidebar.expand"];
+    });
+    document.querySelectorAll(".module-link").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (button.dataset.moduleUnavailable) {
+          showToast(currentLang === "ar" ? "هذه الوحدة غير متاحة بعد." : "This module is not available yet.", "warning");
+          return;
+        }
+        switchSection(button.dataset.section);
+        document.querySelectorAll(".module-link").forEach((link) => link.removeAttribute("aria-current"));
+        button.setAttribute("aria-current", "page");
+        document.getElementById("workspacePageTitle").textContent = button.textContent.trim();
+        const target = button.dataset.target && document.getElementById(button.dataset.target);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    document.querySelectorAll(".admin-module-link").forEach((button) => {
+      button.addEventListener("click", () => {
+        switchSection(button.dataset.section);
+        if (button.dataset.target) {
+          window.setTimeout(() => document.getElementById(button.dataset.target)?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+        }
+      });
+    });
+    document.getElementById("storeDirectorySearch").addEventListener("input", filterStoreDirectory);
 
     function authHeaders(extra = {}) {
       const h = {
@@ -2566,7 +2672,30 @@
       else if (tenantsList[0]) tenantSelect.value = tenantsList[0].tenant_slug;
       fillBrandingForm();
       renderTenantCards();
+      renderStoreDirectory();
       applyPrefs();
+    }
+
+    function renderStoreDirectory() {
+      const directory = document.getElementById("storeDirectoryGrid");
+      if (!directory) return;
+      const stores = tenantsList.filter((store) => store.is_active && store.marketplace_opt_in);
+      directory.innerHTML = stores.map((store) => `
+        <a class="panel directory-store" href="/store/${encodeURIComponent(store.tenant_slug)}" data-directory-search="${escapeHtml(`${store.brand_name_ar || ""} ${store.brand_name_en || ""} ${store.city || ""} ${store.tagline_ar || ""} ${store.tagline_en || ""}`.toLowerCase())}">
+          <div class="row-actions" style="justify-content:space-between;"><strong>${escapeHtml(currentLang === "ar" ? store.brand_name_ar : store.brand_name_en)}</strong><span class="badge">${escapeHtml(store.city || (currentLang === "ar" ? "اليمن" : "Yemen"))}</span></div>
+          <span class="meta">${escapeHtml((currentLang === "ar" ? store.tagline_ar : store.tagline_en) || (currentLang === "ar" ? "قطع غيار ومستلزمات" : "Parts and supplies"))}</span>
+          <span class="meta"><bdi dir="ltr">${escapeHtml(store.tenant_slug)}</bdi></span>
+          <span class="primary" data-i18n="marketplace.directory.visit">زيارة المتجر ↗</span>
+        </a>`).join("") || `<div class="meta">${currentLang === "ar" ? "لا توجد متاجر مشاركة حالياً." : I18N_EN["surface.empty.stores"]}</div>`;
+      filterStoreDirectory();
+      window.applyTranslations(currentLang);
+    }
+
+    function filterStoreDirectory() {
+      const query = document.getElementById("storeDirectorySearch")?.value.trim().toLowerCase() || "";
+      document.querySelectorAll("[data-directory-search]").forEach((card) => {
+        card.classList.toggle("hidden", !card.dataset.directorySearch.includes(query));
+      });
     }
 
     function fillBrandingForm() {
@@ -2630,7 +2759,7 @@
       document.getElementById("landingTenantsList").innerHTML =
         html || `<div class="meta">${currentLang === "ar" ? "لا توجد متاجر عامة حالياً." : I18N_EN["surface.empty.stores"]}</div>`;
       document.getElementById("platformTenantsGrid").innerHTML = html
-        || `<div class="meta">${currentLang === "ar" ? "لم يتم إنشاء مستأجرين بعد." : I18N_EN["surface.empty.tenants"]}</div>`;
+        || `<div class="meta">${currentLang === "ar" ? "لم يتم إنشاء متاجر بعد." : I18N_EN["surface.empty.tenants"]}</div>`;
     }
 
     async function updateAdminTenant(slug, changes) {
@@ -2692,7 +2821,7 @@
       if (!res.ok) return;
       const s = await res.json();
       const kpiHtml = `
-        <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "إجمالي المتاجر (Tenants)" : I18N_EN["landing.kpi.tenants"]}</div><div class="kpi-val">${s.total_tenants}</div></div>
+        <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "إجمالي المتاجر" : I18N_EN["landing.kpi.tenants"]}</div><div class="kpi-val">${s.total_tenants}</div></div>
         <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "متاجر السوق المفتوح" : I18N_EN["landing.kpi.marketplace"]}</div><div class="kpi-val">${s.marketplace_tenants}</div></div>
         <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "القطع المنشورة" : I18N_EN["landing.kpi.parts"]}</div><div class="kpi-val">${s.published_parts} / ${s.total_parts}</div></div>
         <div class="kpi-card"><div class="meta">${currentLang === "ar" ? "الطلبات والصور" : I18N_EN["landing.kpi.orders"]}</div><div class="kpi-val">${s.total_orders} · ${s.parts_with_images}</div></div>
@@ -2729,7 +2858,7 @@
 
     function renderSaasPlans() {
       const cards = document.getElementById("saasPlanCards");
-      cards.innerHTML = saasPlansCache.map((plan, index) => {
+      const markup = saasPlansCache.map((plan, index) => {
         const cycle = document.getElementById("payCycleSelect").value;
         const price = planPrice(plan, cycle, "YER") || planPrice(plan, cycle, "USD");
         const altCurrency = price?.currency === "YER" ? "USD" : "YER";
@@ -2749,6 +2878,9 @@
           </div>
         `;
       }).join("");
+      cards.innerHTML = markup;
+      const landingCards = document.getElementById("landingPricingCards");
+      if (landingCards) landingCards.innerHTML = markup.replace(/<button[^>]*>[\s\S]*?<\/button>/g, "");
     }
 
     async function loadSaasPlans() {
@@ -3084,9 +3216,9 @@
 
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        statusEl.textContent = "تم تحديث هوية وباقة المستأجر.";
+        statusEl.textContent = "تم تحديث هوية وباقة المتجر.";
         localStorage.setItem(LS_THEME, data.accent_theme);
-        showToast("تم حفظ هوية المستأجر");
+        showToast("تم حفظ هوية المتجر");
         await loadTenants();
         await loadParts();
       } else {
@@ -3132,7 +3264,7 @@
 
     document.getElementById("createTenantBtn").addEventListener("click", async () => {
       const statusEl = document.getElementById("createTenantStatus");
-      statusEl.textContent = "جاري إنشاء المستأجر...";
+      statusEl.textContent = "جاري إنشاء المتجر...";
       const res = await fetch("/api/v1/tenants", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
@@ -3478,7 +3610,7 @@
         const fitSummary = p.fitments_summary || p.fitment_summary || "";
         const isPublic = ["landing", "storefront", "portal", "marketplace"].includes(currentSurface);
         const xrefs = Array.isArray(p.cross_refs) && p.cross_refs.length
-          ? `${currentLang === "ar" ? "بدائل" : "Alternatives"}: ${p.cross_refs.map((ref) => `<bdi dir="ltr">${escapeHtml(ref)}</bdi>`).join("، ")}`
+          ? `${currentLang === "ar" ? "بدائل" : "Alternatives"}: ${p.cross_refs.map((ref) => `<bdi class="code-tag" dir="ltr">${escapeHtml(ref)}</bdi>`).join("")}`
           : "";
         return `
           <article class="part-card" data-part-id="${escapeHtml(p.id)}">
@@ -3497,7 +3629,7 @@
               </div>
               <strong>${escapeHtml(p.name)}</strong>
               ${fitSummary ? `<div class="meta">${escapeHtml(fitSummary)}</div>` : ""}
-              ${xrefs ? `<div class="meta">${escapeHtml(xrefs)}</div>` : ""}
+              ${xrefs ? `<div class="meta interchange-tags">${xrefs}</div>` : ""}
               <div class="price">${escapeHtml(formatMoney(p.unit_price, p.currency))} <span class="meta">/ ${escapeHtml(p.unit_label || (currentLang === "ar" ? "قطعة" : "piece"))}</span></div>
               <div class="actions">
                 ${["storefront", "portal"].includes(currentSurface) ? `<button type="button" class="primary cart-action" onclick="addToCart('${escapeHtml(p.id)}', 1)">${currentLang === "ar" ? "+ أضف للسلة" : I18N_EN["catalog.addCart"]}</button>` : ""}
@@ -3526,12 +3658,18 @@
         const url = el.getAttribute("data-img");
         const pid = el.getAttribute("data-part-id");
         const innerImg = el.querySelector("img");
+        if (innerImg) {
+          innerImg.addEventListener("error", () => {
+            el.dataset.img = "";
+            el.innerHTML = imagePlaceholderMarkup();
+          }, { once: true });
+        }
         if (!url) return;
         el.addEventListener("click", () => {
-          if (pid) openLightbox(pid);
+          if (pid && el.querySelector("img")) openLightbox(pid);
         });
         el.addEventListener("mousemove", (e) => {
-          if (!window.matchMedia("(hover: hover)").matches) return;
+          if (!el.querySelector("img") || !window.matchMedia("(hover: hover)").matches) return;
           const rect = el.getBoundingClientRect();
           const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
           const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
@@ -3552,7 +3690,7 @@
     function renderItemsAdminList() {
       const box = document.getElementById("itemsAdminList");
       if (!tenantParts.length) {
-        box.innerHTML = `<div class="meta">${currentLang === "ar" ? "لا توجد أصناف مسجلة لهذا المستأجر." : I18N_EN["surface.empty.items"]}</div>`;
+        box.innerHTML = `<div class="meta">${currentLang === "ar" ? "لا توجد أصناف مسجلة لهذا المتجر." : I18N_EN["surface.empty.items"]}</div>`;
         return;
       }
       box.innerHTML = tenantParts.map((p) => `
@@ -4016,7 +4154,7 @@
           response = await fetch(`/api/v1/payments/${encodeURIComponent(button.dataset.settlePayment)}/settle`, {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify({ notes: "Settled by tenant staff" }),
+            body: JSON.stringify({ notes: "Settled by store staff" }),
           });
         } else {
           const amount = window.prompt(currentLang === "ar" ? "مبلغ الاسترداد" : "Refund amount");
@@ -4026,7 +4164,7 @@
           response = await fetch(`/api/v1/payments/${encodeURIComponent(button.dataset.refundPayment)}/refund`, {
             method: "POST",
             headers: authHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify({ amount, transaction_ref: transactionRef, notes: "Refund recorded by tenant staff" }),
+            body: JSON.stringify({ amount, transaction_ref: transactionRef, notes: "Refund recorded by store staff" }),
           });
         }
         const data = await response.json().catch(() => ({}));
@@ -4866,6 +5004,7 @@
       }
       document.getElementById("authGate").classList.add("hidden");
       switchSection(currentSurface === "admin" ? "platform_admin" : "portal");
+      document.body.dataset.authenticated = "true";
       document.body.dataset.uiReady = "true";
       try {
         await refreshNotificationCount();
