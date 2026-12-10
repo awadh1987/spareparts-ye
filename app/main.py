@@ -269,6 +269,8 @@ class PartOut(BaseModel):
 
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+FRONTEND_INDEX = FRONTEND_DIST / "index.html"
 
 STOREFRONT_TENANT_SQL = """
     SELECT
@@ -397,7 +399,8 @@ async def _render_surface(
     surface: str,
     tenant_slug: str | None = None,
 ) -> Response:
-    template_html = STATIC_INDEX.read_text(encoding="utf-8")
+    index_path = FRONTEND_INDEX if FRONTEND_INDEX.is_file() else STATIC_INDEX
+    template_html = index_path.read_text(encoding="utf-8")
     canonical_path = request.url.path
     if surface in {"storefront", "portal"} and tenant_slug:
         canonical_path = f"/store/{tenant_slug}"
@@ -814,6 +817,12 @@ from app.routers import (  # noqa: E402
 )
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(FRONTEND_DIST / "assets")),
+        name="frontend-assets",
+    )
 
 app.include_router(parts_and_media.router)
 app.include_router(orders_and_threads.router)
