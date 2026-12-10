@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,6 +38,7 @@ from app.branding import (
     render_index_html_for_tenant,
     render_surface_bootstrap,
 )
+from app.db.router import StoreConnectionRouter, StoreUnavailableError
 from app.media import SLUG_RE
 
 ALLOWED_CURRENCIES = {"YER", "USD", "SAR"}
@@ -81,6 +84,12 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["https://spareparts-ye.online", "http://localhost:3000"]
     api_write_token: str | None = None
     api_admin_token: str | None = None
+    platform_database_url: str | None = Field(
+        default=None, validation_alias="SPMP_PLATFORM_DATABASE_URL"
+    )
+    store_database_user: str = Field(
+        default="spmp_store_user", validation_alias="SPMP_STORE_DATABASE_USER"
+    )
 
 
 settings = Settings()
@@ -105,10 +114,48 @@ async def lifespan(_: FastAPI):
     settings.media_root.mkdir(parents=True, exist_ok=True)
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
+    if settings.platform_database_url:
+        app.state.platform_engine = create_async_engine(
+            settings.platform_database_url, pool_pre_ping=True
+        )
+        app.state.platform_session_factory = async_sessionmaker(
+            app.state.platform_engine, expire_on_commit=False, class_=AsyncSession
+        )
+
+        async def resolve_store_secret(secret_ref: str) -> str:
+            if not secret_ref.startswith("env://"):
+                raise ValueError("Unsupported store secret reference")
+            name = secret_ref.removeprefix("env://")
+            value = os.environ.get(name)
+            if not value:
+                raise ValueError("Store credential reference is unavailable")
+            return value
+
+        app.state.store_connection_router = StoreConnectionRouter(
+            app.state.platform_session_factory,
+            resolve_store_secret,
+            db_user=settings.store_database_user,
+        )
+        from app.isolated.workers import worker_loop
+
+        app.state.isolated_worker_task = asyncio.create_task(
+            worker_loop(app.state.platform_session_factory, app.state.store_connection_router)
+        )
     logger.info("SPMP started; media_root=%s", settings.media_root)
     try:
         yield
     finally:
+        worker_task = getattr(app.state, "isolated_worker_task", None)
+        if worker_task:
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
+        if getattr(app.state, "store_connection_router", None):
+            await app.state.store_connection_router.close_all()
+        if getattr(app.state, "platform_engine", None):
+            await app.state.platform_engine.dispose()
         await engine.dispose()
         logger.info("SPMP disposed database engine")
 
@@ -804,6 +851,16 @@ async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
     )
 
 
+@app.exception_handler(StoreUnavailableError)
+async def store_unavailable_handler(_, exc: StoreUnavailableError) -> JSONResponse:
+    logger.warning("Isolated store unavailable")
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Store is temporarily unavailable"},
+        headers={"Retry-After": "5"},
+    )
+
+
 from app.routers import (  # noqa: E402
     accounting_and_rfq,
     erp_and_marketplace,
@@ -825,6 +882,23 @@ if (FRONTEND_DIST / "assets").is_dir():
     )
 
 app.include_router(parts_and_media.router)
+if settings.platform_database_url:
+    from app.isolated.catalog_orders import router as isolated_orders_router
+    from app.isolated.store_workflows import router as isolated_store_router
+    from app.isolated.workspace_admin import router as isolated_admin_router
+
+    app.include_router(isolated_orders_router)
+    app.include_router(isolated_store_router)
+    app.include_router(isolated_admin_router)
+    # The isolated order endpoints dispatch X-Tenant-Slug requests to the legacy
+    # handlers above. Keep those legacy handlers routable while avoiding duplicate
+    # OpenAPI operations for the same method/path.
+    for legacy_route in orders_and_threads.router.routes:
+        if getattr(legacy_route, "path", "") in {
+            "/api/v1/orders",
+            "/api/v1/orders/{order_id}",
+        }:
+            legacy_route.include_in_schema = False
 app.include_router(orders_and_threads.router)
 app.include_router(stock_and_fitment.router)
 app.include_router(erp_and_marketplace.router)

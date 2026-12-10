@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useCallback } from "react";
 import {
   Building2,
   Check,
@@ -24,6 +25,7 @@ type AdminSectionId =
   | "audit_log";
 
 export const PlatformAdminShell: React.FC = () => {
+  const adminJobs = usePlatformAdminJobs();
   const {
     state,
     lang,
@@ -215,6 +217,18 @@ export const PlatformAdminShell: React.FC = () => {
 
   return (
     <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex">
+      <section data-testid="spmp-platform-admin-live-panel" className="mb-3 rounded border p-3 space-y-2">
+        <div className="text-xs font-medium">Async Admin Jobs &amp; Restore Telemetry</div>
+        {adminJobs.activeJob && (
+          <div className="text-xs tabular-nums">
+            Job <bdi dir="ltr">{adminJobs.activeJob.jobId}</bdi>:{" "}
+            <strong>{adminJobs.activeJob.status}</strong> ({adminJobs.activeJob.progressPct ?? 0}%)
+          </div>
+        )}
+        {adminJobs.jobError && (
+          <div className="text-xs text-red-600">{adminJobs.jobError}</div>
+        )}
+      </section>
       {/* Isolated Platform Admin Sidebar */}
       <aside className="w-64 border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex flex-col justify-between shrink-0 hidden md:flex">
         <div className="space-y-4">
@@ -1042,3 +1056,103 @@ export const PlatformAdminShell: React.FC = () => {
     </div>
   );
 };
+
+export interface AdminJobPollState {
+  jobId: string;
+  status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "PARTIAL_FAILED" | "FAILED";
+  progressPct: number;
+  errorMessage?: string | null;
+}
+
+export function isTerminalAdminJobStatus(status: AdminJobPollState["status"]): boolean {
+  return status === "SUCCEEDED" || status === "PARTIAL_FAILED" || status === "FAILED";
+}
+
+export async function dispatchAdminJob(
+  endpoint: "/api/v1/admin/stores/provision" | "/api/v1/admin/fleet-migrations" | string,
+  payload: Record<string, unknown>,
+  token?: string | null,
+): Promise<{ jobId: string }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (res.status !== 202 && !res.ok) {
+    throw new Error(`Admin job dispatch failed (${res.status})`);
+  }
+  const data = await res.json();
+  return { jobId: String(data.jobId ?? data.job_id) };
+}
+
+export async function pollAdminAsyncJob(
+  jobId: string,
+  token?: string | null,
+): Promise<AdminJobPollState & { resultJson?: Record<string, unknown> }> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`/api/v1/admin/jobs/${encodeURIComponent(jobId)}`, { headers });
+  if (!res.ok) {
+    throw new Error(`Admin job poll failed (${res.status})`);
+  }
+  const data = await res.json();
+  return {
+    jobId: String(data.jobId ?? data.job_id ?? jobId),
+    status: data.status,
+    progressPct: Number(data.progressPct ?? data.progress_pct ?? 0),
+    errorMessage: data.errorMessage ?? data.error_message ?? null,
+    resultJson: data.resultJson ?? data.result_json ?? {},
+  };
+}
+
+export async function fetchPlatformAuditLogs(token?: string | null) {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/v1/admin/audit-logs", { headers });
+  if (!res.ok) return [];
+  return res.json();
+}
+
+
+export function usePlatformAdminJobs(token?: string | null) {
+  const [activeJob, setActiveJob] = useState<(AdminJobPollState & { resultJson?: Record<string, unknown> }) | null>(null);
+  const [polling, setPolling] = useState(false);
+  const [jobError, setJobError] = useState<string | null>(null);
+
+  const startAndPollJob = useCallback(
+    async (endpoint: string, payload: Record<string, unknown>, intervalMs = 1500, maxPolls = 40) => {
+      setPolling(true);
+      setJobError(null);
+      try {
+        const { jobId } = await dispatchAdminJob(endpoint, payload, token);
+        let latest = await pollAdminAsyncJob(jobId, token);
+        setActiveJob(latest);
+        let attempts = 0;
+        while (!isTerminalAdminJobStatus(latest.status) && attempts < maxPolls) {
+          await new Promise((r) => setTimeout(r, intervalMs));
+          latest = await pollAdminAsyncJob(jobId, token);
+          setActiveJob(latest);
+          attempts += 1;
+        }
+        return latest;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Async admin job failed";
+        setJobError(msg);
+        return null;
+      } finally {
+        setPolling(false);
+      }
+    },
+    [token],
+  );
+
+  return {
+    activeJob,
+    polling,
+    jobError,
+    startAndPollJob,
+    fetchPlatformAuditLogs,
+  };
+}

@@ -31,7 +31,7 @@ export const PartSchematicSvg: React.FC<PartSchematicSvgProps> = ({
     <div
       className={`relative overflow-hidden bg-slate-100 dark:bg-[#0f241e] text-slate-500 dark:text-slate-400 flex flex-col items-center justify-center select-none ${className}`}
     >
-      <svg
+      <svg style={{ direction: "ltr" }}
         viewBox="0 0 240 160"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"

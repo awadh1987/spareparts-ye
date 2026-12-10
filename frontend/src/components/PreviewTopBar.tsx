@@ -16,6 +16,10 @@ import type { ShellId } from "../types/spmp.ts";
 import { tr } from "../utils/formatters.ts";
 
 export const PreviewTopBar: React.FC = () => {
+  if (!(import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW_BAR === "true")) {
+    return null;
+  }
+
   const {
     state,
     lang,

@@ -13,7 +13,7 @@ const SpmpShellRouter: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <PreviewTopBar />
+      {(import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW_BAR === "true") && <PreviewTopBar />}
 
       <div className="flex-1">
         {activeShell === "landing" && <LandingShell />}
