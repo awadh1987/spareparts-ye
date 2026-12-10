@@ -666,11 +666,8 @@
     body[data-surface="landing"] .trust-strip .panel,
     body[data-surface="landing"] .landing-pricing { border-radius: 14px; }
     body[data-surface="landing"] #sec-landing .feature-card:nth-child(n+3) { display: flex; }
-    body[data-surface="marketplace"] #workspaceShell,
-    body[data-surface="storefront"] #workspaceShell,
-    body[data-surface="portal"] #workspaceShell,
-    body[data-surface="landing"] #workspaceShell,
-    body[data-surface="admin"] #workspaceShell { display: none !important; }
+    /* The shared wrapper contains every surface section; hide workspace chrome, not its parent. */
+    body[data-surface="landing"] #workspaceTenantControls { display: none !important; }
     body:not([data-surface="workspace"]) #workspaceSidebar,
     body:not([data-surface="workspace"]) #workspacePageTitle,
     body:not([data-surface="workspace"]) #workspaceShell .workspace-heading,
@@ -701,6 +698,8 @@
     .catalog.view-list .thumb-wrap { flex: 0 0 112px; width: 112px; aspect-ratio: 1; }
     .catalog.view-list .image-placeholder { aspect-ratio: 1; }
     #tenantSelect { min-width: 190px; max-width: min(280px, 55vw); }
+    footer.site-footer small { display: block; }
+    footer.site-footer small::before { content: none !important; }
     select:invalid,
     select option { color: var(--text); background: var(--surface); }
     @media (max-width: 960px) {
