@@ -651,6 +651,72 @@
     dialog.modal-box { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 14px; max-width: 760px; width: 92%; padding: 16px; }
     dialog.modal-box img { max-width: 100%; max-height: 62vh; display: block; margin: 10px auto; border-radius: 8px; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 12px 0; }
+
+    /* Production port of the SPMP prototype's separate, three-zone shells. */
+    header { align-items: center; gap: 14px; }
+    header .brand { flex: 0 0 auto; }
+    header .controls { min-width: 0; justify-content: flex-end; }
+    .surface-links { align-items: center; gap: 8px; flex-wrap: wrap; }
+    .surface-links a,
+    .surface-links select { min-height: 36px; }
+    .container { padding-block: 22px; }
+    body[data-surface="landing"] #sec-landing { padding-top: 30px; }
+    body[data-surface="landing"] #spmpLandingIntro { grid-template-columns: minmax(0, 1.25fr) minmax(300px, .85fr); gap: 30px; }
+    body[data-surface="landing"] #marketplaceLaunchCard { min-height: 245px; padding: 28px; }
+    body[data-surface="landing"] .trust-strip .panel,
+    body[data-surface="landing"] .landing-pricing { border-radius: 14px; }
+    body[data-surface="landing"] #sec-landing .feature-card:nth-child(n+3) { display: flex; }
+    body[data-surface="marketplace"] #workspaceShell,
+    body[data-surface="storefront"] #workspaceShell,
+    body[data-surface="portal"] #workspaceShell,
+    body[data-surface="landing"] #workspaceShell,
+    body[data-surface="admin"] #workspaceShell { display: none !important; }
+    body:not([data-surface="workspace"]) #workspaceSidebar,
+    body:not([data-surface="workspace"]) #workspacePageTitle,
+    body:not([data-surface="workspace"]) #workspaceShell .workspace-heading,
+    body:not([data-surface="admin"]) #workspaceAdminHeading,
+    body:not([data-surface="admin"]) #adminShellNav { display: none !important; }
+    body[data-surface="workspace"] #sec-landing,
+    body[data-surface="workspace"] #sec-storefront,
+    body[data-surface="workspace"] #sec-platform_admin,
+    body[data-surface="admin"] #sec-landing,
+    body[data-surface="admin"] #sec-storefront,
+    body[data-surface="admin"] #sec-portal,
+    body[data-surface="marketplace"] #sec-landing,
+    body[data-surface="marketplace"] #sec-storefront,
+    body[data-surface="marketplace"] #sec-items_admin,
+    body[data-surface="marketplace"] #sec-tenants_admin,
+    body[data-surface="marketplace"] #sec-platform_admin,
+    body[data-surface="portal"] #sec-landing,
+    body[data-surface="portal"] #sec-storefront,
+    body[data-surface="portal"] #sec-items_admin,
+    body[data-surface="portal"] #sec-tenants_admin,
+    body[data-surface="portal"] #sec-platform_admin { display: none !important; }
+    .part-card { min-width: 0; align-items: stretch; }
+    .part-card > div[style*="flex-direction:column"] { flex: 1 1 0; }
+    .thumb-wrap { isolation: isolate; aspect-ratio: 4 / 3; min-height: 0; }
+    .image-placeholder { min-height: 0; aspect-ratio: 4 / 3; color: var(--muted); }
+    .image-placeholder svg { width: min(30%, 64px); height: auto; aspect-ratio: 1; }
+    .catalog.view-list .part-card { min-width: 0; }
+    .catalog.view-list .thumb-wrap { flex: 0 0 112px; width: 112px; aspect-ratio: 1; }
+    .catalog.view-list .image-placeholder { aspect-ratio: 1; }
+    #tenantSelect { min-width: 190px; max-width: min(280px, 55vw); }
+    select:invalid,
+    select option { color: var(--text); background: var(--surface); }
+    @media (max-width: 960px) {
+      body[data-surface="landing"] #spmpLandingIntro { grid-template-columns: 1fr; }
+      header { align-items: flex-start; }
+      header .controls { justify-content: flex-start; }
+    }
+    @media (max-width: 620px) {
+      .container { padding: 16px 14px; }
+      body[data-surface="landing"] #sec-landing { padding-top: 20px; }
+      body[data-surface="landing"] #marketplaceLaunchCard { min-height: 0; }
+      .catalog.view-list .part-card { flex-direction: column; }
+      .catalog.view-list .thumb-wrap { width: 100%; flex-basis: auto; aspect-ratio: 4 / 3; }
+      .catalog.view-list .image-placeholder { aspect-ratio: 4 / 3; }
+      #tenantSelect { min-width: 0; width: 100%; max-width: 100%; }
+    }
   </style>
 </head>
 <body data-surface="landing">
