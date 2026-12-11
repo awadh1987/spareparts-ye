@@ -189,6 +189,51 @@ def resolve_branding_asset(
     return "/static/logo.png", "image/png"
 
 
+OG_MIN_SIDE = 512
+_RASTER_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+PLATFORM_OG = ("/static/logo.png", "image/png", 2048, 2048)
+
+
+def raster_dimensions(path: Path) -> tuple[int, int] | None:
+    """(width, height) of a PNG/JPEG/WebP file, or None if unreadable / not a raster image."""
+    if path.suffix.lower() not in _RASTER_MIME:
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            return int(img.width), int(img.height)
+    except Exception:
+        return None
+
+
+def local_public_image(raw_url: str | None, *, static_dir: Path = STATIC_DIR) -> tuple[str, Path] | None:
+    """Map a stored /static/... or /uploads/... URL to (public path, file) strictly inside static_dir."""
+    clean = (raw_url or "").strip().split("?", 1)[0]
+    if clean.startswith("/uploads/"):
+        public, rel = clean, "uploads/" + clean.removeprefix("/uploads/")
+    elif clean.startswith("/static/"):
+        public, rel = clean, clean.removeprefix("/static/")
+    else:
+        return None
+    base = static_dir.resolve()
+    target = (base / rel.lstrip("/")).resolve()
+    if base not in target.parents or not target.is_file():
+        return None
+    return public, target
+
+
+def resolve_og_image(raw_logo: str | None, *, static_dir: Path = STATIC_DIR) -> tuple[str, str, int, int]:
+    """Public raster image (>= 512x512) for og:image: the store's own logo if suitable, else the platform PNG."""
+    found = local_public_image(raw_logo, static_dir=static_dir)
+    if found:
+        public, path = found
+        dims = raster_dimensions(path)
+        if dims and min(dims) >= OG_MIN_SIDE:
+            return public, _RASTER_MIME[path.suffix.lower()], dims[0], dims[1]
+    return PLATFORM_OG
+
+
 def to_absolute_url(path_or_url: str, base_origin: str = DEFAULT_SITE_ORIGIN) -> str:
     cleaned = path_or_url.strip()
     if cleaned.startswith(("https://", "http://")):
@@ -234,12 +279,7 @@ def render_index_html_for_tenant(
         static_dir=static_dir,
         fallbacks=DEFAULT_LOGO_FALLBACKS,
     )
-    og_logo_href, og_logo_mime = resolve_branding_asset(
-        raw_logo,
-        media_root=media_root,
-        static_dir=static_dir,
-        fallbacks=DEFAULT_OG_LOGO_FALLBACKS,
-    )
+    og_logo_href, og_logo_mime, og_w, og_h = resolve_og_image(raw_logo, static_dir=static_dir)
     favicon_href, favicon_mime = resolve_branding_asset(
         raw_favicon,
         media_root=media_root,
@@ -322,6 +362,18 @@ def render_index_html_for_tenant(
         (
             r'<meta\s+property="og:image:type"\s+content="[^"]*"\s*/?>',
             f'<meta property="og:image:type" content="{esc_og_mime}" />',
+        ),
+        (
+            r'<meta\s+property="og:image:width"\s+content="[^"]*"\s*/?>',
+            f'<meta property="og:image:width" content="{og_w}" />',
+        ),
+        (
+            r'<meta\s+property="og:image:height"\s+content="[^"]*"\s*/?>',
+            f'<meta property="og:image:height" content="{og_h}" />',
+        ),
+        (
+            r'<meta\s+name="twitter:image"\s+content="[^"]*"\s*/?>',
+            f'<meta name="twitter:image" content="{esc_og_img}" />',
         ),
         (
             r"<title>.*?</title>",

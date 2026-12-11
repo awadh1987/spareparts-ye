@@ -15,7 +15,7 @@ import type {
 } from "../types/spmp.ts";
 import { getAuthToken } from "../utils/authSession.ts";
 import { normalizeIdentityTheme } from "../utils/identityThemes.ts";
-import { createInitialSpmpState, type SpmpSeedState } from "../data/mockSpmpData.ts";
+import { createInitialSpmpState, isDemoDataEnabled, type SpmpSeedState } from "../data/mockSpmpData.ts";
 
 import {
   buildMutationIdempotencyKey,
@@ -65,14 +65,14 @@ async function get(path: string, storeSlug?: string, auth = false): Promise<Row[
 }
 
 function asStore(row: Row): StoreRecord {
-  const slug = str(row.tenant_slug, "sanaa-auto-parts");
+  const slug = str(row.tenant_slug, str(row.slug));
   const nameAr = str(row.brand_name_ar, str(row.tenant_name, slug));
   const nameEn = str(row.brand_name_en, slug);
   const primaryColor = str(row.primary_color) || undefined;
   const secondaryColor = str(row.secondary_color) || undefined;
   const rawTheme = str(row.accent_theme);
   return {
-    id: slug === "sanaa-auto-parts" ? "01ca59bd-772a-460e-8762-3772dcfee1f1" : slug, slug, nameAr, nameEn,
+    id: str(row.id, slug), slug, nameAr, nameEn,
     taglineAr: str(row.tagline_ar), taglineEn: str(row.tagline_en),
     cityAr: str(row.city), cityEn: str(row.city), phone: str(row.phone), whatsapp: str(row.whatsapp),
     logoUrl: str(row.logo_url) || `/api/v1/brand/stores/${slug}/logo.svg`,
@@ -145,7 +145,10 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
   const storesRows = await get(token() ? "/api/v1/tenants" : "/api/v1/public/tenants", undefined, !!token());
   const remoteStores = storesRows?.length ? storesRows.map(asStore) : [];
   const storeMap = new Map<string, StoreRecord>();
-  for (const st of seed.stores) storeMap.set(st.slug, st);
+  // Production: the server is authoritative for stores. Cached/seed stores are only merged in demo
+  // mode or when the live request failed (offline), so deleted stores never linger in client caches.
+  const serverAuthoritative = !isDemoDataEnabled() && Array.isArray(storesRows);
+  if (!serverAuthoritative) for (const st of seed.stores) storeMap.set(st.slug, st);
   for (const st of remoteStores) {
     const existing = storeMap.get(st.slug);
     storeMap.set(st.slug, existing ? { ...existing, ...st } : st);
@@ -280,20 +283,38 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
     }
   }
 
+  // Drop any cached record that belongs to a store that no longer exists live (production only).
+  const liveSlugs = new Set(stores.map((st) => st.slug));
+  const keep = <T,>(items: T[]): T[] =>
+    serverAuthoritative
+      ? items.filter((item) => {
+          const slug = (item as { storeSlug?: unknown }).storeSlug;
+          return typeof slug !== "string" || !slug || liveSlugs.has(slug);
+        })
+      : items;
+
   return {
     ...seed,
     stores,
     plans,
-    parts: mergeById(seed.parts, parts),
-    warehouses: mergeById(seed.warehouses, warehouses),
-    stockBuckets: mergeById(seed.stockBuckets, stockBuckets),
-    stockMovements: mergeById(seed.stockMovements, stockMovements),
-    orders: mergeById(seed.orders, orders),
-    rfqs: mergeById(seed.rfqs, rfqs),
-    journals: mergeById(seed.journals, journals),
-    dispatchTrips: mergeById(seed.dispatchTrips, dispatchTrips),
-    paymentProofs: mergeById(seed.paymentProofs, paymentProofs),
-    auditLogs: mergeById(seed.auditLogs, auditLogs),
-    notifications: mergeById(seed.notifications, notifications),
+    parts: mergeById(keep(seed.parts), parts),
+    warehouses: mergeById(keep(seed.warehouses), warehouses),
+    stockBuckets: mergeById(keep(seed.stockBuckets), stockBuckets),
+    stockMovements: mergeById(keep(seed.stockMovements), stockMovements),
+    orders: mergeById(keep(seed.orders), orders),
+    rfqs: mergeById(keep(seed.rfqs), rfqs),
+    journals: mergeById(keep(seed.journals), journals),
+    dispatchTrips: mergeById(keep(seed.dispatchTrips), dispatchTrips),
+    paymentProofs: mergeById(keep(seed.paymentProofs), paymentProofs),
+    auditLogs: mergeById(keep(seed.auditLogs), auditLogs),
+    notifications: mergeById(keep(seed.notifications), notifications),
+    vendors: keep(seed.vendors),
+    purchaseOrders: keep(seed.purchaseOrders),
+    grns: keep(seed.grns),
+    vendorBills: keep(seed.vendorBills),
+    governanceItems: keep(seed.governanceItems),
+    workshopClients: keep(seed.workshopClients),
+    coa6Nodes: keep(seed.coa6Nodes),
+    backupSnapshots: keep(seed.backupSnapshots),
   };
 }
