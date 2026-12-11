@@ -15,6 +15,7 @@ import { CartDrawer } from "../components/CartDrawerAndOrderCheck.tsx";
 import { StoreLogo } from "../components/BrandImages.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { StoreBrandBanner, useStoreBranding } from "../utils/storeBranding.tsx";
 import type { Currency, PaymentMethod, SchematicKind } from "../types/spmp.ts";
 import {
   formatDateDdMmYyyy,
@@ -46,6 +47,8 @@ export const StoreClientPortalShell: React.FC = () => {
   } = useSpmp();
 
   const [activeTab, setActiveTab] = useState<PortalTabId>("quick_order");
+  const storeBranding = useStoreBranding(activeStore?.slug || "sanaa-auto-parts");
+  const storeLogoUrl = storeBranding.logoUrl || activeStore.logoUrl;
   const [storeSubdomainHost, setStoreSubdomainHost] = useState("");
 
   useEffect(() => {
@@ -254,7 +257,10 @@ export const StoreClientPortalShell: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex flex-col">
       {/* Strict 3-Zone Top Bar Contract for Store Client Portal */}
-      <header className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15]">
+      <header
+        className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15]"
+        style={storeBranding.primaryColor ? { borderTop: `3px solid ${storeBranding.primaryColor}` } : undefined}
+      >
         <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-8 px-6 py-4">
           {/* Zone 1: Single text element wordmark */}
           <a
@@ -264,7 +270,7 @@ export const StoreClientPortalShell: React.FC = () => {
             className="text-lg font-bold tracking-tight text-slate-900 dark:text-emerald-50 whitespace-nowrap shrink-0"
           >
             <span className="inline-flex items-center gap-2.5">
-              <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={activeStore.logoUrl} className="w-9 h-9" />
+              <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={storeLogoUrl} className="w-9 h-9" />
               <span>{tr(
                 lang,
                 `بوابة عملاء المتجر — ${activeStore.nameAr}`,
@@ -374,13 +380,29 @@ export const StoreClientPortalShell: React.FC = () => {
             <p className="font-medium text-slate-700 dark:text-slate-300">
               {tr(lang, "تواصل مبيعات المتجر:", "Store Sales Desk:")}
             </p>
-            <p className="font-mono">{activeStore.phone}</p>
+            <p className="font-mono" dir="ltr">{storeBranding.phone || activeStore.phone}</p>
+            {storeBranding.whatsapp && (
+              <a
+                href={`https://wa.me/${storeBranding.whatsapp.replace(/[^0-9]/g, "")}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block font-mono text-emerald-700 dark:text-emerald-400 hover:underline"
+                dir="ltr"
+              >
+                WhatsApp {storeBranding.whatsapp}
+              </a>
+            )}
             <p>{tr(lang, activeStore.cityAr, activeStore.cityEn)}</p>
+            {(storeBranding.addressAr || storeBranding.addressEn) && (
+              <p>{tr(lang, storeBranding.addressAr || storeBranding.addressEn || "", storeBranding.addressEn || storeBranding.addressAr || "")}</p>
+            )}
+            {storeBranding.workingHours && <p>{storeBranding.workingHours}</p>}
           </div>
         </aside>
 
         {/* Portal Active Tab Viewport */}
         <main className="lg:col-span-9 space-y-6">
+          <StoreBrandBanner branding={storeBranding} lang={lang} />
           {/* 1. Catalog & Quick Order */}
           {activeTab === "quick_order" && (
             <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-5">
