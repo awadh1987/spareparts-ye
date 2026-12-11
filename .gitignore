@@ -39,3 +39,8 @@ logs/
 *.log
 data/item-images/
 data/backups/
+
+# Android signing secrets
+*.jks
+*.keystore
+keystore.properties
