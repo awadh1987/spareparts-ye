@@ -19,11 +19,31 @@ from typing import Annotated, Any
 from uuid import UUID
 from xml.etree import ElementTree as ET
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.store_rbac import (
+    ALL_STORE_ROLES,
+    OWNER_ONLY_PERMISSIONS,
+    PERMISSION_CATALOG,
+    ROLE_RANK,
+    STORE_ROLES,
+    effective_permissions,
+)
 
 router = APIRouter(tags=["identity-and-profiles"])
 logger = logging.getLogger("spmp.identity")
@@ -33,6 +53,16 @@ MAX_PROFILE_IMAGE_PIXELS = 25_000_000
 UPLOADS_DIR = Path(__file__).resolve().parents[1] / "static" / "uploads"
 LOGOS_DIR = UPLOADS_DIR / "logos"
 AVATARS_DIR = UPLOADS_DIR / "avatars"
+BANNERS_DIR = UPLOADS_DIR / "banners"
+MAX_BANNER_IMAGE_BYTES = 4 * 1024 * 1024
+PLATFORM_ADMIN_ROLES = {"PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"}
+PLATFORM_HOST_SUFFIX = "." + (os.environ.get("PLATFORM_BASE_DOMAIN", "spareparts-ye.online").strip().lower() or "spareparts-ye.online")
+RESERVED_SUBDOMAINS = {"www", "api", "admin", "app", "mail", "portal", "static", "uploads", "cdn"}
+SUBDOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+HOSTNAME_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+ASSET_URL_RE = re.compile(r"^(?:/uploads/(?:logos|banners)/[a-f0-9]{32}\.(?:png|jpg|webp|svg)|https://[^\s\"'<>]{4,1900})$")
+HEX_COLOR_PATTERN = r"^(#[0-9A-Fa-f]{6})?$"
 _IMAGE_SIGNATURES = {
     b"\x89PNG\r\n\x1a\n": ("png", "image/png", "PNG"),
     b"\xff\xd8\xff": ("jpg", "image/jpeg", "JPEG"),
@@ -78,16 +108,20 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
         return False
 
 
-async def _read_profile_image(file: UploadFile, *, allow_svg: bool) -> tuple[bytes, str, str]:
+async def _read_profile_image(
+    file: UploadFile, *, allow_svg: bool, max_bytes: int = MAX_PROFILE_IMAGE_BYTES
+) -> tuple[bytes, str, str]:
     chunks: list[bytes] = []
     total = 0
     while True:
-        chunk = await file.read(min(64 * 1024, MAX_PROFILE_IMAGE_BYTES + 1 - total))
+        chunk = await file.read(min(64 * 1024, max_bytes + 1 - total))
         if not chunk:
             break
         total += len(chunk)
-        if total > MAX_PROFILE_IMAGE_BYTES:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Image must be 2 MB or smaller")
+        if total > max_bytes:
+            raise HTTPException(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"Image must be {max_bytes // (1024 * 1024)} MB or smaller"
+            )
         chunks.append(chunk)
     content = b"".join(chunks)
     if not content:
@@ -213,7 +247,7 @@ async def _lookup_session_user(
                 text("""
                     SELECT u.user_id, u.email, u.username, u.full_name, u.platform_role, u.is_active,
                            u.phone, u.whatsapp, u.city, u.job_title, u.avatar_url, u.bio,
-                           u.preferred_lang, u.preferred_currency, s.session_id
+                           u.preferred_lang, u.preferred_currency, u.last_login_at, s.session_id
                     FROM platform_user_sessions s
                     JOIN platform_users u ON u.user_id = s.user_id
                     WHERE s.token_hash = :th
@@ -296,6 +330,9 @@ class ResetPasswordIn(BaseModel):
 
 class ProfileUpdateIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=160)
+    username: str | None = Field(default=None, min_length=3, max_length=64)
+    email: str | None = Field(default=None, min_length=3, max_length=255)
+    current_password: str | None = Field(default=None, max_length=256)
     phone: str | None = Field(default=None, max_length=40)
     whatsapp: str | None = Field(default=None, max_length=40)
     city: str | None = Field(default=None, max_length=100)
@@ -332,34 +369,73 @@ class AdminUserPatchIn(BaseModel):
 
 
 class StoreProfilePatchIn(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=160)
-    brand_name_ar: str | None = None
-    brand_name_en: str | None = None
-    tagline_ar: str | None = None
-    tagline_en: str | None = None
-    city: str | None = None
-    phone: str | None = None
-    whatsapp: str | None = None
-    support_email: str | None = None
-    address_ar: str | None = None
-    address_en: str | None = None
-    working_hours: str | None = None
-    tax_or_cr_number: str | None = None
-    custom_domain: str | None = None
-    subdomain_host: str | None = None
-    logo_url: str | None = None
-    brand_color: str | None = None
-    accent_theme: str | None = None
+    name: str | None = Field(default=None, max_length=160)
+    brand_name_ar: str | None = Field(default=None, max_length=160)
+    brand_name_en: str | None = Field(default=None, max_length=160)
+    tagline_ar: str | None = Field(default=None, max_length=240)
+    tagline_en: str | None = Field(default=None, max_length=240)
+    city: str | None = Field(default=None, max_length=100)
+    phone: str | None = Field(default=None, max_length=64, pattern=r"^[0-9\u0660-\u0669+()\-\s.]*$")
+    whatsapp: str | None = Field(default=None, max_length=64, pattern=r"^[0-9\u0660-\u0669+()\-\s.]*$")
+    support_email: str | None = Field(default=None, max_length=255)
+    address_ar: str | None = Field(default=None, max_length=500)
+    address_en: str | None = Field(default=None, max_length=500)
+    working_hours: str | None = Field(default=None, max_length=500)
+    tax_or_cr_number: str | None = Field(default=None, max_length=120)
+    invoice_footer_ar: str | None = Field(default=None, max_length=1000)
+    invoice_footer_en: str | None = Field(default=None, max_length=1000)
+    custom_domain: str | None = Field(default=None, max_length=255)
+    subdomain_host: str | None = Field(default=None, max_length=255)
+    logo_url: str | None = Field(default=None, max_length=2000)
+    banner_url: str | None = Field(default=None, max_length=2000)
+    brand_color: str | None = Field(default=None, pattern=HEX_COLOR_PATTERN)
+    primary_color: str | None = Field(default=None, pattern=HEX_COLOR_PATTERN)
+    secondary_color: str | None = Field(default=None, pattern=HEX_COLOR_PATTERN)
+    accent_theme: str | None = Field(
+        default=None, pattern=r"^(trading_emerald|light|light_crisp|dark|slate_dark|warm_sand|royal)$"
+    )
     default_currency: str | None = Field(default=None, pattern="^(YER|SAR|USD)$")
     marketplace_opt_in: bool | None = None
 
 
-class StoreMemberUpsertIn(BaseModel):
-    user_id: UUID
-    role_code: str = Field(default="STORE_MANAGER", max_length=40)
+class StoreMemberCreateIn(BaseModel):
+    """Attach an existing user (user_id / identifier) or create a new staff account."""
+
+    user_id: UUID | None = None
+    identifier: str | None = Field(default=None, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    username: str | None = Field(default=None, min_length=3, max_length=64)
+    password: str | None = Field(default=None, max_length=256)
+    full_name: str | None = Field(default=None, min_length=2, max_length=160)
+    phone: str | None = Field(default=None, max_length=40)
+    whatsapp: str | None = Field(default=None, max_length=40)
+    city: str | None = Field(default=None, max_length=100)
+    job_title: str | None = Field(default=None, max_length=120)
+    role: str | None = Field(default=None, max_length=40)
+    role_code: str | None = Field(default=None, max_length=40)  # legacy alias
     title_label: str | None = Field(default=None, max_length=120)
-    permissions: list[str] = Field(default_factory=list)
+    permissions: list[str] = Field(default_factory=list, max_length=32)
     is_active: bool = True
+
+    @property
+    def resolved_role(self) -> str | None:
+        value = (self.role or self.role_code or "").strip().upper()
+        return value or None
+
+
+class StoreMemberPatchIn(BaseModel):
+    role: str | None = Field(default=None, max_length=40)
+    role_code: str | None = Field(default=None, max_length=40)
+    title_label: str | None = Field(default=None, max_length=120)
+    permissions: list[str] | None = Field(default=None, max_length=32)
+    is_active: bool | None = None
+    new_password: str | None = Field(default=None, max_length=256)
+    generate_temporary_password: bool = False
+
+    @property
+    def resolved_role(self) -> str | None:
+        value = (self.role or self.role_code or "").strip().upper()
+        return value or None
 
 
 @router.post("/api/v1/auth/login")
@@ -391,6 +467,10 @@ async def login(payload: LoginIn, request: Request) -> dict[str, Any]:
 
         raw_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        await db.execute(
+            text("UPDATE platform_users SET last_login_at = NOW() WHERE user_id = :uid"),
+            {"uid": user["user_id"]},
+        )
         await db.execute(
             text("""
                 INSERT INTO platform_user_sessions(session_id, user_id, token_hash, expires_at)
@@ -737,80 +817,70 @@ async def upload_my_avatar(
     return {"avatar_url": avatar_url}
 
 
-@router.post("/api/v1/stores/{slug}/logo")
-async def upload_store_logo(
-    slug: str,
-    file: UploadFile = File(...),
-    user: dict[str, Any] = Depends(_current_user_row),
-    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
-) -> dict[str, str]:
-    content, extension, _ = await _read_profile_image(file, allow_svg=True)
-    async with factory() as db:
-        tenant = (
-            await db.execute(
-                text("SELECT id, slug, name FROM tenants WHERE lower(slug) = :slug"),
-                {"slug": slug.strip().lower()},
-            )
-        ).mappings().first()
-        if not tenant:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
-
-        is_platform_admin = user.get("platform_role") in {"PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"}
-        if not is_platform_admin:
-            membership = (
-                await db.execute(
-                    text("""
-                        SELECT role_code FROM store_memberships
-                        WHERE store_id = :store_id AND user_id = :user_id AND is_active = TRUE
-                          AND role_code IN ('STORE_OWNER', 'STORE_MANAGER')
-                    """),
-                    {"store_id": tenant["id"], "user_id": user["user_id"]},
-                )
-            ).mappings().first()
-            if not membership:
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "Store owner or manager access required")
-
-    logo_url = _save_profile_image(content=content, directory=LOGOS_DIR, extension=extension, category="logos")
-    saved_path = LOGOS_DIR / Path(logo_url).name
-    try:
-        async with factory() as db:
-            await db.execute(
-                text("""
-                    INSERT INTO tenant_branding(tenant_id, brand_name_ar, brand_name_en, logo_url, updated_at)
-                    VALUES (:tid, :name, :name, :url, NOW())
-                    ON CONFLICT (tenant_id) DO UPDATE
-                      SET logo_url = EXCLUDED.logo_url, updated_at = NOW()
-                """),
-                {"tid": tenant["id"], "name": tenant["name"], "url": logo_url},
-            )
-            await db.commit()
-    except Exception:
-        saved_path.unlink(missing_ok=True)
-        raise
-    return {"logo_url": logo_url}
-
-
 @router.patch("/api/v1/auth/me")
 async def update_me(
     payload: ProfileUpdateIn,
     user: dict[str, Any] = Depends(_current_user_row),
     factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
 ) -> dict[str, Any]:
-    updates = {k: v for k, v in payload.model_dump(exclude_unset=True).items()}
-    if not updates:
-        return await get_me(user=user, factory=factory)
-
-    set_clauses = [f"{col} = :{col}" for col in updates]
-    set_clauses.append("updated_at = NOW()")
-    params = {**updates, "uid": user["user_id"]}
+    updates = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if k != "current_password"}
+    if "full_name" in updates and not (updates["full_name"] or "").strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "full_name cannot be empty")
+    for nullable in ("phone", "whatsapp", "city", "job_title", "avatar_url", "bio"):
+        if nullable in updates:
+            updates[nullable] = _blank_to_none(updates[nullable])
+    if "avatar_url" in updates and updates["avatar_url"] and not re.match(
+        r"^(?:/uploads/avatars/[a-f0-9]{32}\.(?:png|jpg|webp)|https://[^\s\"'<>]{4,1900})$", updates["avatar_url"]
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "avatar_url must be an uploaded avatar or https:// URL")
 
     async with factory() as db:
-        await db.execute(
-            text(f"UPDATE platform_users SET {', '.join(set_clauses)} WHERE user_id = :uid"),
-            params,
-        )
-        await db.commit()
-    return await get_me(user=user, factory=factory)
+        if "username" in updates:
+            candidate = (updates["username"] or "").strip().lower()
+            if not USERNAME_RE.match(candidate):
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "Username must be 3-64 chars: a-z, 0-9, '.', '_' or '-', starting with a letter or digit",
+                )
+            taken = await db.scalar(
+                text("SELECT 1 FROM platform_users WHERE lower(username) = :u AND user_id <> :uid"),
+                {"u": candidate, "uid": user["user_id"]},
+            )
+            if taken:
+                raise HTTPException(status.HTTP_409_CONFLICT, "Username already exists")
+            updates["username"] = candidate
+        if "email" in updates:
+            email_norm = (updates["email"] or "").strip().lower()
+            if not EMAIL_RE.match(email_norm):
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "email is not a valid e-mail address")
+            if email_norm != str(user.get("email") or "").lower():
+                stored = await db.scalar(
+                    text("SELECT password_hash FROM platform_users WHERE user_id = :uid"), {"uid": user["user_id"]}
+                )
+                if not verify_password(payload.current_password or "", stored):
+                    raise HTTPException(status.HTTP_403_FORBIDDEN, "Current password is required to change your email")
+                taken = await db.scalar(
+                    text("SELECT 1 FROM platform_users WHERE lower(email) = :e AND user_id <> :uid"),
+                    {"e": email_norm, "uid": user["user_id"]},
+                )
+                if taken:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "Email already in use")
+            updates["email"] = email_norm
+
+        if updates:
+            set_clauses = [f"{col} = :{col}" for col in updates] + ["updated_at = NOW()"]
+            await db.execute(
+                text(f"UPDATE platform_users SET {', '.join(set_clauses)} WHERE user_id = :uid"),
+                {**updates, "uid": user["user_id"]},
+            )
+            try:
+                await db.commit()
+            except IntegrityError as exc:
+                await db.rollback()
+                raise HTTPException(status.HTTP_409_CONFLICT, "Username or email already in use") from exc
+
+    fresh = {**user, **updates}
+    return await get_me(user=fresh, factory=factory)
 
 
 def _require_admin(user: dict[str, Any]) -> None:
@@ -947,37 +1017,158 @@ async def patch_platform_user(
     return {**dict(updated), "user_id": str(updated["user_id"])}
 
 
+# ---------------------------------------------------------------------------
+# Store branding studio, store team management (store-scoped RBAC)
+# ---------------------------------------------------------------------------
+
+
+async def _tenant_for_slug(db: AsyncSession, slug: str) -> dict[str, Any]:
+    tenant = (
+        await db.execute(
+            text("SELECT id, slug, name, is_active FROM tenants WHERE lower(slug) = :slug"),
+            {"slug": slug.strip().lower()},
+        )
+    ).mappings().first()
+    if not tenant:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
+    return dict(tenant)
+
+
+async def _store_actor(db: AsyncSession, tenant_id: Any, user: dict[str, Any]) -> dict[str, Any]:
+    """Resolve the caller's authority over one store: platform admin, or that store's owner/manager."""
+    if str(user.get("platform_role") or "") in PLATFORM_ADMIN_ROLES:
+        return {"is_platform_admin": True, "role": "PLATFORM_ADMIN", "is_owner": True}
+    roles = set(
+        (
+            await db.execute(
+                text("""
+                    SELECT role_code FROM store_memberships
+                    WHERE store_id = :tid AND user_id = :uid AND is_active = TRUE
+                """),
+                {"tid": tenant_id, "uid": user["user_id"]},
+            )
+        ).scalars().all()
+    )
+    if "STORE_OWNER" in roles:
+        return {"is_platform_admin": False, "role": "STORE_OWNER", "is_owner": True}
+    if "STORE_MANAGER" in roles:
+        return {"is_platform_admin": False, "role": "STORE_MANAGER", "is_owner": False}
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "Store owner, store manager or platform admin access required")
+
+
+def _blank_to_none(value: Any) -> Any:
+    if isinstance(value, str):
+        value = value.strip()
+        return value or None
+    return value
+
+
+def _normalize_host(raw: str | None) -> str | None:
+    value = (raw or "").strip().lower()
+    if not value:
+        return None
+    value = re.sub(r"^[a-z]+://", "", value).split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    return value.rstrip(".") or None
+
+
+async def _upload_store_asset(
+    slug: str, file: UploadFile, user: dict[str, Any], factory: async_sessionmaker[AsyncSession], kind: str
+) -> dict[str, str]:
+    if kind == "logo":
+        directory, category, column, allow_svg, max_bytes = LOGOS_DIR, "logos", "logo_url", True, MAX_PROFILE_IMAGE_BYTES
+    else:
+        directory, category, column, allow_svg, max_bytes = BANNERS_DIR, "banners", "banner_url", False, MAX_BANNER_IMAGE_BYTES
+    content, extension, _ = await _read_profile_image(file, allow_svg=allow_svg, max_bytes=max_bytes)
+    async with factory() as db:
+        tenant = await _tenant_for_slug(db, slug)
+        await _store_actor(db, tenant["id"], user)
+
+    url = _save_profile_image(content=content, directory=directory, extension=extension, category=category)
+    saved_path = directory / Path(url).name
+    try:
+        async with factory() as db:
+            await db.execute(
+                text(f"""
+                    INSERT INTO tenant_branding(tenant_id, brand_name_ar, brand_name_en, {column}, updated_at)
+                    VALUES (:tid, :name, :name, :url, NOW())
+                    ON CONFLICT (tenant_id) DO UPDATE
+                      SET {column} = EXCLUDED.{column}, updated_at = NOW()
+                """),
+                {"tid": tenant["id"], "name": tenant["name"], "url": url},
+            )
+            await db.commit()
+    except Exception:
+        saved_path.unlink(missing_ok=True)
+        raise
+    return {column: url}
+
+
+@router.post("/api/v1/stores/{slug}/logo")
+async def upload_store_logo(
+    slug: str,
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(_current_user_row),
+    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
+) -> dict[str, str]:
+    return await _upload_store_asset(slug, file, user, factory, "logo")
+
+
+@router.post("/api/v1/stores/{slug}/banner")
+async def upload_store_banner(
+    slug: str,
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(_current_user_row),
+    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
+) -> dict[str, str]:
+    return await _upload_store_asset(slug, file, user, factory, "banner")
+
+
+STORE_PROFILE_SELECT = """
+    SELECT t.id AS tenant_id, t.slug, t.name, t.default_currency,
+           t.marketplace_opt_in, t.is_active,
+           b.brand_name_ar, b.brand_name_en, b.tagline_ar, b.tagline_en,
+           b.city, b.phone, b.whatsapp, b.support_email,
+           b.address_ar, b.address_en, b.working_hours, b.tax_or_cr_number,
+           b.invoice_footer_ar, b.invoice_footer_en,
+           b.custom_domain, b.subdomain_host,
+           b.logo_url, b.banner_url,
+           COALESCE(b.primary_color, b.brand_color) AS primary_color,
+           b.secondary_color, b.brand_color,
+           COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
+           b.plan_tier, b.billing_cycle, b.billing_status
+    FROM tenants t
+    LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+    WHERE lower(t.slug) = :slug
+"""
+
+
 @router.get("/api/v1/stores/{slug}/profile")
 async def get_store_profile(
     slug: str,
     factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
 ) -> dict[str, Any]:
     async with factory() as db:
-        row = (
-            await db.execute(
-                text("""
-                    SELECT t.id AS tenant_id, t.slug, t.name, t.default_currency,
-                           t.marketplace_opt_in, t.is_active,
-                           b.brand_name_ar, b.brand_name_en, b.tagline_ar, b.tagline_en,
-                           b.city, b.phone, b.whatsapp, b.support_email,
-                           b.address_ar, b.address_en, b.working_hours, b.tax_or_cr_number,
-                           b.custom_domain,
-                           COALESCE(b.subdomain_host, t.slug || '.spareparts-ye.online') AS subdomain_host,
-                           b.logo_url,
-                           b.brand_color, b.accent_theme, b.plan_tier, b.billing_cycle, b.billing_status
-                    FROM tenants t
-                    LEFT JOIN tenant_branding b ON b.tenant_id = t.id
-                    WHERE lower(t.slug) = :slug
-                """),
-                {"slug": slug.strip().lower()},
-            )
-        ).mappings().first()
+        row = (await db.execute(text(STORE_PROFILE_SELECT), {"slug": slug.strip().lower()})).mappings().first()
     if not row:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
     out = dict(row)
     out["tenant_id"] = str(out["tenant_id"])
-    out["subdomain_host"] = out.get("subdomain_host") or f"{out['slug']}.spareparts-ye.online"
+    out["brand_name_ar"] = out.get("brand_name_ar") or out["name"]
+    out["brand_name_en"] = out.get("brand_name_en") or out["slug"]
+    out["default_subdomain_host"] = f"{out['slug']}{PLATFORM_HOST_SUFFIX}"
+    out["subdomain_host"] = out.get("subdomain_host") or out["default_subdomain_host"]
+    out["storefront_url"] = f"https://{out['subdomain_host']}/"
+    out["portal_url"] = f"https://{out['subdomain_host']}/portal/{out['slug']}"
     return out
+
+
+BRANDING_COLUMNS = {
+    "brand_name_ar", "brand_name_en", "tagline_ar", "tagline_en", "city", "phone", "whatsapp",
+    "support_email", "address_ar", "address_en", "working_hours", "tax_or_cr_number",
+    "invoice_footer_ar", "invoice_footer_en", "custom_domain", "subdomain_host", "logo_url",
+    "banner_url", "brand_color", "primary_color", "secondary_color", "accent_theme",
+}
+OWNER_ONLY_PROFILE_FIELDS = {"name", "default_currency", "marketplace_opt_in", "custom_domain", "subdomain_host"}
 
 
 @router.patch("/api/v1/stores/{slug}/profile")
@@ -987,35 +1178,73 @@ async def update_store_profile(
     user: dict[str, Any] = Depends(_current_user_row),
     factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
 ) -> dict[str, Any]:
-    data = payload.model_dump(exclude_unset=True)
+    data = {k: _blank_to_none(v) for k, v in payload.model_dump(exclude_unset=True).items()}
     async with factory() as db:
-        tenant = (
-            await db.execute(
-                text("SELECT id, slug FROM tenants WHERE lower(slug) = :slug"),
-                {"slug": slug.strip().lower()},
+        tenant = await _tenant_for_slug(db, slug)
+        actor = await _store_actor(db, tenant["id"], user)
+        restricted = OWNER_ONLY_PROFILE_FIELDS & set(data)
+        if restricted and not actor["is_owner"]:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Only the store owner can change: " + ", ".join(sorted(restricted)),
             )
-        ).mappings().first()
-        if not tenant:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
 
-        is_admin = user.get("platform_role") in {"PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"}
-        if not is_admin:
-            mem = (
-                await db.execute(
-                    text("""
-                        SELECT role_code FROM store_memberships
-                        WHERE store_id = :tid AND user_id = :uid AND is_active = TRUE
-                    """),
-                    {"tid": tenant["id"], "uid": user["user_id"]},
+        for required in ("brand_name_ar", "brand_name_en", "name"):
+            if required in data and not data[required]:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{required} cannot be empty")
+        if data.get("support_email") and not EMAIL_RE.match(data["support_email"]):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "support_email is not a valid e-mail address")
+        for asset in ("logo_url", "banner_url"):
+            if data.get(asset) and not ASSET_URL_RE.match(data[asset]):
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    f"{asset} must be an uploaded /uploads/ asset or an https:// URL",
                 )
-            ).mappings().first()
-            if not mem or mem["role_code"] not in {"STORE_OWNER", "STORE_MANAGER", "STORE_ADMIN"}:
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "Store manager/owner access required")
+        # primary_color is canonical; brand_color stays in sync for SSR theming.
+        if "primary_color" in data:
+            data["brand_color"] = data["primary_color"]
+        elif "brand_color" in data:
+            data["primary_color"] = data["brand_color"]
 
-        tenant_fields = {}
-        for k in ("name", "default_currency", "marketplace_opt_in"):
-            if k in data:
-                tenant_fields[k] = data.pop(k)
+        if "subdomain_host" in data:
+            host = _normalize_host(data["subdomain_host"])
+            if host:
+                label = host[: -len(PLATFORM_HOST_SUFFIX)] if host.endswith(PLATFORM_HOST_SUFFIX) else ""
+                if not label or not SUBDOMAIN_LABEL_RE.match(label):
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        f"subdomain_host must look like <name>{PLATFORM_HOST_SUFFIX}",
+                    )
+                if label in RESERVED_SUBDOMAINS:
+                    raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "This subdomain is reserved")
+                clash = await db.scalar(
+                    text("""
+                        SELECT 1 FROM tenants t LEFT JOIN tenant_branding b ON b.tenant_id = t.id
+                        WHERE t.id <> :tid AND (lower(t.slug) = :label OR lower(b.subdomain_host) = :host)
+                        LIMIT 1
+                    """),
+                    {"tid": tenant["id"], "label": label, "host": host},
+                )
+                if clash:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "This subdomain is already used by another store")
+            data["subdomain_host"] = host
+        if "custom_domain" in data:
+            domain = _normalize_host(data["custom_domain"])
+            if domain:
+                if not HOSTNAME_RE.match(domain) or domain.endswith(PLATFORM_HOST_SUFFIX) or domain == PLATFORM_HOST_SUFFIX[1:]:
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        "custom_domain must be a valid domain you own (not under the platform domain)",
+                    )
+                clash = await db.scalar(
+                    text("SELECT 1 FROM tenant_branding WHERE tenant_id <> :tid AND lower(custom_domain) = :d LIMIT 1"),
+                    {"tid": tenant["id"], "d": domain},
+                )
+                if clash:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "This custom domain is already used by another store")
+            data["custom_domain"] = domain
+
+        tenant_fields = {k: data.pop(k) for k in ("name", "default_currency", "marketplace_opt_in") if k in data}
         if tenant_fields:
             t_clauses = [f"{k} = :{k}" for k in tenant_fields] + ["updated_at = NOW()"]
             await db.execute(
@@ -1024,26 +1253,106 @@ async def update_store_profile(
             )
 
         if data:
-            branding_columns = {
-                "brand_name_ar", "brand_name_en", "tagline_ar", "tagline_en",
-                "city", "phone", "whatsapp", "support_email", "address_ar",
-                "address_en", "working_hours", "tax_or_cr_number", "custom_domain",
-                "subdomain_host", "logo_url", "brand_color", "accent_theme",
-            }
-            unsupported = set(data) - branding_columns
+            unsupported = set(data) - BRANDING_COLUMNS
             if unsupported:
                 raise HTTPException(
                     status.HTTP_422_UNPROCESSABLE_ENTITY,
                     "Unsupported store profile fields: " + ", ".join(sorted(unsupported)),
                 )
+            await db.execute(
+                text("""
+                    INSERT INTO tenant_branding(tenant_id, brand_name_ar, brand_name_en)
+                    VALUES (:tid, :name, :name)
+                    ON CONFLICT (tenant_id) DO NOTHING
+                """),
+                {"tid": tenant["id"], "name": tenant["name"]},
+            )
             b_clauses = [f"{k} = :{k}" for k in data] + ["updated_at = NOW()"]
             await db.execute(
                 text(f"UPDATE tenant_branding SET {', '.join(b_clauses)} WHERE tenant_id = :tid"),
                 {**data, "tid": tenant["id"]},
             )
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, "Domain or branding value conflicts with another store") from exc
 
     return await get_store_profile(slug=slug, factory=factory)
+
+
+MEMBER_SELECT = """
+    SELECT DISTINCT ON (m.user_id)
+           m.membership_id, m.user_id, u.username, u.email, u.full_name, u.avatar_url,
+           u.phone, u.whatsapp, u.city, u.job_title, u.platform_role,
+           m.role_code, m.title_label, m.permissions, m.is_active,
+           u.is_active AS account_active, u.last_login_at, m.created_at
+    FROM store_memberships m
+    JOIN platform_users u ON u.user_id = m.user_id
+    WHERE m.store_id = :tid {extra}
+    ORDER BY m.user_id, m.is_active DESC,
+             CASE m.role_code WHEN 'STORE_OWNER' THEN 0 WHEN 'STORE_MANAGER' THEN 1 ELSE 2 END,
+             m.created_at
+"""
+
+
+def _serialize_member(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    custom = data.get("permissions") if isinstance(data.get("permissions"), list) else []
+    data["permissions"] = custom
+    data["role"] = data["role_code"]
+    data["effective_permissions"] = sorted(effective_permissions(data["role_code"], custom))
+    data["membership_id"] = str(data["membership_id"])
+    data["user_id"] = str(data["user_id"])
+    for key in ("last_login_at", "created_at"):
+        if data.get(key) is not None:
+            data[key] = data[key].isoformat()
+    return data
+
+
+async def _store_members(db: AsyncSession, tenant_id: Any, user_id: Any = None) -> list[dict[str, Any]]:
+    extra = "AND m.user_id = :uid" if user_id is not None else ""
+    params: dict[str, Any] = {"tid": tenant_id}
+    if user_id is not None:
+        params["uid"] = user_id
+    rows = (await db.execute(text(MEMBER_SELECT.format(extra=extra)), params)).mappings().all()
+    members = [_serialize_member(r) for r in rows]
+    members.sort(key=lambda m: (not m["is_active"], ROLE_RANK.get(m["role_code"], 99), (m["full_name"] or "").lower()))
+    return members
+
+
+async def _active_owner_ids(db: AsyncSession, tenant_id: Any) -> set[str]:
+    rows = (
+        await db.execute(
+            text("""
+                SELECT DISTINCT m.user_id FROM store_memberships m
+                JOIN platform_users u ON u.user_id = m.user_id
+                WHERE m.store_id = :tid AND m.role_code = 'STORE_OWNER' AND m.is_active = TRUE AND u.is_active = TRUE
+            """),
+            {"tid": tenant_id},
+        )
+    ).scalars().all()
+    return {str(r) for r in rows}
+
+
+def _validate_role_and_permissions(actor: dict[str, Any], role: str | None, permissions: list[str] | None) -> None:
+    if role is not None:
+        if role not in ALL_STORE_ROLES:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "role must be one of: " + ", ".join(STORE_ROLES),
+            )
+        if role == "STORE_OWNER" and not actor["is_owner"]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a store owner can assign the STORE_OWNER role")
+    if permissions is not None:
+        unknown = sorted(set(permissions) - PERMISSION_CATALOG)
+        if unknown:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown permissions: " + ", ".join(unknown))
+        if set(permissions) & OWNER_ONLY_PERMISSIONS and not actor["is_owner"]:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Only a store owner can grant: " + ", ".join(sorted(OWNER_ONLY_PERMISSIONS)),
+            )
 
 
 @router.get("/api/v1/stores/{slug}/members")
@@ -1053,92 +1362,277 @@ async def list_store_members(
     factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
 ) -> list[dict[str, Any]]:
     async with factory() as db:
-        tenant = (
-            await db.execute(
-                text("SELECT id FROM tenants WHERE lower(slug) = :slug"),
-                {"slug": slug.strip().lower()},
-            )
-        ).mappings().first()
-        if not tenant:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
-
-        rows = (
-            await db.execute(
-                text("""
-                    SELECT m.membership_id, m.user_id, u.email, u.full_name, u.phone, u.job_title,
-                           m.role_code, m.title_label, m.permissions, m.is_active, m.created_at
-                    FROM store_memberships m
-                    JOIN platform_users u ON u.user_id = m.user_id
-                    WHERE m.store_id = :tid
-                    ORDER BY m.created_at DESC
-                """),
-                {"tid": tenant["id"]},
-            )
-        ).mappings().all()
-    return [
-        {**dict(r), "membership_id": str(r["membership_id"]), "user_id": str(r["user_id"])}
-        for r in rows
-    ]
+        tenant = await _tenant_for_slug(db, slug)
+        await _store_actor(db, tenant["id"], user)
+        return await _store_members(db, tenant["id"])
 
 
 @router.post("/api/v1/stores/{slug}/members", status_code=status.HTTP_201_CREATED)
-async def upsert_store_member(
+async def add_store_member(
     slug: str,
-    payload: StoreMemberUpsertIn,
+    payload: StoreMemberCreateIn,
+    user: dict[str, Any] = Depends(_current_user_row),
+    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
+) -> dict[str, Any]:
+    role = payload.resolved_role or "SALES_AGENT"
+    async with factory() as db:
+        tenant = await _tenant_for_slug(db, slug)
+        actor = await _store_actor(db, tenant["id"], user)
+        _validate_role_and_permissions(actor, role, payload.permissions)
+        if not await db.scalar(text("SELECT 1 FROM stores WHERE store_id = :tid"), {"tid": tenant["id"]}):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This store is not provisioned in the isolated store registry yet; ask a platform admin to provision it",
+            )
+
+        created_account = False
+        if payload.user_id or (payload.identifier and payload.identifier.strip()):
+            if payload.user_id:
+                target = (
+                    await db.execute(
+                        text("SELECT user_id, is_active FROM platform_users WHERE user_id = :uid"),
+                        {"uid": payload.user_id},
+                    )
+                ).mappings().first()
+            else:
+                ident = payload.identifier.strip().lower()
+                target = (
+                    await db.execute(
+                        text("""
+                            SELECT user_id, is_active FROM platform_users
+                            WHERE lower(email) = :i OR lower(username) = :i
+                            ORDER BY (lower(email) = :i) DESC LIMIT 1
+                        """),
+                        {"i": ident},
+                    )
+                ).mappings().first()
+            if not target:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "No platform user matches that user id / username / email")
+            target_id = target["user_id"]
+        else:
+            if not payload.email or not payload.password or not payload.full_name:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "Provide user_id / identifier for an existing user, or email + password + full_name for a new account",
+                )
+            email_norm = payload.email.strip().lower()
+            if not EMAIL_RE.match(email_norm):
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "email is not a valid e-mail address")
+            _validate_new_password(payload.password)
+            if await db.scalar(text("SELECT 1 FROM platform_users WHERE lower(email) = :e"), {"e": email_norm}):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "A user with this email already exists; attach them with their username or email instead",
+                )
+            username = await _resolve_new_username(db, payload.username, email_norm)
+            target_id = await db.scalar(
+                text("""
+                    INSERT INTO platform_users(email, username, full_name, platform_role, is_active,
+                                               phone, whatsapp, city, job_title, password_hash)
+                    VALUES (:email, :username, :full_name, 'STORE_USER', TRUE,
+                            :phone, :whatsapp, :city, :job_title, :ph)
+                    RETURNING user_id
+                """),
+                {
+                    "email": email_norm,
+                    "username": username,
+                    "full_name": payload.full_name.strip(),
+                    "phone": _blank_to_none(payload.phone),
+                    "whatsapp": _blank_to_none(payload.whatsapp),
+                    "city": _blank_to_none(payload.city),
+                    "job_title": _blank_to_none(payload.job_title),
+                    "ph": hash_password(payload.password),
+                },
+            )
+            created_account = True
+
+        existing = await db.scalar(
+            text("SELECT 1 FROM store_memberships WHERE store_id = :tid AND user_id = :uid LIMIT 1"),
+            {"tid": tenant["id"], "uid": target_id},
+        )
+        if existing:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This user is already a member of the store; edit them instead")
+        await db.execute(
+            text("""
+                INSERT INTO store_memberships(membership_id, user_id, store_id, role_code, title_label, permissions, is_active)
+                VALUES (:mid, :uid, :tid, :role, :title, CAST(:perms AS jsonb), :active)
+            """),
+            {
+                "mid": str(uuid.uuid4()),
+                "uid": target_id,
+                "tid": tenant["id"],
+                "role": role,
+                "title": _blank_to_none(payload.title_label),
+                "perms": json.dumps(sorted(set(payload.permissions))),
+                "active": payload.is_active,
+            },
+        )
+        await db.commit()
+        members = await _store_members(db, tenant["id"], target_id)
+    logger.info("store %s: member %s added by %s (role=%s)", tenant["slug"], target_id, user["user_id"], role)
+    return {**members[0], "created_account": created_account, "tenant_id": str(tenant["id"])}
+
+
+async def _load_target_membership(db: AsyncSession, tenant_id: Any, target_user_id: UUID) -> dict[str, Any]:
+    rows = (
+        await db.execute(
+            text("""
+                SELECT membership_id, role_code, is_active FROM store_memberships
+                WHERE store_id = :tid AND user_id = :uid
+            """),
+            {"tid": tenant_id, "uid": target_user_id},
+        )
+    ).mappings().all()
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found in this store")
+    ordered = sorted(rows, key=lambda r: (not r["is_active"], ROLE_RANK.get(r["role_code"], 99)))
+    return {
+        "primary": dict(ordered[0]),
+        "rows": [dict(r) for r in rows],
+        "is_owner": any(r["role_code"] == "STORE_OWNER" and r["is_active"] for r in rows),
+    }
+
+
+def _guard_manager_vs_owner(actor: dict[str, Any], target: dict[str, Any]) -> None:
+    if target["is_owner"] and not actor["is_owner"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Store managers cannot modify a store owner")
+
+
+@router.patch("/api/v1/stores/{slug}/members/{target_user_id}")
+async def patch_store_member(
+    slug: str,
+    target_user_id: UUID,
+    payload: StoreMemberPatchIn,
+    user: dict[str, Any] = Depends(_current_user_row),
+    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
+) -> dict[str, Any]:
+    fields = payload.model_dump(exclude_unset=True)
+    new_role = payload.resolved_role
+    temporary_password: str | None = None
+    async with factory() as db:
+        tenant = await _tenant_for_slug(db, slug)
+        actor = await _store_actor(db, tenant["id"], user)
+        target = await _load_target_membership(db, tenant["id"], target_user_id)
+        _guard_manager_vs_owner(actor, target)
+        _validate_role_and_permissions(actor, new_role, payload.permissions if "permissions" in fields else None)
+
+        losing_owner = target["is_owner"] and (
+            (new_role is not None and new_role != "STORE_OWNER") or fields.get("is_active") is False
+        )
+        if losing_owner and not (await _active_owner_ids(db, tenant["id"]) - {str(target_user_id)}):
+            raise HTTPException(status.HTTP_409_CONFLICT, "A store must keep at least one active STORE_OWNER")
+
+        primary_id = target["primary"]["membership_id"]
+        updates: dict[str, Any] = {}
+        if new_role is not None and new_role != target["primary"]["role_code"]:
+            # One role per user per store: drop duplicate rows that would collide, deactivate the rest.
+            await db.execute(
+                text("""
+                    DELETE FROM store_memberships
+                    WHERE store_id = :tid AND user_id = :uid AND membership_id <> :mid AND role_code = :role
+                """),
+                {"tid": tenant["id"], "uid": target_user_id, "mid": primary_id, "role": new_role},
+            )
+            updates["role_code"] = new_role
+        if "title_label" in fields:
+            updates["title_label"] = _blank_to_none(payload.title_label)
+        if "permissions" in fields and payload.permissions is not None:
+            updates["permissions"] = json.dumps(sorted(set(payload.permissions)))
+        if "is_active" in fields and payload.is_active is not None:
+            updates["is_active"] = payload.is_active
+        if updates:
+            clauses = [
+                ("permissions = CAST(:permissions AS jsonb)" if k == "permissions" else f"{k} = :{k}") for k in updates
+            ] + ["updated_at = NOW()"]
+            await db.execute(
+                text(f"UPDATE store_memberships SET {', '.join(clauses)} WHERE membership_id = :mid"),
+                {**updates, "mid": primary_id},
+            )
+            await db.execute(
+                text("""
+                    UPDATE store_memberships SET is_active = FALSE, updated_at = NOW()
+                    WHERE store_id = :tid AND user_id = :uid AND membership_id <> :mid AND is_active = TRUE
+                """),
+                {"tid": tenant["id"], "uid": target_user_id, "mid": primary_id},
+            )
+
+        if payload.new_password or payload.generate_temporary_password:
+            account = (
+                await db.execute(
+                    text("SELECT platform_role FROM platform_users WHERE user_id = :uid"), {"uid": target_user_id}
+                )
+            ).mappings().first()
+            if not actor["is_platform_admin"]:
+                if str(account["platform_role"] or "").upper() in PRIVILEGED_PLATFORM_ROLES:
+                    raise HTTPException(status.HTTP_403_FORBIDDEN, "Platform staff passwords can only be reset by a platform admin")
+                other_stores = await db.scalar(
+                    text("""
+                        SELECT count(DISTINCT store_id) FROM store_memberships
+                        WHERE user_id = :uid AND store_id <> :tid AND is_active = TRUE
+                    """),
+                    {"uid": target_user_id, "tid": tenant["id"]},
+                )
+                if int(other_stores or 0) > 0:
+                    raise HTTPException(
+                        status.HTTP_403_FORBIDDEN,
+                        "This user also belongs to other stores; they must use Forgot Password or ask a platform admin",
+                    )
+            if payload.new_password:
+                _validate_new_password(payload.new_password)
+                new_secret = payload.new_password
+            else:
+                temporary_password = secrets.token_urlsafe(9)
+                new_secret = temporary_password
+            await db.execute(
+                text("UPDATE platform_users SET password_hash = :ph, updated_at = NOW() WHERE user_id = :uid"),
+                {"ph": hash_password(new_secret), "uid": target_user_id},
+            )
+            await db.execute(
+                text("UPDATE platform_user_sessions SET revoked_at = NOW() WHERE user_id = :uid AND revoked_at IS NULL"),
+                {"uid": target_user_id},
+            )
+            await db.execute(
+                text("UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = :uid AND used_at IS NULL"),
+                {"uid": target_user_id},
+            )
+            logger.info("store %s: password reset for %s by %s", tenant["slug"], target_user_id, user["user_id"])
+
+        await db.commit()
+        members = await _store_members(db, tenant["id"], target_user_id)
+    out = {**members[0], "password_reset": bool(payload.new_password or temporary_password)}
+    if temporary_password:
+        out["temporary_password"] = temporary_password
+    return out
+
+
+@router.delete("/api/v1/stores/{slug}/members/{target_user_id}")
+async def remove_store_member(
+    slug: str,
+    target_user_id: UUID,
+    mode: str = Query(default="deactivate", pattern="^(deactivate|remove)$"),
     user: dict[str, Any] = Depends(_current_user_row),
     factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
 ) -> dict[str, Any]:
     async with factory() as db:
-        tenant = (
+        tenant = await _tenant_for_slug(db, slug)
+        actor = await _store_actor(db, tenant["id"], user)
+        target = await _load_target_membership(db, tenant["id"], target_user_id)
+        _guard_manager_vs_owner(actor, target)
+        if target["is_owner"] and not (await _active_owner_ids(db, tenant["id"]) - {str(target_user_id)}):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Cannot remove the last active STORE_OWNER of this store")
+        if mode == "remove":
             await db.execute(
-                text("SELECT id FROM tenants WHERE lower(slug) = :slug"),
-                {"slug": slug.strip().lower()},
+                text("DELETE FROM store_memberships WHERE store_id = :tid AND user_id = :uid"),
+                {"tid": tenant["id"], "uid": target_user_id},
             )
-        ).mappings().first()
-        if not tenant:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
-
-        is_admin = user.get("platform_role") in {"PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"}
-        if not is_admin:
-            mem = (
-                await db.execute(
-                    text("""
-                        SELECT role_code FROM store_memberships
-                        WHERE store_id = :tid AND user_id = :uid AND is_active = TRUE
-                    """),
-                    {"tid": tenant["id"], "uid": user["user_id"]},
-                )
-            ).mappings().first()
-            if not mem or mem["role_code"] not in {"STORE_OWNER", "STORE_MANAGER", "STORE_ADMIN"}:
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "Store manager/owner access required")
-
-        row = (
+        else:
             await db.execute(
                 text("""
-                    INSERT INTO store_memberships(user_id, store_id, role_code, title_label, permissions, is_active)
-                    VALUES (:uid, :tid, :role, :title, CAST(:perms AS jsonb), :active)
-                    ON CONFLICT (user_id, store_id, role_code) DO UPDATE
-                      SET role_code = EXCLUDED.role_code,
-                          title_label = EXCLUDED.title_label,
-                          permissions = EXCLUDED.permissions,
-                          is_active = EXCLUDED.is_active,
-                          updated_at = NOW()
-                    RETURNING membership_id, user_id, store_id, role_code, title_label, permissions, is_active
+                    UPDATE store_memberships SET is_active = FALSE, updated_at = NOW()
+                    WHERE store_id = :tid AND user_id = :uid
                 """),
-                {
-                    "uid": payload.user_id,
-                    "tid": tenant["id"],
-                    "role": payload.role_code,
-                    "title": payload.title_label,
-                    "perms": json.dumps(payload.permissions),
-                    "active": payload.is_active,
-                },
+                {"tid": tenant["id"], "uid": target_user_id},
             )
-        ).mappings().first()
         await db.commit()
-    return {
-        **dict(row),
-        "membership_id": str(row["membership_id"]),
-        "user_id": str(row["user_id"]),
-        "tenant_id": str(row["store_id"]),
-    }
+    logger.info("store %s: member %s %sd by %s", tenant["slug"], target_user_id, mode, user["user_id"])
+    return {"status": "removed" if mode == "remove" else "deactivated", "user_id": str(target_user_id)}

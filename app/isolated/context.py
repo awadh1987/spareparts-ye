@@ -9,39 +9,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.router import StoreConnectionRouter, StoreUnavailableError
+from app.store_rbac import ROLE_PERMISSIONS as _SHARED_ROLE_PERMISSIONS
+from app.store_rbac import ROLE_RANK, effective_permissions
 
 # ruff: noqa: B008
 
-ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "STORE_OWNER": {
-        "catalog:read",
-        "catalog:write",
-        "inventory:read",
-        "inventory:write",
-        "procurement:write",
-        "dispatch:override",
-        "treasury:post",
-        "store:manage",
-    },
-    "STORE_MANAGER": {
-        "catalog:read",
-        "catalog:write",
-        "inventory:read",
-        "inventory:write",
-        "procurement:write",
-        "dispatch:override",
-        "treasury:post",
-    },
-    "PROCUREMENT_OFFICER": {
-        "catalog:read",
-        "inventory:read",
-        "inventory:write",
-        "procurement:write",
-    },
-    "DISPATCH_OPERATOR": {"catalog:read", "inventory:read", "dispatch:override"},
-    "ACCOUNTANT": {"catalog:read", "inventory:read", "treasury:post"},
-    "BACKUP_ADMIN": {"catalog:read", "store:manage"},
-}
+# Re-exported for backwards compatibility; the catalog lives in app.store_rbac.
+ROLE_PERMISSIONS = _SHARED_ROLE_PERMISSIONS
 
 
 def platform_factory(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -110,16 +84,20 @@ def store_membership(required_permission: str | None = None):
             row = (
                 await db.execute(
                     text("""
-                      SELECT role_code FROM store_memberships
+                      SELECT role_code, permissions FROM store_memberships
                       WHERE store_id=:store_id AND user_id=:user_id AND is_active
                     """),
                     {"store_id": store_id, "user_id": user_id},
                 )
-            ).first()
+            ).all()
         if not row:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Active store membership required")
-        role = row[0]
-        permissions = ROLE_PERMISSIONS.get(role, set())
+        # Deterministic primary role (highest privilege) + union of every active grant.
+        ordered = sorted(row, key=lambda r: ROLE_RANK.get(r[0], 99))
+        role = ordered[0][0]
+        permissions: set[str] = set()
+        for role_code, custom in ordered:
+            permissions |= effective_permissions(role_code, custom if isinstance(custom, list) else [])
         if required_permission and required_permission not in permissions:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Store permission denied")
         return {"user_id": user_id, "role_code": role, "permissions": sorted(permissions)}

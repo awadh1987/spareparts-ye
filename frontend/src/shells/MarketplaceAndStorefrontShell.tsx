@@ -12,6 +12,7 @@ import { CartDrawer, OrderStatusLookupModal } from "../components/CartDrawerAndO
 import { StoreLogo } from "../components/BrandImages.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { StoreBrandBanner, useStoreBranding } from "../utils/storeBranding.tsx";
 import type { ConditionGrade, PartRecord, PartVertical } from "../types/spmp.ts";
 import {
   formatMoney,
@@ -35,6 +36,8 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
   } = useSpmp();
 
   const isStorefront = activeShell === "storefront";
+  const storeBranding = useStoreBranding(isStorefront ? activeStore.slug : null);
+  const storeLogoUrl = (isStorefront && storeBranding.logoUrl) || activeStore.logoUrl;
 
   // Dual-Path Search & Fitment Filters (car-part.com & sparepartsportal.com style)
   const [searchQuery, setSearchQuery] = useState("");
@@ -160,7 +163,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15]">
+      <header
+        className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15]"
+        style={isStorefront && storeBranding.primaryColor ? { borderTop: `3px solid ${storeBranding.primaryColor}` } : undefined}
+      >
         <div className="max-w-[1380px] mx-auto flex items-center justify-between gap-8 px-6 py-4">
           {/* Zone 1: Single text element Brand / Store wordmark */}
           <a
@@ -173,7 +179,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
           >
             {isStorefront ? (
               <span className="inline-flex items-center gap-2.5">
-                <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={activeStore.logoUrl} className="w-9 h-9" />
+                <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={storeLogoUrl} className="w-9 h-9" />
                 <span>{tr(lang, activeStore.nameAr, activeStore.nameEn)}</span>
               </span>
             ) : tr(lang, "سوق قطع الغيار — SPMP", "SPMP Spare Parts Marketplace")}
@@ -262,6 +268,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
       {/* Storefront Banner OR Standalone Marketplace Header */}
       <section className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#091813]">
         <div className="max-w-[1380px] mx-auto px-6 py-8 space-y-6">
+          {isStorefront && <StoreBrandBanner branding={storeBranding} lang={lang} />}
           {isStorefront ? (
             <div className="flex flex-wrap items-start justify-between gap-6">
               <div className="space-y-2 max-w-2xl">
@@ -277,13 +284,20 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 </button>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-emerald-50">
                   <span className="inline-flex items-center gap-3">
-                    <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={activeStore.logoUrl} className="w-14 h-14" />
+                    <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={storeLogoUrl} className="w-14 h-14" />
                     <span>{tr(lang, activeStore.nameAr, activeStore.nameEn)}</span>
                   </span>
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {tr(lang, activeStore.taglineAr, activeStore.taglineEn)}
                 </p>
+                {(storeBranding.addressAr || storeBranding.addressEn || storeBranding.workingHours) && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {[tr(lang, storeBranding.addressAr || storeBranding.addressEn || "", storeBranding.addressEn || storeBranding.addressAr || ""), storeBranding.workingHours]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
                   {tr(lang, activeStore.cityAr, activeStore.cityEn)} · {activeStore.phone} ·{" "}
                   {tr(lang, "العملة المعتمدة:", "Store Currency:")} {activeStore.defaultCurrency}

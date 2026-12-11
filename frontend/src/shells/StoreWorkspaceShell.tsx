@@ -34,7 +34,7 @@ import { RbacAndBackupView } from "../components/workspace/RbacAndBackupView.tsx
 import { RbacReadOnlyBanner } from "../components/workspace/RbacLockBadge.tsx";
 import { TreasuryAndStatementsView } from "../components/workspace/TreasuryAndStatementsView.tsx";
 import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
-import { AuthSignInCard, ChangePasswordForm, type LoginSuccessPayload } from "../components/AuthSignInCard.tsx";
+import { AuthSignInCard, type LoginSuccessPayload } from "../components/AuthSignInCard.tsx";
 import {
   authHeaders,
   clearAuthToken,
@@ -42,7 +42,9 @@ import {
   setAuthToken,
   useAuthToken,
 } from "../utils/authSession.ts";
+import { RichProfilePanel, StoreBrandingStudio, StoreTeamPanel, roleLabel } from "../components/StoreControlPanel.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { refreshStoreBranding, useStoreBranding } from "../utils/storeBranding.tsx";
 import type {
   ConditionGrade,
   Currency,
@@ -131,32 +133,11 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [panelOpen, setPanelOpen] = useState<boolean>(false);
   const [panelTab, setPanelTab] = useState<"session" | "user_profile" | "users_cp" | "store_profile">("user_profile");
   const [panelError, setPanelError] = useState("");
+  const [cpSection, setCpSection] = useState<"branding" | "team" | "profile">("branding");
+  const workspaceBranding = useStoreBranding(activeStore?.slug);
   const [meData, setMeData] = useState<Record<string, unknown> | null>(null);
-  const [panelUsers, setPanelUsers] = useState<Array<Record<string, unknown>>>([]);
-  const [newUserEmail, setNewUserEmail] = useState("");
-  const [newUserName, setNewUserName] = useState("");
-  const [newUserPassword, setNewUserPassword] = useState("");
-  const [newUserRole, setNewUserRole] = useState("STORE_USER");
-  const [memberUserId, setMemberUserId] = useState("");
-  const [memberRole, setMemberRole] = useState("STORE_MANAGER");
-  const [memberTitle, setMemberTitle] = useState("");
-  const [storeProfile, setStoreProfile] = useState<Record<string, string>>({
-    brand_name_ar: "",
-    brand_name_en: "",
-    city: "",
-    phone: "",
-    whatsapp: "",
-    logo_url: "",
-    support_email: "",
-    working_hours: "",
-    tax_or_cr_number: "",
-    custom_domain: "",
-    subdomain_host: "",
-  });
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
-  const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
-  const [logoUploadBusy, setLogoUploadBusy] = useState(false);
 
   const getBearerHeaders = (): Record<string, string> => authHeaders();
 
@@ -165,7 +146,6 @@ export const StoreWorkspaceShell: React.FC = () => {
     const headers = getBearerHeaders();
     if (!headers.Authorization) {
       setMeData(null);
-      setPanelUsers([]);
       return;
     }
     try {
@@ -173,20 +153,11 @@ export const StoreWorkspaceShell: React.FC = () => {
       const meJson = await meResponse.json().catch(() => ({}));
       if (!meResponse.ok || meJson.authenticated === false) {
         setMeData(null);
-        setPanelUsers([]);
-        // A dead password session is cleared so the sign-in card appears; static API tokens are kept.
+          // A dead password session is cleared so the sign-in card appears; static API tokens are kept.
         if (meJson.authenticated === false && getAuthTokenKind() === "session") clearAuthToken();
         return;
       }
       setMeData(meJson);
-      const isPlatformAdmin = ["PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"].includes(String(meJson.platform_role || ""));
-      const usersUrl = isPlatformAdmin
-        ? "/api/v1/admin/users"
-        : `/api/v1/stores/${encodeURIComponent(activeStore?.slug || "sanaa-auto-parts")}/members`;
-      const usersResponse = await fetch(usersUrl, { headers });
-      const usersJson = await usersResponse.json().catch(() => []);
-      if (usersResponse.ok && Array.isArray(usersJson)) setPanelUsers(usersJson);
-      else if (!usersResponse.ok) setPanelError(typeof usersJson.detail === "string" ? usersJson.detail : tr(lang, "تعذر تحميل المستخدمين.", "Could not load users."));
     } catch {
       setPanelError(tr(lang, "خطأ في الاتصال بالخادم.", "Could not connect to the server."));
     }
@@ -196,91 +167,14 @@ export const StoreWorkspaceShell: React.FC = () => {
     if (authToken) void loadWorkspaceAccount();
     else {
       setMeData(null);
-      setPanelUsers([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authToken]);
-
-  const loadWorkspaceStoreProfile = async () => {
-    const profileSlug = activeStore?.slug || "sanaa-auto-parts";
-    try {
-      const response = await fetch(`/api/v1/stores/${encodeURIComponent(profileSlug)}/profile`);
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setPanelError(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر تحميل ملف المتجر.", "Could not load store profile."));
-        return;
-      }
-      setStoreProfile({
-        brand_name_ar: String(data.brand_name_ar || ""),
-        brand_name_en: String(data.brand_name_en || ""),
-        city: String(data.city || ""),
-        phone: String(data.phone || ""),
-        whatsapp: String(data.whatsapp || ""),
-        logo_url: String(data.logo_url || ""),
-        support_email: String(data.support_email || ""),
-        working_hours: String(data.working_hours || ""),
-        tax_or_cr_number: String(data.tax_or_cr_number || ""),
-        custom_domain: String(data.custom_domain || ""),
-        subdomain_host: String(data.subdomain_host || `${profileSlug}.spareparts-ye.online`),
-      });
-    } catch {
-      setPanelError(tr(lang, "خطأ في الاتصال بالخادم.", "Could not connect to the server."));
-    }
-  };
-
-  const handleWorkspaceAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setAvatarUploadBusy(true);
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      const response = await fetch("/api/v1/users/me/avatar", {
-        method: "POST",
-        headers: getBearerHeaders(),
-        body,
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر رفع الصورة.", "Avatar upload failed."));
-      setMeData((current) => current ? { ...current, avatar_url: data.avatar_url } : current);
-    } catch (error) {
-      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر رفع الصورة الشخصية", "Avatar upload failed"), message: error instanceof Error ? error.message : undefined });
-    } finally {
-      setAvatarUploadBusy(false);
-    }
-  };
-
-  const handleWorkspaceLogoUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setLogoUploadBusy(true);
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      const response = await fetch(`/api/v1/stores/${encodeURIComponent(profileStoreSlug)}/logo`, {
-        method: "POST",
-        headers: getBearerHeaders(),
-        body,
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر رفع الشعار.", "Logo upload failed."));
-      const logoUrl = String(data.logo_url || "");
-      setStoreProfile((current) => ({ ...current, logo_url: logoUrl }));
-      updateStoreBranding(profileStoreSlug, { logoUrl });
-    } catch (error) {
-      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر رفع شعار المتجر", "Store logo upload failed"), message: error instanceof Error ? error.message : undefined });
-    } finally {
-      setLogoUploadBusy(false);
-    }
-  };
 
   const openProfilesPanel = () => {
     setPanelOpen(true);
     setPanelError("");
     void loadWorkspaceAccount();
-    void loadWorkspaceStoreProfile();
   };
 
   const handleProfileLogin = async (event: React.FormEvent) => {
@@ -315,80 +209,38 @@ export const StoreWorkspaceShell: React.FC = () => {
     }
     clearAuthToken();
     setMeData(null);
-    setPanelUsers([]);
     setPanelOpen(false);
     setSwProcModal({ open: true, status: "success", title: tr(lang, "تم تسجيل الخروج", "Signed out") });
   };
 
-  const handleSaveWorkspaceUserProfile = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!meData) return;
-    try {
-      const response = await fetch("/api/v1/auth/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...getBearerHeaders() },
-        body: JSON.stringify({
-          full_name: String(meData.full_name || ""),
-          phone: String(meData.phone || ""),
-          whatsapp: String(meData.whatsapp || ""),
-          city: String(meData.city || ""),
-          job_title: String(meData.job_title || ""),
-          bio: String(meData.bio || ""),
-        }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Profile update failed");
-      setMeData(data);
-      setSwProcModal({ open: true, status: "success", title: tr(lang, "تم تحديث الملف الشخصي", "Profile updated") });
-    } catch (error) {
-      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر حفظ الملف الشخصي", "Could not save profile"), message: error instanceof Error ? error.message : undefined });
-    }
-  };
+  const notifyPanel = (kind: "success" | "error", title: string, message?: string) =>
+    setSwProcModal({ open: true, status: kind, title, message });
 
-  const handleCreateWorkspaceUser = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const isPlatformAdmin = ["PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"].includes(String(meData?.platform_role || ""));
-    try {
-      const response = await fetch(
-        isPlatformAdmin ? "/api/v1/admin/users" : `/api/v1/stores/${encodeURIComponent(activeStore?.slug || "sanaa-auto-parts")}/members`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...getBearerHeaders() },
-          body: JSON.stringify(isPlatformAdmin
-            ? { email: newUserEmail.trim(), full_name: newUserName.trim(), password: newUserPassword, platform_role: newUserRole, is_active: true }
-            : { user_id: memberUserId.trim(), role_code: memberRole, title_label: memberTitle.trim() || null, permissions: [], is_active: true }),
-        },
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر حفظ المستخدم.", "Could not save user."));
-      setNewUserEmail("");
-      setNewUserName("");
-      setNewUserPassword("");
-      setMemberUserId("");
-      setMemberTitle("");
-      await loadWorkspaceAccount();
-      setSwProcModal({ open: true, status: "success", title: tr(lang, "تم حفظ المستخدم", "User saved") });
-    } catch (error) {
-      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر حفظ المستخدم", "Could not save user"), message: error instanceof Error ? error.message : undefined });
+  /** Caller's authority over the active store (drives owner-only fields and team management). */
+  const storeAuthority = useMemo(() => {
+    const platformRole = String(meData?.platform_role || "");
+    if (["PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"].includes(platformRole)) {
+      return { canManage: true, isOwner: true, role: "PLATFORM_ADMIN" };
     }
-  };
+    const memberships = Array.isArray(meData?.memberships) ? (meData?.memberships as Array<Record<string, unknown>>) : [];
+    const roles = memberships
+      .filter((m) => m.is_active !== false && String(m.slug || "") === activeStore.slug)
+      .map((m) => String(m.role_code || ""));
+    if (roles.includes("STORE_OWNER")) return { canManage: true, isOwner: true, role: "STORE_OWNER" };
+    if (roles.includes("STORE_MANAGER")) return { canManage: true, isOwner: false, role: "STORE_MANAGER" };
+    return { canManage: false, isOwner: false, role: roles[0] || "" };
+  }, [meData, activeStore.slug]);
 
-  const handleSaveWorkspaceStoreProfile = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const profileSlug = activeStore?.slug || "sanaa-auto-parts";
-    try {
-      const response = await fetch(`/api/v1/stores/${encodeURIComponent(profileSlug)}/profile`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...getBearerHeaders() },
-        body: JSON.stringify(storeProfile),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر حفظ ملف المتجر.", "Could not save store profile."));
-      setStoreProfile((current) => ({ ...current, subdomain_host: String(data.subdomain_host || current.subdomain_host) }));
-      setSwProcModal({ open: true, status: "success", title: tr(lang, "تم حفظ ملف المتجر والنطاق", "Store profile and domain saved"), message: String(data.subdomain_host || "") });
-    } catch (error) {
-      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر حفظ ملف المتجر", "Could not save store profile"), message: error instanceof Error ? error.message : undefined });
-    }
+  const applySavedBranding = (profile: Record<string, unknown>) => {
+    const patch: Record<string, unknown> = {};
+    if (typeof profile.logo_url === "string" && profile.logo_url) patch.logoUrl = profile.logo_url;
+    if (typeof profile.brand_name_ar === "string") patch.nameAr = profile.brand_name_ar;
+    if (typeof profile.brand_name_en === "string") patch.nameEn = profile.brand_name_en;
+    if (typeof profile.tagline_ar === "string") patch.taglineAr = profile.tagline_ar;
+    if (typeof profile.tagline_en === "string") patch.taglineEn = profile.tagline_en;
+    if (typeof profile.phone === "string") patch.phone = profile.phone;
+    refreshStoreBranding(activeStore.slug);
+    if (Object.keys(patch).length) updateStoreBranding(activeStore.slug, patch as Parameters<typeof updateStoreBranding>[1]);
   };
 
   const verifyWorkspaceToken = async (token: string): Promise<string | void> => {
@@ -615,11 +467,6 @@ export const StoreWorkspaceShell: React.FC = () => {
     [state.plans, activeStore.planTier]
   );
   const profileStoreSlug = activeStore?.slug || "sanaa-auto-parts";
-  const profileStoreHost = (storeProfile.subdomain_host || `${profileStoreSlug}.spareparts-ye.online`)
-    .replace(/^https?:\/\//i, "")
-    .split(/[/?#]/, 1)[0];
-  const profileStorefrontUrl = `https://${profileStoreHost}/`;
-  const profilePortalUrl = `https://${profileStoreHost}/portal/${encodeURIComponent(profileStoreSlug)}`;
 
   // Auth gate: no token, a 401 from workspace context, or a manual lock shows the sign-in card.
   const authKind = getAuthTokenKind();
@@ -2170,6 +2017,55 @@ export const StoreWorkspaceShell: React.FC = () => {
             <div className="space-y-6">
               <RbacReadOnlyBanner permission="manage_settings_backup" />
 
+              {/* Live Store Control Panel: branding studio, team & permissions, rich profile */}
+              <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-emerald-50">
+                      {tr(lang, "لوحة تحكم المتجر", "Store Control Panel")}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {tr(
+                        lang,
+                        "هوية المتجر ونطاقه، فريق العمل وصلاحياته، وملفك الشخصي — تُحفظ مباشرة على الخادم وتنعكس على واجهة المتجر وبوابة العملاء.",
+                        "Store branding & domain, team & permissions, and your profile — saved to the server and reflected on the storefront and client portal."
+                      )}
+                    </p>
+                  </div>
+                  <div className="inline-flex flex-wrap gap-1.5 text-xs font-semibold">
+                    {([
+                      ["branding", "هوية المتجر والنطاق", "Branding & Domain"],
+                      ["team", "الفريق والصلاحيات", "Team & Permissions"],
+                      ["profile", "ملفي الشخصي", "My Profile"],
+                    ] as const).map(([id, ar, en]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setCpSection(id)}
+                        className={`px-3 py-1.5 rounded-lg ${cpSection === id ? "bg-emerald-600 text-white" : "border border-slate-300 dark:border-[#214237]"}`}
+                      >
+                        {tr(lang, ar, en)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {!meData ? (
+                  <p className="rounded-lg border border-slate-200 dark:border-[#1c382f] p-4 text-xs text-slate-500">
+                    {tr(lang, "سجّل الدخول بكلمة المرور لإدارة المتجر.", "Sign in with your password to manage the store.")}
+                  </p>
+                ) : cpSection === "profile" ? (
+                  <RichProfilePanel lang={lang} me={meData} onMeChange={(next) => setMeData(next)} getHeaders={getBearerHeaders} notify={notifyPanel} />
+                ) : !storeAuthority.canManage ? (
+                  <p className="rounded-lg border border-slate-200 dark:border-[#1c382f] p-4 text-xs text-slate-500">
+                    {tr(lang, "هذا القسم متاح لمالك المتجر أو مديره فقط.", "This section is available to the store owner or manager only.")}
+                  </p>
+                ) : cpSection === "team" ? (
+                  <StoreTeamPanel lang={lang} slug={profileStoreSlug} getHeaders={getBearerHeaders} isOwner={storeAuthority.isOwner} currentUserId={String(meData.user_id || "")} notify={notifyPanel} />
+                ) : (
+                  <StoreBrandingStudio lang={lang} slug={profileStoreSlug} getHeaders={getBearerHeaders} isOwner={storeAuthority.isOwner} notify={notifyPanel} onSaved={applySavedBranding} />
+                )}
+              </section>
+
               {/* RBAC 6-Role Matrix & JSON Snapshot Backup/Restore */}
               <RbacAndBackupView />
 
@@ -2500,12 +2396,16 @@ export const StoreWorkspaceShell: React.FC = () => {
             </div>
 
             <div className="p-5 space-y-4">
+              <p className="text-[11px] text-slate-500">
+                {tr(lang, "المتجر النشط:", "Active store:")} <span className="font-mono">{profileStoreSlug}</span>
+                {storeAuthority.role && <> · {roleLabel(lang, storeAuthority.role)}</>}
+              </p>
               <div className="flex flex-wrap gap-2 text-xs font-semibold">
                 {([
                   ["session", "دخول / خروج", "Login / Logout"],
                   ["user_profile", "ملفي الشخصي", "My Profile"],
-                  ["users_cp", "تحكم المستخدمين", "Users CP"],
-                  ["store_profile", "ملف ونطاق المتجر", "Store Profile & Domain"],
+                  ["users_cp", "الفريق والصلاحيات", "Team & Permissions"],
+                  ["store_profile", "هوية المتجر والنطاق", "Branding & Domain"],
                 ] as const).map(([id, labelAr, labelEn]) => (
                   <button
                     key={id}
@@ -2514,7 +2414,6 @@ export const StoreWorkspaceShell: React.FC = () => {
                       setPanelTab(id);
                       setPanelError("");
                       if (id === "user_profile" || id === "users_cp") void loadWorkspaceAccount();
-                      if (id === "store_profile") void loadWorkspaceStoreProfile();
                     }}
                     className={`px-3 py-1.5 rounded-lg ${panelTab === id ? "bg-emerald-600 text-white" : "border border-slate-300 dark:border-[#214237]"}`}
                   >
@@ -2539,108 +2438,41 @@ export const StoreWorkspaceShell: React.FC = () => {
               )}
 
               {panelTab === "user_profile" && (
-                <div className="space-y-4">
-                  <form onSubmit={handleSaveWorkspaceUserProfile} className="space-y-3 text-xs rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 bg-slate-50 dark:bg-[#0d211b]">
-                    <p className="font-bold">{tr(lang, "ملفي الشخصي", "My Profile")}</p>
-                    {meData ? <>
-                      <div className="flex items-center gap-3">
-                        <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
-                        <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
-                          {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
-                          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleWorkspaceAvatarUpload(event)} />
-                        </label>
-                        <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
-                      </div>
-                      <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder={tr(lang, "الاسم الكامل", "Full Name")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder={tr(lang, "الهاتف", "Phone")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                        <input type="text" value={String(meData.whatsapp || "")} onChange={(e) => setMeData({ ...meData, whatsapp: e.target.value })} placeholder="WhatsApp" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                        <input type="text" value={String(meData.city || "")} onChange={(e) => setMeData({ ...meData, city: e.target.value })} placeholder={tr(lang, "المدينة", "City")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                        <input type="text" value={String(meData.job_title || "")} onChange={(e) => setMeData({ ...meData, job_title: e.target.value })} placeholder={tr(lang, "المسمى الوظيفي", "Job Title")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      </div>
-                      <textarea value={String(meData.bio || "")} onChange={(e) => setMeData({ ...meData, bio: e.target.value })} placeholder={tr(lang, "نبذة", "Bio")} rows={3} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{tr(lang, "حفظ الملف الشخصي", "Save Profile")}</button>
-                    </> : <p className="text-slate-500">{tr(lang, "سجّل الدخول أولاً لعرض وتعديل الملف الشخصي.", "Sign in first to view and edit your profile.")}</p>}
-                  </form>
-                  {meData && (
-                    <ChangePasswordForm
-                      lang={lang}
-                      getHeaders={getBearerHeaders}
-                      onDone={(message) => setSwProcModal({ open: true, status: "success", title: tr(lang, "تم تغيير كلمة المرور", "Password changed"), message })}
-                    />
-                  )}
-                </div>
+                <RichProfilePanel
+                  lang={lang}
+                  me={meData}
+                  onMeChange={(next) => setMeData(next)}
+                  getHeaders={getBearerHeaders}
+                  notify={notifyPanel}
+                />
               )}
 
               {panelTab === "users_cp" && (
-                <div className="space-y-4 text-xs">
-                  {!meData ? <p className="rounded-xl border p-4 text-slate-500">{tr(lang, "سجّل الدخول لإدارة مستخدمي المتجر.", "Sign in to manage store users.")}</p> : <>
-                    <form onSubmit={handleCreateWorkspaceUser} className="rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 space-y-2.5 bg-slate-50 dark:bg-[#0d211b]">
-                      <p className="font-bold">{["PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"].includes(String(meData.platform_role || "")) ? tr(lang, "إضافة مستخدم للمنصة", "Create Platform User") : tr(lang, "إضافة مستخدم موجود إلى المتجر", "Add Existing User to Store")}</p>
-                      {["PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"].includes(String(meData.platform_role || "")) ? <>
-                        <div className="grid grid-cols-2 gap-2">
-                          <input type="email" required value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                          <input type="text" required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder={tr(lang, "الاسم الكامل", "Full Name")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                          <input type="password" required minLength={6} value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder={tr(lang, "كلمة المرور (٦ أحرف على الأقل)", "Password (min 6)")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                          <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]">
-                            <option value="STORE_USER">STORE_USER</option><option value="PLATFORM_ADMIN">PLATFORM_ADMIN</option><option value="OPS_SUPPORT">OPS_SUPPORT</option>
-                          </select>
-                        </div>
-                      </> : <>
-                        <p className="text-slate-500">{tr(lang, "أدخل معرّف مستخدم مسجّل مسبقاً ثم حدّد دوره في هذا المتجر.", "Enter the ID of an existing user and choose their store role.")}</p>
-                        <input type="text" required value={memberUserId} onChange={(e) => setMemberUserId(e.target.value)} placeholder={tr(lang, "معرّف المستخدم (UUID)", "User ID (UUID)")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813] font-mono" />
-                        <div className="grid grid-cols-2 gap-2">
-                          <select value={memberRole} onChange={(e) => setMemberRole(e.target.value)} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]">
-                            <option value="STORE_OWNER">STORE_OWNER</option><option value="STORE_MANAGER">STORE_MANAGER</option><option value="PROCUREMENT_OFFICER">PROCUREMENT_OFFICER</option><option value="DISPATCH_OPERATOR">DISPATCH_OPERATOR</option><option value="ACCOUNTANT">ACCOUNTANT</option><option value="BACKUP_ADMIN">BACKUP_ADMIN</option>
-                          </select>
-                          <input type="text" value={memberTitle} onChange={(e) => setMemberTitle(e.target.value)} placeholder={tr(lang, "المسمى", "Title")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                        </div>
-                      </>}
-                      <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{tr(lang, "حفظ المستخدم", "Save User")}</button>
-                    </form>
-                    <div className="rounded-xl border divide-y divide-slate-200 dark:divide-[#18332a]">
-                      {panelUsers.map((user) => <div key={String(user.user_id || user.membership_id)} className="p-3 flex items-center justify-between gap-3">
-                        <div className="min-w-0"><p className="font-bold truncate">{String(user.full_name || "")}</p><p className="text-slate-500 font-mono truncate">{String(user.email || user.user_id || "")}</p></div>
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono">{String(user.platform_role || user.role_code || "")}</span>
-                      </div>)}
-                      {panelUsers.length === 0 && <p className="p-3 text-slate-500">{tr(lang, "لا يوجد مستخدمون لعرضهم.", "No users to display.")}</p>}
-                    </div>
-                  </>}
-                </div>
+                !meData ? (
+                  <p className="rounded-xl border p-4 text-xs text-slate-500">{tr(lang, "سجّل الدخول لإدارة فريق المتجر.", "Sign in to manage the store team.")}</p>
+                ) : storeAuthority.canManage ? (
+                  <StoreTeamPanel
+                    lang={lang}
+                    slug={profileStoreSlug}
+                    getHeaders={getBearerHeaders}
+                    isOwner={storeAuthority.isOwner}
+                    currentUserId={String(meData.user_id || "")}
+                    notify={notifyPanel}
+                  />
+                ) : (
+                  <p className="rounded-xl border p-4 text-xs text-slate-500">{tr(lang, "إدارة الفريق متاحة لمالك المتجر أو مديره فقط.", "Team management is available to the store owner or manager only.")}</p>
+                )
               )}
 
               {panelTab === "store_profile" && (
-                <div className="space-y-4">
-                  <form onSubmit={handleSaveWorkspaceStoreProfile} className="space-y-2.5 text-xs rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 bg-slate-50 dark:bg-[#0d211b]">
-                    <p className="font-bold">{tr(lang, "ملف المتجر والنطاق", "Store Profile & Domain")} · <span className="font-mono">{profileStoreSlug}</span></p>
-                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-[#1c382f] bg-white/70 dark:bg-[#091813] p-3">
-                      <StoreLogo name={String(storeProfile.brand_name_en || activeStore.nameEn)} imageUrl={storeProfile.logo_url || activeStore.logoUrl} className="w-12 h-12" />
-                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
-                        {logoUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع شعار المتجر", "Upload Store Logo")}
-                        <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" disabled={logoUploadBusy} onChange={(event) => void handleWorkspaceLogoUpload(event)} />
-                      </label>
-                      <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP, SVG · 2 MB</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input type="text" value={storeProfile.brand_name_ar} onChange={(e) => setStoreProfile({ ...storeProfile, brand_name_ar: e.target.value })} placeholder={tr(lang, "اسم العلامة بالعربية", "Brand Name (AR)")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={storeProfile.brand_name_en} onChange={(e) => setStoreProfile({ ...storeProfile, brand_name_en: e.target.value })} placeholder={tr(lang, "اسم العلامة بالإنجليزية", "Brand Name (EN)")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={storeProfile.city} onChange={(e) => setStoreProfile({ ...storeProfile, city: e.target.value })} placeholder={tr(lang, "المدينة", "City")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={storeProfile.phone} onChange={(e) => setStoreProfile({ ...storeProfile, phone: e.target.value })} placeholder={tr(lang, "الهاتف", "Phone")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={storeProfile.whatsapp} onChange={(e) => setStoreProfile({ ...storeProfile, whatsapp: e.target.value })} placeholder="WhatsApp" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="email" value={storeProfile.support_email} onChange={(e) => setStoreProfile({ ...storeProfile, support_email: e.target.value })} placeholder={tr(lang, "بريد الدعم", "Support Email")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={storeProfile.working_hours} onChange={(e) => setStoreProfile({ ...storeProfile, working_hours: e.target.value })} placeholder={tr(lang, "ساعات العمل", "Working Hours")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={storeProfile.tax_or_cr_number} onChange={(e) => setStoreProfile({ ...storeProfile, tax_or_cr_number: e.target.value })} placeholder={tr(lang, "السجل التجاري / الرقم الضريبي", "CR / Tax Number")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    </div>
-                    <input type="text" value={storeProfile.subdomain_host} onChange={(e) => setStoreProfile({ ...storeProfile, subdomain_host: e.target.value })} placeholder={`${profileStoreSlug}.spareparts-ye.online`} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813] font-mono" />
-                    <input type="text" value={storeProfile.custom_domain} onChange={(e) => setStoreProfile({ ...storeProfile, custom_domain: e.target.value })} placeholder={tr(lang, "نطاق مخصص (اختياري)", "Custom Domain (optional)")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813] font-mono" />
-                    <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{tr(lang, "حفظ ملف المتجر", "Save Store Profile")}</button>
-                  </form>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <a href={profileStorefrontUrl} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg border border-emerald-600/50 text-emerald-800 dark:text-emerald-300 font-semibold">{tr(lang, "فتح واجهة المتجر", "Open Storefront")} ↗</a>
-                    <a href={profilePortalUrl} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] font-semibold">{tr(lang, "فتح بوابة العملاء", "Open Client Portal")} ↗</a>
-                  </div>
-                  <p className="text-[11px] font-mono text-slate-500 break-all">{profileStorefrontUrl}</p>
-                </div>
+                <StoreBrandingStudio
+                  lang={lang}
+                  slug={profileStoreSlug}
+                  getHeaders={getBearerHeaders}
+                  isOwner={storeAuthority.isOwner}
+                  notify={notifyPanel}
+                  onSaved={applySavedBranding}
+                />
               )}
             </div>
           </div>
@@ -3169,6 +3001,12 @@ export const StoreWorkspaceShell: React.FC = () => {
                 </tr>
               </tfoot>
             </table>
+            {(workspaceBranding.invoiceFooterAr || workspaceBranding.invoiceFooterEn) && (
+              <div className="mt-6 pt-3 border-t border-slate-300 text-xs text-slate-600 space-y-1 text-center">
+                {workspaceBranding.invoiceFooterAr && <p dir="rtl" className="whitespace-pre-line">{workspaceBranding.invoiceFooterAr}</p>}
+                {workspaceBranding.invoiceFooterEn && <p dir="ltr" className="whitespace-pre-line">{workspaceBranding.invoiceFooterEn}</p>}
+              </div>
+            )}
           </div>
         </div>
       )}
