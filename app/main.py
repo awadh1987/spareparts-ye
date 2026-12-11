@@ -872,6 +872,7 @@ from app.routers import (  # noqa: E402
     orders_and_threads,
     parts_and_media,
     saas_admin,
+    session_config_verify,
     stock_and_fitment,
 )
 
@@ -933,3 +934,4 @@ app.include_router(governance.router)
 app.include_router(notifications.router)
 app.include_router(inventory_payments.router)
 app.include_router(accounting_and_rfq.router)
+app.include_router(session_config_verify.router)

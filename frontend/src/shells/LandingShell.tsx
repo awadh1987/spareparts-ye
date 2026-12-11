@@ -1,28 +1,50 @@
-import React, { useMemo, useState } from "react";
-import { StoreLogo } from "../components/BrandImages.tsx";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Building2,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
   Globe,
+  KeyRound,
+  Lock,
+  Menu,
   MessageCircle,
   Monitor,
   Moon,
   Phone,
+  QrCode,
   Search,
   ShieldCheck,
   Smartphone,
   Store,
   Sun,
   UserCheck,
+  Wallet,
+  X,
 } from "lucide-react";
-import { useSpmp } from "../context/SpmpContext.tsx";
-import type { Currency, PlanTierId } from "../types/spmp.ts";
+import { StoreLogo } from "../components/BrandImages.tsx";
+import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
+import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
+import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
+import { useSpmp, type InstantProvisionResult } from "../context/SpmpContext.tsx";
+import type { Currency, PaymentMethod, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
+import { downloadNativePackageBundle } from "../utils/localDbSyncEngine.ts";
+import {
+  QrMatrixSvg,
+  verifyDocumentInState,
+  type QrVerifiedDocumentResult,
+} from "../utils/qrVerify.tsx";
+import { resolvePlatformLogo, resolveStoreLogo } from "../utils/storeBranding.tsx";
+import {
+  buildPlatformWhatsAppUrl,
+  buildStorePublicOrigin,
+  buildWhatsAppHref,
+} from "../utils/whatsappShare.ts";
 
 export const LandingShell: React.FC = () => {
   const {
@@ -33,43 +55,62 @@ export const LandingShell: React.FC = () => {
     setTheme,
     navigateTo,
     setActiveStoreSlug,
+    instantProvisionStore,
+    setOfflineArchModalOpen,
+    showToast,
   } = useSpmp();
 
-  const [planCurrency, setPlanCurrency] = useState<Currency>("YER");
-  const [billingCycleUi, setBillingCycleUi] = useState<"monthly" | "annual">("monthly");
+  const cfg = state.platformConfig;
+  const provFormRef = useRef<HTMLDivElement | null>(null);
+
+  const [planCurrency, setPlanCurrency] = useState<Currency>("USD");
+  const [billingCycleUi, setBillingCycleUi] = useState<"monthly" | "yearly">("yearly");
   const [selectedPlanTier, setSelectedPlanTier] = useState<PlanTierId>("pro");
 
-  // Quick lookup widget (OEM / SKU / invoice / reference)
-  const [lookupQuery, setLookupQuery] = useState("");
+  // Public QR / Voucher & Invoice Verification state
+  const [verifyInput, setVerifyInput] = useState("");
+  const [verifiedDoc, setVerifiedDoc] = useState<QrVerifiedDocumentResult | null>(null);
+  const [verifyNotFound, setVerifyNotFound] = useState(false);
+
+  // Quick OEM & World Brand/Factory cross-store search state
+  const [oemLookup, setOemLookup] = useState("");
+  const [landingBrandFilter, setLandingBrandFilter] = useState("all");
 
   // Active merchant portals filter
   const [storeSearch, setStoreSearch] = useState("");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Copy settlement summary state
+  const scrollToLandingSection = (sectionId: string, focusFirstInput = false) => {
+    const el = document.getElementById(sectionId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (focusFirstInput) {
+      window.setTimeout(() => {
+        const firstInput = el.querySelector<HTMLInputElement>("input");
+        firstInput?.focus({ preventScroll: true });
+      }, 350);
+    }
+  };
+
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copiedCreds, setCopiedCreds] = useState(false);
 
-  // Public merchant registration request state
-  const [regSlug, setRegSlug] = useState("");
-  const [regName, setRegName] = useState("");
-  const [regBrandAr, setRegBrandAr] = useState("");
-  const [regBrandEn, setRegBrandEn] = useState("");
-  const [regContactName, setRegContactName] = useState("");
-  const [regContactEmail, setRegContactEmail] = useState("");
-  const [regCity, setRegCity] = useState("صنعاء");
-  const [regPhone, setRegPhone] = useState("");
-  const [regWhatsapp, setRegWhatsapp] = useState("");
-  const [regPaymentMethod, setRegPaymentMethod] = useState("kuraimi");
-  const [regTransferRef, setRegTransferRef] = useState("");
-  const [regMarketplaceOptIn, setRegMarketplaceOptIn] = useState(true);
-  const [regNotes, setRegNotes] = useState("");
-  const [regWebsiteTrap, setRegWebsiteTrap] = useState("");
-  const [regSubmitting, setRegSubmitting] = useState(false);
-  const [regError, setRegError] = useState("");
-  const [regResult, setRegResult] = useState<{
-    id: string;
-    slug: string;
-    status: string;
-  } | null>(null);
+  // Instant Provisioning Form state
+  const [provBrandAr, setProvBrandAr] = useState("");
+  const [provSlug, setProvSlug] = useState("");
+  const [provOwnerName, setProvOwnerName] = useState("");
+  const [provPhone, setProvPhone] = useState("");
+  const [provEmail, setProvEmail] = useState("");
+  const [provPasswordMode, setProvPasswordMode] = useState<"auto" | "custom">("auto");
+  const [provCustomPassword, setProvCustomPassword] = useState("");
+  const [provPaymentChannel, setProvPaymentChannel] = useState<"bank_transfer" | "ewallet">(
+    "bank_transfer"
+  );
+  const [provWalletMethod, setProvWalletMethod] = useState<PaymentMethod>("kuraimi");
+  const [provTransferRef, setProvTransferRef] = useState("");
+  const [provSubmitting, setProvSubmitting] = useState(false);
+  const [provError, setProvError] = useState("");
+  const [activatedStore, setActivatedStore] = useState<InstantProvisionResult | null>(null);
 
   const activeStores = useMemo(
     () => state.stores.filter((s) => s.isActive),
@@ -91,1173 +132,1533 @@ export const LandingShell: React.FC = () => {
 
   const totalPartsCount = state.parts.filter((p) => p.isPublished).length;
   const totalWarehousesCount = state.warehouses.length;
-  const totalOrdersCount = state.orders?.length ?? 0;
+  const totalPartnersCount = state.workshopClients.length + state.vendors.length;
 
-  const plansList = useMemo(
-    () => Object.values(state.plans || {}),
-    [state.plans]
-  );
+  const totalInventoryYerApprox = useMemo(() => {
+    let total = 0;
+    for (const b of state.stockBuckets) {
+      const part = state.parts.find((p) => p.id === b.partId);
+      if (!part) continue;
+      const cost = part.unitCost || part.unitPrice * 0.72;
+      const fxToYer = part.currency === "USD" ? 535 : part.currency === "SAR" ? 142 : 1;
+      total += b.onHand * cost * fxToYer;
+    }
+    return Math.round(total);
+  }, [state.stockBuckets, state.parts]);
+
+  const plansList = useMemo(() => state.plans || [], [state.plans]);
 
   const activePlanDef = useMemo(
     () => plansList.find((p) => p.id === selectedPlanTier) || plansList[0],
     [plansList, selectedPlanTier]
   );
 
-  const computedAmount = useMemo(() => {
-    if (!activePlanDef) return 0;
-    const base = activePlanDef.prices?.[planCurrency] ?? 0;
-    return billingCycleUi === "annual" ? Math.round(base * 10) : base;
-  }, [activePlanDef, planCurrency, billingCycleUi]);
+  const getPlanPrice = (planId: PlanTierId, cur: Currency, cycle: "monthly" | "yearly") => {
+    const found = plansList.find((p) => p.id === planId);
+    const monthly = found?.prices?.[cur] ?? 0;
+    return cycle === "yearly" ? Math.round(monthly * 10) : monthly;
+  };
+
+  const computedAmount = useMemo(
+    () => getPlanPrice(selectedPlanTier, planCurrency, billingCycleUi),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedPlanTier, planCurrency, billingCycleUi, plansList]
+  );
+
+  const previewSlug = useMemo(() => {
+    const raw = provSlug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return raw || "your-store";
+  }, [provSlug]);
 
   const ArrowIcon = lang === "ar" ? ArrowLeft : ArrowRight;
 
-  const handleLookupSubmit = (e: React.FormEvent) => {
+  const runQrVerification = (queryOverride?: string) => {
+    const q = (queryOverride ?? verifyInput).trim();
+    if (!q) return;
+    if (queryOverride) setVerifyInput(queryOverride);
+    const localHit = verifyDocumentInState(q, state);
+    if (localHit) {
+      setVerifiedDoc(localHit);
+      setVerifyNotFound(false);
+      return;
+    }
+    setVerifiedDoc(null);
+    setVerifyNotFound(true);
+  };
+
+  const handleOemSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = lookupQuery.trim();
-    if (cleaned) {
-      try {
+    const cleaned = oemLookup.trim();
+    try {
+      if (cleaned) {
         sessionStorage.setItem("spmp_initial_search", cleaned);
-      } catch {
-        // ignore storage errors
+      } else {
+        sessionStorage.removeItem("spmp_initial_search");
       }
+      if (landingBrandFilter && landingBrandFilter !== "all") {
+        sessionStorage.setItem("spmp_initial_brand", landingBrandFilter);
+      } else {
+        sessionStorage.removeItem("spmp_initial_brand");
+      }
+    } catch {
+      // ignore
     }
     navigateTo("marketplace");
   };
 
   const handleCopySettlement = async () => {
-    const textToCopy = [
-      `Platform: SPMP Yemen (spareparts-ye.online)`,
-      `Store Slug: ${regSlug.trim().toLowerCase() || "pending-slug"}`,
-      `Plan: ${selectedPlanTier} (${billingCycleUi})`,
-      `Amount: ${formatMoney(computedAmount, planCurrency)}`,
-      `Method: ${regPaymentMethod}`,
-      regTransferRef.trim() ? `Ref: ${regTransferRef.trim()}` : "",
-    ]
-      .filter(Boolean)
-      .join(" | ");
-
+    const text = [
+      `SPMP Yemen (spareparts-ye.online)`,
+      `Plan: ${selectedPlanTier.toUpperCase()} (${billingCycleUi === "yearly" ? "365d" : "30d"})`,
+      `Required Amount: ${formatMoney(computedAmount, planCurrency)}`,
+      `Kuraimi Corporate Account: ${cfg.kuraimiAccount} (YER/SAR/USD)`,
+      `Jawali / OneCash / Jeeb Merchant ID: ${cfg.ewalletMerchantId}`,
+    ].join(" | ");
     try {
-      await navigator.clipboard.writeText(textToCopy);
+      await navigator.clipboard.writeText(text);
       setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 2000);
+      window.setTimeout(() => setCopiedSummary(false), 2000);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   };
 
-  const handleMerchantRegistrationSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setRegError("");
-    setRegResult(null);
-    setRegSubmitting(true);
-
-    const combinedNotes = [
-      regTransferRef.trim() ? `Transfer Ref: ${regTransferRef.trim()}` : "",
-      regNotes.trim(),
-    ]
-      .filter(Boolean)
-      .join(" | ");
-
+  const handleCopyCredentials = async () => {
+    if (!activatedStore) return;
+    const text = [
+      `Store Hub: ${activatedStore.subdomainUrl}`,
+      `Admin Email: ${activatedStore.adminEmail}`,
+      `Username: ${activatedStore.adminUsername}`,
+      `Password: ${activatedStore.adminPassword}`,
+      `License: ${activatedStore.licenseSignature}`,
+    ].join("\n");
     try {
-      const response = await fetch("/api/v1/public/merchant-registrations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug: regSlug.trim().toLowerCase(),
-          name: regName.trim(),
-          brand_name_ar: regBrandAr.trim() || null,
-          brand_name_en: regBrandEn.trim() || null,
-          contact_name: regContactName.trim(),
-          contact_email: regContactEmail.trim() || null,
-          city: regCity.trim() || "صنعاء",
-          phone: regPhone.trim() || null,
-          whatsapp: regWhatsapp.trim() || null,
-          default_currency: planCurrency,
-          plan_tier: selectedPlanTier,
-          billing_cycle: billingCycleUi === "annual" ? "yearly" : "monthly",
-          payment_method: regPaymentMethod,
-          marketplace_opt_in: regMarketplaceOptIn,
-          notes: combinedNotes || null,
-          website: regWebsiteTrap,
-        }),
+      await navigator.clipboard.writeText(text);
+      setCopiedCreds(true);
+      window.setTimeout(() => setCopiedCreds(false), 2200);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleInstantProvisionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProvError("");
+    setProvSubmitting(true);
+    try {
+      const effectiveMethod: PaymentMethod =
+        provPaymentChannel === "bank_transfer" ? "bank_transfer" : provWalletMethod;
+      const result = await instantProvisionStore({
+        brandNameAr: provBrandAr,
+        brandNameEn: provSlug.trim() || undefined,
+        slug: provSlug.trim() || undefined,
+        ownerName: provOwnerName,
+        phone: provPhone,
+        email: provEmail,
+        planTier: selectedPlanTier,
+        billingCycle: billingCycleUi,
+        currency: planCurrency,
+        amount: computedAmount,
+        passwordMode: provPasswordMode,
+        customPassword: provPasswordMode === "custom" ? provCustomPassword : undefined,
+        paymentChannel: provPaymentChannel,
+        paymentMethod: effectiveMethod,
+        transferReference: provTransferRef,
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setRegError(
-          typeof data?.detail === "string"
-            ? data.detail
-            : tr(
-                lang,
-                "تعذر إرسال طلب تسجيل المتجر.",
-                "Failed to submit merchant registration."
-              )
+      if (!result.ok) {
+        setProvError(
+          tr(
+            lang,
+            result.errorAr || "تعذر تفعيل المتجر — تحقق من البيانات",
+            result.errorEn || "Unable to activate store"
+          )
         );
         return;
       }
-      setRegResult({
-        id: String(data.id),
-        slug: String(data.slug),
-        status: String(data.status),
-      });
-      setRegSlug("");
-      setRegName("");
-      setRegBrandAr("");
-      setRegBrandEn("");
-      setRegContactName("");
-      setRegContactEmail("");
-      setRegPhone("");
-      setRegWhatsapp("");
-      setRegTransferRef("");
-      setRegNotes("");
-    } catch {
-      setRegError(
-        tr(
-          lang,
-          "حدث خطأ في الاتصال بالخادم.",
-          "Network error while submitting request."
-        )
-      );
+      setActivatedStore(result);
     } finally {
-      setRegSubmitting(false);
+      setProvSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50">
-      {/* 1. Top Navigation Bar with spareparts-ye Logo & Theme/Language Controls */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 dark:border-[#18332a] bg-white/95 dark:bg-[#0a1a15]/95 backdrop-blur">
-        <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-4 px-6 py-3.5">
-          <div className="flex items-center gap-3">
-            <a
-              href="#/"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo("landing");
-              }}
-              className="inline-flex items-center gap-3"
-            >
-              <img
-                src="/logo.svg"
-                alt="spareparts-ye.online"
-                className="w-9 h-9 rounded-xl object-contain bg-emerald-50 dark:bg-emerald-950/60 p-1 border border-emerald-200/80 dark:border-emerald-800/60"
-              />
-              <div>
-                <span className="text-base font-bold tracking-tight text-slate-900 dark:text-emerald-50 block">
-                  {tr(
-                    lang,
-                    "منصة قطع الغيار والمستودعات الموحدة (SPMP)",
-                    "SPMP — Unified Spare Parts & Warehouse Platform"
-                  )}
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  spareparts-ye.online ·{" "}
-                  {tr(
-                    lang,
-                    "سوق التوافق الهندسي وبوابات التجار والمستودعات",
-                    "Fitment Marketplace, Merchant Portals & Warehouse ERP"
-                  )}
-                </span>
-              </div>
-            </a>
-          </div>
+    <div className="min-h-screen bg-slate-50 dark:bg-[#080e1a] text-slate-900 dark:text-slate-100">
+      {/* Optional Live Announcement Strip from Super-Admin Landing Studio */}
+      {cfg.announcementEnabled && (cfg.announcementAr || cfg.announcementEn) && (
+        <div className="bg-emerald-700 text-white px-6 py-2 text-xs font-semibold text-center">
+          {tr(lang, cfg.announcementAr, cfg.announcementEn)}
+        </div>
+      )}
 
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+      {/* Clean Platform Header */}
+      <header className="border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0b1324]/95 backdrop-blur">
+        <div className="max-w-[1360px] mx-auto flex items-center justify-between gap-3 px-4 sm:px-6 py-3">
+          {/* Platform Brand Identity */}
+          <a
+            href="#/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo("landing");
+            }}
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-start"
+          >
+            <StoreLogo
+              name={tr(lang, cfg.platformBrandAr, cfg.platformBrandEn)}
+              imageUrl={resolvePlatformLogo(cfg)}
+              className="w-9 h-9 sm:w-10 sm:h-10 shrink-0"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+                {tr(lang, cfg.platformBrandAr, cfg.platformBrandEn)}
+              </span>
+              <span className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {tr(lang, cfg.platformSubtitleAr, cfg.platformSubtitleEn)}
+              </span>
+            </span>
+          </a>
+
+          {/* Desktop Platform Utility & Entry Controls */}
+          <div className="hidden md:flex flex-wrap items-center gap-2 shrink-0 text-xs">
+            <HeaderStandaloneAndThemeControls />
+
             <button
               type="button"
               onClick={() => navigateTo("marketplace")}
-              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] hover:border-emerald-500 text-slate-700 dark:text-slate-200 font-medium transition-colors whitespace-nowrap shrink-0"
             >
-              {tr(lang, "سوق قطع الغيار", "Marketplace")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo("portal")}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 transition-colors"
-            >
-              {tr(lang, "بوابة العملاء", "Client Portal")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo("workspace")}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] hover:border-emerald-600 transition-colors"
-            >
-              {tr(lang, "دخول التجار (/app)", "Merchant Login (/app)")}
+              <Store className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{tr(lang, "سوق قطع الغيار", "Parts Marketplace")}</span>
             </button>
 
-            {/* Theme Switcher */}
             <button
               type="button"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              aria-label={tr(lang, "تبديل المظهر", "Toggle theme")}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] hover:border-emerald-500 text-slate-700 dark:text-slate-200 font-medium transition-colors whitespace-nowrap shrink-0"
             >
               {theme === "dark" ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{tr(lang, "نهاري", "Light")}</span>
-                </>
+                <Sun className="w-3.5 h-3.5 text-emerald-400" />
               ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>{tr(lang, "ليلي", "Dark")}</span>
-                </>
+                <Moon className="w-3.5 h-3.5 text-slate-600" />
               )}
             </button>
 
-            {/* Language Switcher */}
+            <button
+              type="button"
+              onClick={() => scrollToLandingSection("active-portals")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-600/45 bg-emerald-500/10 hover:border-emerald-500 text-emerald-800 dark:text-emerald-300 font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>{tr(lang, "بوابة العملاء", "Client Portals")}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setLang(lang === "ar" ? "en" : "ar")}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] hover:border-emerald-500 text-slate-700 dark:text-slate-200 font-medium transition-colors whitespace-nowrap shrink-0"
             >
-              <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>{lang === "ar" ? "EN" : "العربية"}</span>
+              <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
+              <span>{lang === "ar" ? "English" : "العربية"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => scrollToLandingSection("store-registration-form", true)}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors whitespace-nowrap shrink-0"
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>{tr(lang, "سجّل متجرك", "Register Your Store")}</span>
+            </button>
+          </div>
+
+          {/* Mobile Compact Actions + Menu Drawer Button */}
+          <div className="flex md:hidden items-center gap-1.5 shrink-0 text-xs">
+            <button
+              type="button"
+              onClick={() => navigateTo("marketplace")}
+              className="min-h-[44px] inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold whitespace-nowrap"
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>{tr(lang, "السوق", "Market")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+              aria-expanded={mobileNavOpen}
+              aria-label={tr(lang, "قائمة المنصة", "Platform menu")}
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] text-slate-700 dark:text-slate-200"
+            >
+              {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
           </div>
         </div>
+
+        {/* Mobile Collapsible Navigation Sheet */}
+        {mobileNavOpen && (
+          <div className="md:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1324] px-4 py-3 space-y-2.5 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  scrollToLandingSection("active-portals");
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-lg border border-emerald-600/45 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>{tr(lang, "بوابات المتاجر", "Store Portals")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  scrollToLandingSection("store-registration-form", true);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{tr(lang, "سجّل متجرك", "Register Store")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  navigateTo("global_login");
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{tr(lang, "الدخول الموحد", "Sign In")}</span>
+              </button>
+              <a
+                href={buildPlatformWhatsAppUrl({
+                  lang,
+                  brandAr: cfg.platformBrandAr,
+                  brandEn: cfg.platformBrandEn,
+                  targetPhone: cfg.supportWhatsapp || cfg.supportPhone,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>{tr(lang, "واتساب المنصة", "WhatsApp")}</span>
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <HeaderStandaloneAndThemeControls />
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] inline-flex items-center gap-1"
+                >
+                  {theme === "dark" ? (
+                    <Sun className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-slate-600" />
+                  )}
+                  <span>{theme === "dark" ? tr(lang, "فاتح", "Light") : tr(lang, "داكن", "Dark")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] inline-flex items-center gap-1 font-semibold"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>{lang === "ar" ? "English" : "العربية"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main className="max-w-[1360px] mx-auto px-6 py-8 space-y-10">
-        {/* 2. Hero + Quick OEM / Order Lookup Card */}
-        <section className="rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-6 md:p-8 shadow-sm">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                <span>
-                  {tr(
-                    lang,
-                    "البنية السحابية لقطع الغيار والمولدات والمعدات في اليمن",
-                    "Cloud Infrastructure for Auto Parts, Generators & Heavy Equipment"
-                  )}
-                </span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl lg:text-[2.15rem] font-bold tracking-tight text-slate-900 dark:text-emerald-50 leading-[1.22]">
-                {tr(
-                  lang,
-                  "المنصة المتكاملة لمتاجر قطع الغيار وإدارة المستودعات وبوابات العملاء",
-                  "Integrated Spare Parts Marketplace, Warehouse ERP & Client Portals"
-                )}
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                {tr(
-                  lang,
-                  "كتالوج أصناف متعدد المتاجر (جملة وتجزئة)، إدارة الفروع والمستودعات بأرصدة الأربعة، بوابة عملاء مستقلة لكل متجر لطلبات الشراء وكشوف الحساب، وصفحة رئيسية لكل متجر بمعرّفه الخاص.",
-                  "Multi-store parts catalog (wholesale & retail), 4-bucket warehouse inventory, per-store client portals for orders & statements, and dedicated <slug> store home pages."
-                )}
-              </p>
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <a
-                  href="#merchant-registration"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
-                >
-                  <span>
-                    {tr(lang, "سجّل متجرك الآن", "Register Your Store")}
-                  </span>
-                  <ArrowIcon className="w-3.5 h-3.5" />
-                </a>
-                <a
-                  href="#active-portals"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-[#214237] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-600 transition-colors"
-                >
-                  <Store className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>
-                    {tr(lang, "استعراض بوابات المتاجر", "Browse Active Stores")}
-                  </span>
-                </a>
-              </div>
-            </div>
+      <main className="max-w-[1360px] mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-10 sm:space-y-12">
+        {/* Hero Split: Main Value Proposition + Public QR Voucher & Invoice Verification */}
+        <section id="qr-verification" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+          <div
+            className={`${
+              cfg.showQrVerifier ? "lg:col-span-7" : "lg:col-span-12"
+            } flex flex-col justify-center space-y-4`}
+          >
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              {tr(lang, cfg.heroEyebrowAr, cfg.heroEyebrowEn)}
+            </p>
 
-            {/* Quick Part / OEM / Reference Lookup Box */}
-            <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50 dark:bg-[#0d211b] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                  {tr(
-                    lang,
-                    "البحث السريع عن رقم قطعة OEM أو بديل أو قدرة kVA",
-                    "Quick OEM Part, Cross-Reference & kVA Lookup"
-                  )}
-                </span>
-                <span className="font-mono text-[11px] text-slate-500">
-                  OEM / SKU
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                {tr(
-                  lang,
-                  "ابحث مباشرة برقم القطعة بدون شرطات (مثل 0446560320) أو باسم القطعة للانتقال إلى السوق الموحد.",
-                  "Search by normalized part number (e.g. 0446560320), OEM code, or part title in the marketplace."
-                )}
-              </p>
-              <form onSubmit={handleLookupSubmit} className="flex items-center gap-2">
+            <h1
+              className="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight text-slate-900 dark:text-white leading-[1.2]"
+              style={{ textWrap: "balance" }}
+            >
+              {tr(lang, cfg.heroTitleAr, cfg.heroTitleEn)}
+            </h1>
+
+            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+              {tr(lang, cfg.heroDescriptionAr, cfg.heroDescriptionEn)}
+            </p>
+
+            {cfg.showOemQuickSearch && (
+              <form
+                onSubmit={handleOemSearch}
+                className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1 max-w-2xl"
+              >
                 <input
                   type="text"
-                  value={lookupQuery}
-                  onChange={(e) => setLookupQuery(e.target.value)}
+                  value={oemLookup}
+                  onChange={(e) => setOemLookup(e.target.value)}
                   placeholder={tr(
                     lang,
-                    "أدخل رقم القطعة OEM أو اسم الصنف...",
-                    "Enter OEM part number or SKU..."
+                    "ابحث برقم القطعة OEM أو البديل أو قدرة المولد kVA...",
+                    "Search OEM number, cross-reference, or generator kVA..."
                   )}
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#091813] text-xs"
+                  className="sm:col-span-5 px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111c30] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
+                <div className="sm:col-span-4">
+                  <WorldBrandDropdown
+                    lang={lang}
+                    value={landingBrandFilter}
+                    onChange={setLandingBrandFilter}
+                    partsForCounts={state.parts.filter((p) => p.isPublished)}
+                    allLabelAr="كل الشركات والمصانع (+135)"
+                    allLabelEn="All World Brands (135+)"
+                    compact
+                  />
+                </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950 text-xs font-bold whitespace-nowrap"
+                  className="sm:col-span-3 spmp-identity-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  <span>{tr(lang, "بحث", "Search")}</span>
+                  <span>{tr(lang, "بحث في السوق", "Search Market")}</span>
                 </button>
               </form>
-            </div>
-          </div>
-        </section>
-
-        {/* 3. Active Merchant / Store Portals ("بوابات المنشآت النشطة") */}
-        <section
-          id="active-portals"
-          className="rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-6 md:p-8 shadow-sm space-y-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-emerald-50">
-                  {tr(
-                    lang,
-                    "بوابات المنشآت النشطة (صفحة المتجر وبوابة العملاء)",
-                    "Active Merchant Portals (Store Home & Client Portal)"
-                  )}
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                  {activeStores.length} {tr(lang, "منشأة نشطة", "active")}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {tr(
-                  lang,
-                  "لكل متجر صفحته الخاصة بمعرّف (<slug>) وبوابة عملائه الخاصة لمتابعة الطلبات وكشوف الحساب.",
-                  "Each store has its own <slug> storefront home page and dedicated client portal."
-                )}
-              </p>
-            </div>
-
-            <div className="w-full sm:w-72 relative">
-              <input
-                type="text"
-                value={storeSearch}
-                onChange={(e) => setStoreSearch(e.target.value)}
-                placeholder={tr(
-                  lang,
-                  "ابحث باسم المتجر أو المعرّف أو المدينة...",
-                  "Search store name, slug, or city..."
-                )}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] text-xs"
-              />
-            </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredPortals.map((st) => (
-              <div
-                key={st.id}
-                className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#0d211b] p-4 flex flex-col justify-between gap-4 hover:border-emerald-500/60 transition-colors"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <StoreLogo name={tr(lang, st.nameAr, st.nameEn)} imageUrl={st.logoUrl} className="w-10 h-10" />
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50 truncate">
-                        {tr(lang, st.nameAr, st.nameEn)}
-                      </h3>
-                    </div>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
-                      {st.planTier}
-                    </span>
+          {cfg.showQrVerifier && (
+            <div className="lg:col-span-5 spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                      {tr(
+                        lang,
+                        "التحقق العام من السندات والفواتير",
+                        "Public Voucher & Invoice Verification"
+                      )}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {tr(
+                        lang,
+                        "تحقق فوري من صحة الفواتير وعروض الأسعار وسندات القبض الصادرة برمز QR",
+                        "Instant authenticity check for QR-stamped invoices, quotes, and payment receipts"
+                      )}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1">
-                    {tr(lang, st.taglineAr, st.taglineEn)}
-                  </p>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                    <span className="font-mono" dir="ltr">
-                      /{st.slug} · {st.slug}.spareparts-ye.online
-                    </span>
-                    <span>
-                      {tr(lang, st.cityAr, st.cityEn)} · {st.defaultCurrency}
-                    </span>
-                  </div>
+                  <span className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <QrCode className="w-5 h-5" />
+                  </span>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200 dark:border-[#18332a]">
-                  <a
-                    href={`/portal/${encodeURIComponent(st.slug)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0a1a15] text-[11px] font-semibold hover:border-emerald-600 transition-colors"
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runQrVerification();
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={verifyInput}
+                    onChange={(e) => {
+                      setVerifyInput(e.target.value);
+                      setVerifyNotFound(false);
+                    }}
+                    placeholder={tr(
+                      lang,
+                      "أدخل رقم السند أو الفاتورة أو رمز QR...",
+                      "Enter voucher/invoice number or QR code..."
+                    )}
+                    className="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
-                    <UserCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    <span>{tr(lang, "بوابة العملاء", "Client Portal")}</span>
-                  </a>
+                    <Search className="w-3.5 h-3.5" />
+                    <span>{tr(lang, "تحقق", "Verify")}</span>
+                  </button>
+                </form>
 
-                  <div className="flex items-center gap-1.5">
-                    <a
-                      href={`/store/${encodeURIComponent(st.slug)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-100/70 transition-colors"
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>{tr(lang, "نماذج فورية:", "Try sample:")}</span>
+                  {["ORD-SAN-1041", "RFQ-2026-702", "PAY-ORD-501"].map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      onClick={() => runQrVerification(sample)}
+                      className="font-mono text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
                     >
-                      <ExternalLink className="w-3 h-3" />
-                      <span className="font-mono">/{st.slug}</span>
-                    </a>
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
+              {verifiedDoc && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 text-xs">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-bold">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {tr(lang, verifiedDoc.docTypeLabelAr, verifiedDoc.docTypeLabelEn)}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                      {verifiedDoc.verifyCode}
+                    </p>
+                    <p className="text-slate-700 dark:text-slate-200">
+                      {tr(lang, verifiedDoc.storeNameAr, verifiedDoc.storeNameEn)} ·{" "}
+                      <span className="font-mono font-bold tabular-nums">
+                        {formatMoney(verifiedDoc.amount, verifiedDoc.currency)}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {tr(lang, verifiedDoc.statusAr, verifiedDoc.statusEn)} ·{" "}
+                      <span className="font-mono tabular-nums">{verifiedDoc.issuedAt}</span>
+                    </p>
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveStoreSlug(st.slug);
-                        navigateTo("workspace", st.slug);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+                      onClick={() => navigateTo("hub", verifiedDoc.storeSlug)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline pt-0.5 whitespace-nowrap shrink-0"
                     >
-                      <span>{tr(lang, "دخول", "Enter")}</span>
+                      <span>
+                        {tr(lang, "فتح بوابة المتجر المُصدِر", "Open Issuing Store Hub")}
+                      </span>
                       <ArrowIcon className="w-3 h-3" />
                     </button>
                   </div>
+                  <QrMatrixSvg value={verifiedDoc.verifyCode} size={68} />
                 </div>
-              </div>
-            ))}
-          </div>
+              )}
+
+              {verifyNotFound && (
+                <p className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                  {tr(
+                    lang,
+                    "لم يتم العثور على مستند مطابق لهذا الرمز — تأكد من رقم الفاتورة أو السند.",
+                    "No matching verified document found for this code."
+                  )}
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
-        {/* 4. Plans & Billing Selector ("اشترك وفعّل منشأتك التجارية فوراً") */}
-        <section
-          id="pricing-plans"
-          className="rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-6 md:p-8 shadow-sm space-y-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-emerald-50">
-                {tr(
-                  lang,
-                  "اشترك وفعّل منشأتك التجارية فوراً",
-                  "Choose Your Plan & Launch Your Store"
-                )}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {tr(
-                  lang,
-                  "اختر الباقة ودورة الفوترة والعملة ثم أرسل طلب التسجيل ليتم تفعيل حسابك والمستودع الرئيسي.",
-                  "Pick a plan tier, billing cycle, and currency, then submit your registration request below."
-                )}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Billing Cycle Switcher */}
-              <div className="inline-flex rounded-xl border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] p-1 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setBillingCycleUi("monthly")}
-                  className={`px-3 py-1.5 rounded-lg transition-colors ${
-                    billingCycleUi === "monthly"
-                      ? "bg-emerald-600 text-white"
-                      : "text-slate-600 dark:text-slate-300"
-                  }`}
-                >
-                  {tr(lang, "شهري", "Monthly")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingCycleUi("annual")}
-                  className={`px-3 py-1.5 rounded-lg transition-colors ${
-                    billingCycleUi === "annual"
-                      ? "bg-emerald-600 text-white"
-                      : "text-slate-600 dark:text-slate-300"
-                  }`}
-                >
-                  {tr(lang, "سنوي (10 أشهر)", "Annual (10x)")}
-                </button>
+        {/* Active Store Portals Directory */}
+        {cfg.showActivePortals && (
+          <section id="active-portals" className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                  {tr(
+                    lang,
+                    "بوابات المنشآت والمتاجر النشطة (تسجيل الدخول)",
+                    "Active Store Workspaces & Client Portals"
+                  )}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {tr(
+                    lang,
+                    `${activeStores.length} منشأة نشطة · اختر منشأتك للدخول المباشر إلى مساحة العمل المعزولة وبوابة العملاء الخاصة بها`,
+                    `${activeStores.length} active stores · Select a store to open its isolated workspace hub and workshop client portal`
+                  )}
+                </p>
               </div>
 
-              {/* Currency Switcher */}
-              <div className="inline-flex rounded-xl border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] p-1 text-xs font-mono font-semibold">
-                {(["YER", "SAR", "USD"] as Currency[]).map((cur) => (
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <input
+                  type="text"
+                  value={storeSearch}
+                  onChange={(e) => setStoreSearch(e.target.value)}
+                  placeholder={tr(
+                    lang,
+                    "ابحث باسم المنشأة أو النطاق الفرعي...",
+                    "Search store name or subdomain..."
+                  )}
+                  className="w-full sm:w-72 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => navigateTo("global_login")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] hover:border-emerald-500 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>{tr(lang, "الدخول الموحد", "Standard Sign-In")}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredPortals.map((st) => (
+                <div
+                  key={st.id}
+                  className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        {tr(lang, st.nameAr, st.nameEn)}
+                      </h3>
+                      <p
+                        className="font-mono text-xs text-slate-500 dark:text-slate-400 truncate"
+                        dir="ltr"
+                      >
+                        https://{st.slug}.spareparts-ye.online
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 pt-0.5">
+                        {tr(lang, st.cityAr, st.cityEn)} · {st.defaultCurrency} ·{" "}
+                        {st.planTier.toUpperCase()}
+                      </p>
+                    </div>
+                    <StoreLogo
+                      name={tr(lang, st.nameAr, st.nameEn)}
+                      imageUrl={resolveStoreLogo(st)}
+                      className="w-10 h-10 shrink-0"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800/90">
+                    <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveStoreSlug(st.slug);
+                          navigateTo("portal", st.slug);
+                        }}
+                        className="hover:text-emerald-600 dark:hover:text-emerald-400 font-medium whitespace-nowrap shrink-0"
+                      >
+                        {tr(lang, "بوابة العملاء", "Client Portal")}
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveStoreSlug(st.slug);
+                          navigateTo("store_login", st.slug);
+                        }}
+                        className="hover:text-emerald-600 dark:hover:text-emerald-400 font-medium whitespace-nowrap shrink-0"
+                      >
+                        {tr(lang, "نظام ERP", "ERP Login")}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={buildWhatsAppHref(
+                          st.whatsapp || st.phone,
+                          lang === "ar"
+                            ? `${st.nameAr}\n${st.taglineAr}\n${buildStorePublicOrigin(st.slug, "hub")}`
+                            : `${st.nameEn}\n${st.taglineEn}\n${buildStorePublicOrigin(st.slug, "hub")}`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={tr(lang, "مشاركة رابط المتجر عبر واتساب", "Share store link on WhatsApp")}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors shrink-0"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveStoreSlug(st.slug);
+                          navigateTo("hub", st.slug);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>{tr(lang, "دخول", "Enter")}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Interactive Google Maps Store Hubs, Warehouses & Delivery Route Planner */}
+        <SpmpGoogleMapsHub scope="platform" compact />
+
+        {/* Instant Subscription & Store Activation */}
+        {cfg.showInstantProvisioning && (
+          <section id="instant-activation" className="space-y-6 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+                  {tr(
+                    lang,
+                    "اشترك وفعّل منشأتك التجارية فوراً",
+                    "Subscribe & Activate Your Spare Parts Store Immediately"
+                  )}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {tr(
+                    lang,
+                    "اختر الباقة والعملة وطريقة الدفع، ويصدر ترخيصك الموقّع ومساحة العمل المعزولة فور التفعيل.",
+                    "Choose your plan, currency, and settlement method to provision your isolated store subdomain and signed license immediately."
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] p-1 text-xs font-semibold">
                   <button
-                    key={cur}
                     type="button"
-                    onClick={() => setPlanCurrency(cur)}
-                    className={`px-3 py-1.5 rounded-lg transition-colors ${
-                      planCurrency === cur
-                        ? "bg-slate-900 dark:bg-emerald-500 text-white dark:text-slate-950"
+                    onClick={() => setBillingCycleUi("monthly")}
+                    className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      billingCycleUi === "monthly"
+                        ? "bg-emerald-600 text-white"
                         : "text-slate-600 dark:text-slate-300"
                     }`}
                   >
-                    {cur}
+                    {tr(lang, "شهري (30 يوماً)", "Monthly (30d)")}
                   </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {plansList.map((plan) => {
-              const isSelected = selectedPlanTier === plan.id;
-              const rawPrice = plan.prices?.[planCurrency] ?? 0;
-              const displayPrice =
-                billingCycleUi === "annual" ? Math.round(rawPrice * 10) : rawPrice;
-              return (
-                <div
-                  key={plan.id}
-                  onClick={() => setSelectedPlanTier(plan.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSelectedPlanTier(plan.id);
-                    }
-                  }}
-                  className={`cursor-pointer rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all ${
-                    isSelected
-                      ? "border-emerald-600 ring-2 ring-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20"
-                      : "border-slate-200 dark:border-[#1c382f] bg-slate-50/60 dark:bg-[#0d211b] hover:border-emerald-500/50"
-                  }`}
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-base font-bold text-slate-900 dark:text-emerald-50">
-                        {tr(lang, plan.nameAr, plan.nameEn)}
-                      </h3>
-                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-[#153128] text-slate-700 dark:text-emerald-200">
-                        {isSelected
-                          ? tr(lang, "محددة", "Selected")
-                          : plan.id.toUpperCase()}
-                      </span>
-                    </div>
-
-                    <div className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatMoney(displayPrice, planCurrency)}{" "}
-                      <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
-                        /{" "}
-                        {billingCycleUi === "annual"
-                          ? tr(lang, "سنة", "year")
-                          : tr(lang, "شهر", "month")}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      {tr(lang, plan.audienceAr, plan.audienceEn)}
-                    </p>
-
-                    <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200 pt-2 border-t border-slate-200 dark:border-[#18332a]">
-                      <li className="flex items-center gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>
-                          {plan.maxParts}{" "}
-                          {tr(lang, "صنف مفهرس كحد أقصى", "indexed parts max")}
-                        </span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>
-                          {plan.maxWarehouses}{" "}
-                          {tr(lang, "مستودعات", "warehouses")} · {plan.maxStaffSeats}{" "}
-                          {tr(lang, "مقاعد موظفين", "staff seats")}
-                        </span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>
-                          {tr(
-                            lang,
-                            "قيود محاسبية متوازنة وحوكمة اعتمادات",
-                            "Double-entry ledger & governance approvals"
-                          )}
-                        </span>
-                      </li>
-                    </ul>
-                  </div>
-
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedPlanTier(plan.id);
-                      document
-                        .getElementById("merchant-registration")
-                        ?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                    className={`w-full py-2 rounded-xl text-xs font-bold transition-colors ${
-                      isSelected
+                    onClick={() => setBillingCycleUi("yearly")}
+                    className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      billingCycleUi === "yearly"
                         ? "bg-emerald-600 text-white"
-                        : "bg-slate-900 dark:bg-[#153128] text-white hover:bg-emerald-700"
+                        : "text-slate-600 dark:text-slate-300"
                     }`}
                   >
-                    {tr(lang, "اختيار هذه الباقة", "Select Plan")}
+                    {tr(lang, "سنوي (365 يوماً)", "Annual (365d)")}
                   </button>
                 </div>
-              );
-            })}
-          </div>
-        </section>
 
-        {/* 5. Two-Column Settlement Summary + Public Merchant Registration Form */}
-        <section
-          id="merchant-registration"
-          className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
-        >
-          {/* Left Column: Official Settlement & Activation Summary */}
-          <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-6 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900 dark:text-emerald-50">
-                {tr(
-                  lang,
-                  "ملخص التسوية والتفعيل",
-                  "Settlement & Activation Summary"
-                )}
-              </h2>
-              <button
-                type="button"
-                onClick={() => void handleCopySettlement()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-[#214237] text-[11px] font-semibold"
-              >
-                <Copy className="w-3 h-3" />
-                <span>
-                  {copiedSummary
-                    ? tr(lang, "تم النسخ", "Copied")
-                    : tr(lang, "نسخ", "Copy")}
-                </span>
-              </button>
-            </div>
-
-            <div className="rounded-xl bg-slate-50 dark:bg-[#0d211b] border border-slate-200 dark:border-[#1c382f] p-4 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {tr(lang, "الباقة المختارة:", "Selected Plan:")}
-                </span>
-                <span className="font-mono font-bold uppercase text-emerald-700 dark:text-emerald-400">
-                  {selectedPlanTier} ({billingCycleUi})
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {tr(lang, "المبلغ التقديري:", "Estimated Amount:")}
-                </span>
-                <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                  {formatMoney(computedAmount, planCurrency)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {tr(lang, "رابط المتجر الخاص:", "Store Route Preview:")}
-                </span>
-                <span className="font-mono text-slate-800 dark:text-slate-200" dir="ltr">
-                  /{regSlug.trim().toLowerCase() || "your-store"}
-                </span>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {tr(
-                lang,
-                "بعد إرسال الطلب، يظهر فوراً في قائمة المراجعة ليتم اعتماد المتجر وتوليد هويته التجارية والمستودع الرئيسي WH-MAIN وصفحته وبوابة عملائه.",
-                "Once submitted, your request enters the review queue to provision your tenant record, store branding, WH-MAIN warehouse, store page, and client portal."
-              )}
-            </p>
-          </div>
-
-          {/* Right Column: Merchant Registration Request Form */}
-          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-6 md:p-7 shadow-sm space-y-5">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-emerald-50">
-                {tr(
-                  lang,
-                  "طلب تسجيل وتفعيل منشأة تجارية جديدة",
-                  "New Merchant Registration Request"
-                )}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {tr(
-                  lang,
-                  "أدخل بيانات متجرك ومسؤول الحساب لإرسال طلب الاعتماد.",
-                  "Fill in your business and contact details to submit a merchant registration request."
-                )}
-              </p>
-            </div>
-
-            <form
-              onSubmit={handleMerchantRegistrationSubmit}
-              className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs"
-            >
-              <input
-                type="text"
-                name="website"
-                tabIndex={-1}
-                autoComplete="off"
-                value={regWebsiteTrap}
-                onChange={(e) => setRegWebsiteTrap(e.target.value)}
-                className="hidden"
-                aria-hidden="true"
-              />
-
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "اسم المتجر / المنشأة*", "Business / Store Name*")}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={regName}
-                  onChange={(e) => setRegName(e.target.value)}
-                  placeholder={tr(
-                    lang,
-                    "مؤسسة تعز لقطع الغيار",
-                    "Taiz Spare Parts Trading"
-                  )}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "معرّف المتجر (Slug)*", "Store Slug*")}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={regSlug}
-                  onChange={(e) => setRegSlug(e.target.value)}
-                  placeholder="taiz-spare-parts"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "اسم المالك / المسؤول*", "Contact / Owner Name*")}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={regContactName}
-                  onChange={(e) => setRegContactName(e.target.value)}
-                  placeholder={tr(lang, "محمد الشرعبي", "Mohammed Al-Sharabi")}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "الجوال / واتساب", "Phone / WhatsApp")}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={regPhone}
-                    onChange={(e) => setRegPhone(e.target.value)}
-                    placeholder="+967 ..."
-                    className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                  />
-                  <input
-                    type="text"
-                    value={regWhatsapp}
-                    onChange={(e) => setRegWhatsapp(e.target.value)}
-                    placeholder={tr(lang, "واتساب", "WhatsApp")}
-                    className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                  />
+                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] p-1 text-xs font-mono font-semibold">
+                  {(["USD", "SAR", "YER"] as Currency[]).map((cur) => (
+                    <button
+                      key={cur}
+                      type="button"
+                      onClick={() => setPlanCurrency(cur)}
+                      className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        planCurrency === cur
+                          ? "bg-emerald-600 text-white"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      {cur}
+                    </button>
+                  ))}
                 </div>
               </div>
+            </div>
 
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "البريد الإلكتروني", "Email Address")}
-                </label>
-                <input
-                  type="email"
-                  value={regContactEmail}
-                  onChange={(e) => setRegContactEmail(e.target.value)}
-                  placeholder="store@example.com"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
+            {/* 3 Concrete Plan Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {plansList.map((plan) => {
+                const isSelected = selectedPlanTier === plan.id;
+                const priceVal = getPlanPrice(plan.id, planCurrency, billingCycleUi);
+                const durationDays = billingCycleUi === "yearly" ? 365 : 30;
+                return (
+                  <div
+                    key={plan.id}
+                    onClick={() => setSelectedPlanTier(plan.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedPlanTier(plan.id);
+                      }
+                    }}
+                    className={`spmp-card cursor-pointer rounded-xl border p-6 flex flex-col justify-between gap-5 transition-colors ${
+                      isSelected
+                        ? "spmp-cycle-always border-emerald-500 bg-emerald-50/40 dark:bg-[#102329]"
+                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e]"
+                    }`}
+                  >
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                          {tr(lang, plan.nameAr, plan.nameEn)}
+                        </h3>
+                        <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                          {plan.id === "pro"
+                            ? tr(lang, "الأكثر طلباً", "Most Popular")
+                            : isSelected
+                              ? tr(lang, "محددة", "Selected")
+                              : ""}
+                        </span>
+                      </div>
 
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "المدينة", "City")}
-                </label>
-                <input
-                  type="text"
-                  value={regCity}
-                  onChange={(e) => setRegCity(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
+                      <div className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {formatMoney(priceVal, planCurrency)}{" "}
+                        <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
+                          /{" "}
+                          {billingCycleUi === "yearly"
+                            ? tr(lang, "سنة", "year")
+                            : tr(lang, "شهر", "month")}
+                        </span>
+                      </div>
 
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "الاسم التجاري بالعربية", "Arabic Brand Name")}
-                </label>
-                <input
-                  type="text"
-                  value={regBrandAr}
-                  onChange={(e) => setRegBrandAr(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
+                      <div className="grid grid-cols-3 gap-2 py-3 border-y border-slate-200 dark:border-slate-800 text-center">
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {tr(lang, "مستخدمون", "Users")}
+                          </p>
+                          <p className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                            {plan.maxStaffSeats}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {tr(lang, "فروع/مستودعات", "Warehouses")}
+                          </p>
+                          <p className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                            {plan.maxWarehouses}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {tr(lang, "مدة (يوم)", "Days")}
+                          </p>
+                          <p className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                            {durationDays}
+                          </p>
+                        </div>
+                      </div>
 
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "الاسم التجاري بالإنجليزية", "English Brand Name")}
-                </label>
-                <input
-                  type="text"
-                  value={regBrandEn}
-                  onChange={(e) => setRegBrandEn(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
+                      <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                        <li className="flex items-center gap-2">
+                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span>
+                            {tr(
+                              lang,
+                              `حتى ${plan.maxParts.toLocaleString()} صنف متعدد الوحدات (حبة / طقم / كرتون)`,
+                              `Up to ${plan.maxParts.toLocaleString()} multi-unit SKUs (Piece / Set / Box)`
+                            )}
+                          </span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span>
+                            {tr(
+                              lang,
+                              "بوابة عملاء مستقلة وطلبات وكشوف حساب بـ 3 عملات",
+                              "Isolated workshop client portal & 3-currency statements"
+                            )}
+                          </span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span>
+                            {tr(
+                              lang,
+                              "شجرة حسابات من 6 أجيال وتوثيق QR وتصدير PDF / Excel",
+                              "6-tier Chart of Accounts, QR verification & PDF/Excel exports"
+                            )}
+                          </span>
+                        </li>
+                      </ul>
+                    </div>
 
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "طريقة الدفع", "Payment Method")}
-                </label>
-                <select
-                  value={regPaymentMethod}
-                  onChange={(e) => setRegPaymentMethod(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                >
-                  <option value="kuraimi">
-                    {tr(lang, "تحويل بنكي / الكريمي", "Kuraimi / Bank Transfer")}
-                  </option>
-                  <option value="bank_transfer">
-                    {tr(lang, "تحويل بنكي", "Bank Transfer")}
-                  </option>
-                  <option value="cash">
-                    {tr(lang, "نقداً / محفظة", "Cash / Wallet")}
-                  </option>
-                </select>
-              </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPlanTier(plan.id);
+                      }}
+                      className={`w-full py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        isSelected
+                          ? "bg-emerald-600 text-white"
+                          : "border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                      }`}
+                    >
+                      {isSelected
+                        ? tr(lang, "الباقة المختارة للتفعيل", "Selected for Activation")
+                        : tr(lang, "اختيار الباقة", "Choose Plan")}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
 
-              <div>
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "رقم مرجع التحويل (اختياري)", "Transfer Reference (Optional)")}
-                </label>
-                <input
-                  type="text"
-                  value={regTransferRef}
-                  onChange={(e) => setRegTransferRef(e.target.value)}
-                  placeholder="REF-12345"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] font-mono"
-                />
-              </div>
+            {/* 2-Column Split: Official Settlement Accounts + Instant Provisioning Form */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5 spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {tr(lang, "حسابات التسوية الرسمية", "Official Settlement Accounts")}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySettlement()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>
+                      {copiedSummary ? tr(lang, "تم النسخ", "Copied") : tr(lang, "نسخ", "Copy")}
+                    </span>
+                  </button>
+                </div>
 
-              <div className="sm:col-span-2">
-                <label className="block font-semibold mb-1">
-                  {tr(lang, "ملاحظات إضافية", "Notes")}
-                </label>
-                <input
-                  type="text"
-                  value={regNotes}
-                  onChange={(e) => setRegNotes(e.target.value)}
-                  placeholder={tr(
-                    lang,
-                    "تخصص القطع (سيارات، مولدات، معدات ثقيلة) أو تفاصيل إضافية...",
-                    "Parts specialty (auto, diesel generators, heavy machinery) or extra notes..."
-                  )}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                />
-              </div>
-
-              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-4 pt-1">
-                <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={regMarketplaceOptIn}
-                    onChange={(e) => setRegMarketplaceOptIn(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  <span>
-                    {tr(
-                      lang,
-                      "إدراج المتجر في سوق قطع الغيار العام بعد الاعتماد",
-                      "Include store in public marketplace upon approval"
-                    )}
+                <div className="flex items-center justify-between py-3 border-y border-slate-200 dark:border-slate-800 text-xs">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {tr(lang, "المبلغ المطلوب", "Required Amount")}
                   </span>
-                </label>
+                  <span className="font-mono text-base font-bold text-slate-900 dark:text-white tabular-nums">
+                    {formatMoney(computedAmount, planCurrency)}
+                  </span>
+                </div>
 
-                <button
-                  type="submit"
-                  disabled={regSubmitting}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-bold transition-colors"
-                >
-                  {regSubmitting
-                    ? tr(lang, "جاري الإرسال...", "Submitting...")
-                    : tr(
-                        lang,
-                        `متابعة وإرسال الطلب (${formatMoney(computedAmount, planCurrency)})`,
-                        `Submit Registration (${formatMoney(computedAmount, planCurrency)})`
-                      )}
-                </button>
+                <div className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center justify-between">
+                    <span>
+                      {tr(lang, "بنك الكريمي (YER / SAR / USD):", "Kuraimi Bank (Multi-CCY):")}
+                    </span>
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {cfg.kuraimiAccount}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>
+                      {tr(lang, "محفظة جوالي / ون كاش / جيب:", "Jawali / OneCash / Jeeb:")}
+                    </span>
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {cfg.ewalletMerchantId}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed pt-1">
+                  {tr(
+                    lang,
+                    "أدخل بيانات منشأتك في نموذج التفعيل الفوري المقابل (أو احفظها كمسودة / صدّرها إلى PDF وExcel)، وسيتم إنشاء النطاق الفرعي وحساب المدير والمستودع الرئيسي وشجرة الحسابات فوراً.",
+                    "Complete the Instant Activation form (or save as draft / export to PDF & Excel) to immediately provision your subdomain, admin credentials, main warehouse, and 6-tier COA."
+                  )}
+                </p>
               </div>
 
-              {regError && (
-                <p
-                  role="alert"
-                  className="sm:col-span-2 text-xs text-rose-600 dark:text-rose-400 font-semibold"
-                >
-                  {regError}
-                </p>
-              )}
-
-              {regResult && (
-                <div className="sm:col-span-2 rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 text-xs text-emerald-800 dark:text-emerald-200 font-semibold">
-                  {tr(
-                    lang,
-                    `تم إرسال طلب تسجيل المتجر (${regResult.slug}) بنجاح — الحالة: ${regResult.status} · رقم الطلب: ${regResult.id}`,
-                    `Registration submitted for (${regResult.slug}) — Status: ${regResult.status} · Request ID: ${regResult.id}`
-                  )}
+              <div
+                id="store-registration-form"
+                ref={provFormRef}
+                className="lg:col-span-7 spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 space-y-5 scroll-mt-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {tr(lang, "التفعيل الفوري للمتجر", "Instant Store Provisioning")}
+                  </h3>
+                  <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                    {activePlanDef ? tr(lang, activePlanDef.nameAr, activePlanDef.nameEn) : ""}
+                  </span>
                 </div>
-              )}
-            </form>
-          </div>
-        </section>
 
-        {/* 6. Live Platform KPI Strip */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex items-start justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {tr(lang, "توازن دفتر الأستاذ", "General Ledger Balance")}
-              </p>
-              <p className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1.5">
-                Σ DR = Σ CR
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                {tr(lang, "مطابقة قيود المحاسبة والأرصدة", "Balanced entries & stock buckets")}
-              </p>
-            </div>
-            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          </div>
+                {activatedStore ? (
+                  <div className="space-y-4 text-xs">
+                    <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>
+                            {tr(
+                              lang,
+                              "تم تفعيل مساحة العمل وإصدار الترخيص بنجاح!",
+                              "Store Workspace Activated & License Issued!"
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-slate-500 dark:text-slate-400">
+                          {tr(
+                            lang,
+                            "انسخ بيانات دخول المدير أدناه أو انتقل مباشرة إلى بوابة متجرك المعزولة.",
+                            "Save your admin credentials below or jump straight into your isolated store hub."
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCredentials()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>
+                          {copiedCreds
+                            ? tr(lang, "تم نسخ البيانات", "Copied")
+                            : tr(lang, "نسخ بيانات الدخول", "Copy Credentials")}
+                        </span>
+                      </button>
+                    </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex items-start justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {tr(lang, "الطلبات والعملاء", "Orders & Accounts")}
-              </p>
-              <p className="font-mono text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1.5">
-                {totalOrdersCount}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                {tr(lang, "طلبات وبوابات عملاء معتمدة", "Recorded buyer orders & portals")}
-              </p>
-            </div>
-            <Building2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-          </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          {tr(lang, "رابط المتجر المعزول:", "Isolated Store Subdomain:")}
+                        </span>
+                        <span
+                          className="font-mono font-bold text-emerald-600 dark:text-emerald-400"
+                          dir="ltr"
+                        >
+                          {activatedStore.subdomainUrl}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          {tr(lang, "توقيع الترخيص (Ed25519):", "License Signature:")}
+                        </span>
+                        <span
+                          className="font-mono font-semibold text-slate-800 dark:text-slate-200"
+                          dir="ltr"
+                        >
+                          {activatedStore.licenseSignature}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          {tr(lang, "البريد الإلكتروني / اسم المستخدم:", "Admin Email / Username:")}
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
+                          {activatedStore.adminEmail} ({activatedStore.adminUsername})
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">
+                          {tr(lang, "كلمة مرور المدير:", "Admin Password:")}
+                        </span>
+                        <span
+                          className="font-mono font-bold text-amber-600 dark:text-amber-400"
+                          dir="ltr"
+                        >
+                          {activatedStore.adminPassword}
+                        </span>
+                      </div>
+                    </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex items-start justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {tr(lang, "المتاجر والعملات النشطة", "Active Stores & Currencies")}
-              </p>
-              <p className="font-mono text-2xl font-bold text-indigo-700 dark:text-indigo-400 tabular-nums mt-1.5">
-                {activeStores.length} · YER/SAR/USD
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                {tr(lang, "منشآت نشطة متعددة العملات", "Multi-currency active merchants")}
-              </p>
-            </div>
-            <Store className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-          </div>
+                    <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activatedStore.slug) {
+                            setActiveStoreSlug(activatedStore.slug);
+                            navigateTo("hub", activatedStore.slug);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold whitespace-nowrap shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>
+                          {tr(lang, "الدخول إلى بوابة المتجر المفعّل", "Open Activated Store Hub")}
+                        </span>
+                      </button>
 
-          <div className="rounded-xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex items-start justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {tr(lang, "المستودعات والأصناف التجارية", "Warehouses & Catalog SKUs")}
-              </p>
-              <p className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-1.5">
-                {totalPartsCount}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                {tr(
-                  lang,
-                  `${totalWarehousesCount} مستودع · ${totalPartsCount} صنف نشط`,
-                  `${totalWarehousesCount} warehouses · ${totalPartsCount} active SKUs`
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activatedStore.slug) {
+                            setActiveStoreSlug(activatedStore.slug);
+                            navigateTo("store_login", activatedStore.slug);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>{tr(lang, "تسجيل دخول ERP", "Store ERP Login")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivatedStore(null);
+                          setProvBrandAr("");
+                          setProvSlug("");
+                          setProvTransferRef("");
+                        }}
+                        className="px-3 py-2 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 whitespace-nowrap shrink-0"
+                      >
+                        {tr(lang, "تفعيل متجر آخر", "Activate Another Store")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleInstantProvisionSubmit} className="space-y-4 text-xs">
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "اسم المنشأة التجارية / المتجر", "Commercial Store Name")}
+                      </label>
+                      <input
+                        type="text"
+                        name="commercial_store_name"
+                        required
+                        value={provBrandAr}
+                        onChange={(e) => setProvBrandAr(e.target.value)}
+                        placeholder={tr(
+                          lang,
+                          "مثال: وكالة النصيري لقطع الغيار والمولدات",
+                          "e.g. Al-Nusairi Auto & Generator Parts"
+                        )}
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "عنوان مساحة العمل (اختياري)", "Workspace Subdomain (Optional)")}
+                      </label>
+                      <input
+                        type="text"
+                        name="workspace_slug"
+                        value={provSlug}
+                        onChange={(e) => setProvSlug(e.target.value)}
+                        placeholder="my-spareparts-store"
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                      <p
+                        className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono"
+                        dir="ltr"
+                      >
+                        {tr(lang, "معاينة:", "Preview:")} {previewSlug}.spareparts-ye.online
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                          {tr(lang, "اسم المالك / المدير", "Owner / Manager Name")}
+                        </label>
+                        <input
+                          type="text"
+                          name="owner_name"
+                          required
+                          value={provOwnerName}
+                          onChange={(e) => setProvOwnerName(e.target.value)}
+                          placeholder={tr(lang, "م. أحمد الحميري", "Eng. Ahmed Al-Humairi")}
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                          {tr(lang, "الجوال / واتساب", "Mobile / WhatsApp")}
+                        </label>
+                        <input
+                          type="text"
+                          name="owner_phone"
+                          required
+                          value={provPhone}
+                          onChange={(e) => setProvPhone(e.target.value)}
+                          placeholder="+967 77..."
+                          dir="ltr"
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "البريد الإلكتروني لمدير المتجر", "Admin Email Address")}
+                      </label>
+                      <input
+                        type="email"
+                        name="admin_email"
+                        required
+                        value={provEmail}
+                        onChange={(e) => setProvEmail(e.target.value)}
+                        placeholder="owner@company.ye"
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="block font-semibold text-slate-700 dark:text-slate-200">
+                        {tr(lang, "كلمة مرور المدير", "Admin Password")}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-5">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="pwMode"
+                            checked={provPasswordMode === "auto"}
+                            onChange={() => setProvPasswordMode("auto")}
+                            className="accent-emerald-600"
+                          />
+                          <span>
+                            {tr(lang, "توليد تلقائي آمن", "Auto-generate secure password")}
+                          </span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="pwMode"
+                            checked={provPasswordMode === "custom"}
+                            onChange={() => setProvPasswordMode("custom")}
+                            className="accent-emerald-600"
+                          />
+                          <span>{tr(lang, "اختيار كلمة مرور", "Choose custom password")}</span>
+                        </label>
+                      </div>
+                      {provPasswordMode === "custom" && (
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          value={provCustomPassword}
+                          onChange={(e) => setProvCustomPassword(e.target.value)}
+                          placeholder={tr(lang, "8 أحرف على الأقل...", "Minimum 8 characters...")}
+                          className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono"
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="block font-semibold text-slate-700 dark:text-slate-200">
+                        {tr(lang, "طريقة الدفع", "Payment Method")}
+                      </span>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setProvPaymentChannel("bank_transfer")}
+                          className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border font-semibold whitespace-nowrap ${
+                            provPaymentChannel === "bank_transfer"
+                              ? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                              : "border-slate-300 dark:border-slate-700"
+                          }`}
+                        >
+                          <Building2 className="w-3.5 h-3.5" />
+                          <span>{tr(lang, "تحويل بنكي", "Bank Transfer")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProvPaymentChannel("ewallet")}
+                          className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border font-semibold whitespace-nowrap ${
+                            provPaymentChannel === "ewallet"
+                              ? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                              : "border-slate-300 dark:border-slate-700"
+                          }`}
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>{tr(lang, "محفظة إلكترونية", "E-Wallet")}</span>
+                        </button>
+                      </div>
+                      {provPaymentChannel === "ewallet" && (
+                        <select
+                          name="ewallet_provider"
+                          value={provWalletMethod}
+                          onChange={(e) => setProvWalletMethod(e.target.value as PaymentMethod)}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324]"
+                        >
+                          <option value="kuraimi">
+                            {tr(lang, "ام فلوس / الكريمي", "Kuraimi M-Floos")}
+                          </option>
+                          <option value="jawali">
+                            {tr(lang, "محفظة جوالي (Jawali)", "Jawali Wallet")}
+                          </option>
+                          <option value="onecash">
+                            {tr(lang, "محفظة ون كاش (OneCash)", "OneCash Wallet")}
+                          </option>
+                          <option value="jeeb">
+                            {tr(lang, "محفظة جيب (Jeeb)", "Jeeb Wallet")}
+                          </option>
+                        </select>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(
+                          lang,
+                          "رقم مرجع التحويل (إن وُجد)",
+                          "Transfer Reference (If available)"
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        name="transfer_reference"
+                        value={provTransferRef}
+                        onChange={(e) => setProvTransferRef(e.target.value)}
+                        placeholder="KUR-884120"
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    {provError && (
+                      <p role="alert" className="text-rose-600 dark:text-rose-400 font-semibold">
+                        {provError}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <div className="text-xs">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {tr(lang, "الإجمالي:", "Total:")}{" "}
+                        </span>
+                        <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                          {formatMoney(computedAmount, planCurrency)}
+                        </span>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={provSubmitting}
+                        className="px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {provSubmitting
+                          ? tr(lang, "جاري التفعيل...", "Activating...")
+                          : tr(lang, "متابعة وتفعيل", "Continue & Activate")}
+                      </button>
+                    </div>
+                  </form>
                 )}
-              </p>
+              </div>
             </div>
-            <Store className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          </div>
-        </section>
+          </section>
+        )}
 
-        {/* 7. About the Platform & Financial Methodology */}
-        <section className="rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-6 md:p-8 shadow-sm">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-5 space-y-2.5">
-              <a
-                href="tel:+9677736735733"
-                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50 dark:bg-[#0d211b] hover:border-emerald-500/60 transition-colors text-xs font-mono font-bold text-slate-800 dark:text-emerald-100"
-                dir="ltr"
-              >
-                <span>+967 773 673 5733</span>
-                <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              </a>
-              <a
-                href="https://wa.me/9677736735733"
-                target="_blank"
-                rel="noreferrer"
-                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-emerald-500/35 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 transition-colors text-xs font-bold text-emerald-800 dark:text-emerald-300"
-              >
-                <span>
+        {/* 4-Card Live Platform Financial & Inventory Strip */}
+        {cfg.showLiveKpis && (
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {tr(lang, "المستودعات والأصناف التجارية", "Warehouses & Active SKUs")}
+                </p>
+                <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5">
+                  {totalPartsCount + totalWarehousesCount}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
                   {tr(
                     lang,
-                    "التواصل المباشر مع المنصة",
-                    "Direct Contact with Platform Team"
+                    `${totalWarehousesCount} مستودع/فرع · ${totalPartsCount} صنف نشط`,
+                    `${totalWarehousesCount} warehouses · ${totalPartsCount} active SKUs`
                   )}
-                </span>
-                <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              </a>
+                </p>
+              </div>
+              <Store className="w-4 h-4 text-emerald-500 shrink-0" />
             </div>
 
-            <div className="lg:col-span-7 space-y-2 lg:text-end">
-              <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                {tr(
-                  lang,
-                  "عن المنصة والمنهج المالي",
-                  "About the Platform & Financial Methodology"
-                )}
+            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {tr(lang, "إجمالي الأصول المخزنية المسجلة", "Registered Inventory Assets")}
+                </p>
+                <p className="font-mono text-xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums mt-1.5">
+                  {formatMoney(totalInventoryYerApprox, "YER")}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  {tr(lang, "مطابقة لميزانية مخزنية متزنة", "Reconciled 4-bucket stock valuation")}
+                </p>
+              </div>
+              <Building2 className="w-4 h-4 text-indigo-500 shrink-0" />
+            </div>
+
+            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {tr(lang, "الموردون والورش المعتمدة", "Vendors & Workshop Clients")}
+                </p>
+                <p className="font-mono text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1.5">
+                  {totalPartnersCount}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  {tr(
+                    lang,
+                    "حسابات تفصيلية من الجيل السادس",
+                    "Generation-6 customer & vendor sub-ledgers"
+                  )}
+                </p>
+              </div>
+              <UserCheck className="w-4 h-4 text-amber-500 shrink-0" />
+            </div>
+
+            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {tr(lang, "توازن دفتر الأستاذ العام", "General Ledger Equilibrium")}
+                </p>
+                <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5">
+                  Σ DR = Σ CR
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                  {state.journals.length}{" "}
+                  {tr(lang, "سند قيد مزدوج مرحّل", "posted balanced GL entries")}
+                </p>
+              </div>
+              <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+            </div>
+          </section>
+        )}
+
+        {/* About the Platform & Direct Contact */}
+        <section className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 md:p-7">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-7 space-y-2">
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {tr(lang, "عن المؤسسة والمنهج المالي", "About the Platform & Financial Methodology")}
               </p>
-              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-emerald-50">
-                {tr(
-                  lang,
-                  "منصة قطع الغيار والمستودعات الموحدة (SPMP)",
-                  "Unified Spare Parts & Warehouse Platform (SPMP)"
-                )}
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                {tr(lang, cfg.platformBrandAr, cfg.platformBrandEn)}
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {tr(
                   lang,
-                  "تمكين متاجر قطع الغيار والمولدات والمعدات من إدارة الفروع والمستودعات وطلبات العملاء والموردين بشفافية مالية متوازنة وتقارير فورية.",
-                  "Enabling spare parts merchants, distributors, and workshops to manage branches, multi-bucket warehouses, buyer orders, and supplier settlements with transparent accounting."
+                  "تمكين وكالات ومتاجر قطع الغيار والمولدات والمعدات الثقيلة من إدارة الفروع والمستودعات وطلبات الورش والموردين بشفافية مالية متوازنة وعمل أوفلاين متكامل.",
+                  "Enabling spare parts agencies, generator suppliers, and fleet distributors to manage branches, warehouses, workshop orders, and vendor settlements online or offline."
                 )}
               </p>
             </div>
+
+            <div className="lg:col-span-5 space-y-2.5">
+              <a
+                href={`tel:${cfg.supportPhone.replace(/\s+/g, "")}`}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] hover:border-emerald-500 transition-colors text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
+                dir="ltr"
+              >
+                <span>{cfg.supportPhone}</span>
+                <Phone className="w-4 h-4 text-emerald-500" />
+              </a>
+              <a
+                href={buildPlatformWhatsAppUrl({
+                  lang,
+                  brandAr: cfg.platformBrandAr,
+                  brandEn: cfg.platformBrandEn,
+                  targetPhone: cfg.supportWhatsapp || cfg.supportPhone,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-between px-4 py-3 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 transition-colors text-xs font-bold text-emerald-800 dark:text-emerald-300"
+              >
+                <span>{tr(lang, "التواصل المباشر ومشاركة المنصة عبر واتساب", "Direct WhatsApp Support & Platform Link")}</span>
+                <MessageCircle className="w-4 h-4 text-emerald-500" />
+              </a>
+            </div>
           </div>
         </section>
 
-        {/* 8. Official Applications ("التطبيقات الرسمية") */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-emerald-50">
-                {tr(lang, "التطبيقات الرسمية", "Official Applications")}
+        {/* Official Standalone Desktop (.exe) & Android (.apk) Applications */}
+        {cfg.showOfficialApps && (
+          <section id="official-apps" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                {tr(
+                  lang,
+                  "التطبيقات الرسمية والتشغيل المستقل بدون إنترنت",
+                  "Official Standalone Desktop, Android & Offline Sync Apps"
+                )}{" "}
+                <span className="font-mono text-xs font-normal text-slate-500">
+                  {cfg.winExeVersion}
+                </span>
               </h2>
-              <span className="text-xs font-mono text-slate-400">1.1.0v</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-5 flex items-center justify-between gap-4 shadow-sm">
-              <div className="flex items-center gap-3.5">
-                <span className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-400 shrink-0">
-                  <Smartphone className="w-5 h-5" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
-                    {tr(lang, "تطبيق أندرويد (.apk)", "Android App (.apk)")}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                    {tr(
-                      lang,
-                      "للعمل الميداني ومتابعة الطلبات والمخزون من الجوال.",
-                      "For field sales, stock checks, and order tracking on mobile."
-                    )}
-                  </p>
-                  <p className="text-[11px] font-mono text-slate-400 mt-1">
-                    5.75 MB · SPMP-Mobile-Release-spareparts-ye.apk
-                  </p>
-                </div>
-              </div>
-              <a
-                href="#/downloads/spmp-android.apk"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateTo("marketplace");
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+              <button
+                type="button"
+                onClick={() => setOfflineArchModalOpen(true)}
+                className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>{tr(lang, "تنزيل", "Download")}</span>
-              </a>
+                {tr(
+                  lang,
+                  "فتح مركز قاعدة البيانات المحلية والمزامنة (IndexedDB / SQLite)",
+                  "Open Local DB, Offline Sync & Architecture Console"
+                )}
+              </button>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-5 flex items-center justify-between gap-4 shadow-sm">
-              <div className="flex items-center gap-3.5">
-                <span className="inline-flex items-center justify-center w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-400 shrink-0">
-                  <Monitor className="w-5 h-5" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
-                    {tr(lang, "تطبيق ويندوز (.exe)", "Windows App (.exe)")}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                    {tr(
-                      lang,
-                      "نسخة مكتبية للمكاتب والمخازن ونقاط البيع والاعتماد.",
-                      "Desktop client for counter sales, warehouses, and approvals."
-                    )}
-                  </p>
-                  <p className="text-[11px] font-mono text-slate-400 mt-1">
-                    5.90 MB · SPMP-Setup-Win64.exe
-                  </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <span className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <Monitor className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {tr(lang, "تطبيق ويندوز (Desktop / LAN .exe)", "Windows Desktop / LAN (.exe)")}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {tr(
+                        lang,
+                        "نسخة مكتبية وشبكية مع SQLite WAL للعمل بدون إنترنت ومزامنة LAN.",
+                        "Tauri + SQLite WAL desktop & local LAN package for parts counters and warehouses."
+                      )}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 mt-1">
+                      {cfg.winExeVersion} · SPMP-Setup-Win64.exe
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadNativePackageBundle("windows_exe");
+                    showToast(
+                      "تم تنزيل حزمة ومواصفات تطبيق ويندوز (.exe + SQLite LAN)",
+                      "Downloaded Windows Desktop (.exe + SQLite LAN) bundle"
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{tr(lang, "تنزيل الحزمة", "Download")}</span>
+                </button>
               </div>
-              <a
-                href="#/downloads/spmp-windows.exe"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateTo("workspace");
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{tr(lang, "تنزيل", "Download")}</span>
-              </a>
+
+              <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <span className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <Smartphone className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {tr(lang, "تطبيق أندرويد الميداني (.apk)", "Android Field App (.apk)")}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {tr(
+                        lang,
+                        "للعمل الميداني ومندوبي التوصيل (POD) والورش مع تخزين محلي ومزامنة تلقائية.",
+                        "Capacitor / TWA Android bundle with offline outbox queue for POD & workshops."
+                      )}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 mt-1">
+                      {cfg.androidApkVersion} · SPMP-Mobile-spareparts-ye.apk
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadNativePackageBundle("android_apk");
+                    showToast(
+                      "تم تنزيل حزمة ومواصفات تطبيق أندرويد الميداني (.apk)",
+                      "Downloaded Android Field (.apk) architecture bundle"
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{tr(lang, "تنزيل الحزمة", "Download")}</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-slate-200 dark:border-[#18332a] bg-slate-100/70 dark:bg-[#081612] mt-10">
-        <div className="max-w-[1360px] mx-auto px-6 py-5 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
-          <div className="inline-flex items-center justify-center gap-2">
-            <img src="/logo.svg" alt="spareparts-ye" className="w-4 h-4 object-contain" />
-            <span>
-              {tr(
-                lang,
-                "منصة قطع الغيار والمستودعات الموحدة (SPMP) — spareparts-ye.online",
-                "Unified Spare Parts & Warehouse Platform (SPMP) — spareparts-ye.online"
-              )}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
+      {/* Quiet Footer */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1324] mt-10">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+          <span>
+            {tr(lang, cfg.platformBrandAr, cfg.platformBrandEn)} — spareparts-ye.online
+          </span>
+          <div className="flex items-center gap-4">
             <button
               type="button"
               onClick={() => navigateTo("marketplace")}
-              className="hover:text-emerald-700 dark:hover:text-emerald-400"
+              className="hover:text-emerald-600 dark:hover:text-emerald-400 whitespace-nowrap"
             >
-              {tr(lang, "سوق قطع الغيار", "Marketplace")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo("portal")}
-              className="hover:text-emerald-700 dark:hover:text-emerald-400"
-            >
-              {tr(lang, "بوابة العملاء", "Client Portal")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo("workspace")}
-              className="hover:text-emerald-700 dark:hover:text-emerald-400"
-            >
-              {tr(lang, "مساحة العمل", "Workspace")}
+              {tr(lang, "سوق قطع الغيار الموحد", "Spare Parts Marketplace")}
             </button>
           </div>
         </div>

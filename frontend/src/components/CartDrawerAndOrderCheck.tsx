@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from "react";
 import { useCallback } from "react";
-import { CheckCircle2, Minus, Plus, Search, ShoppingBag, Trash2, X } from "lucide-react";
+import {
+  CheckCircle2,
+  MessageSquare,
+  Minus,
+  Plus,
+  Search,
+  ShoppingBag,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type { OrderRecord } from "../types/spmp.ts";
 import {
@@ -12,6 +21,7 @@ import {
   tr,
 } from "../utils/formatters.ts";
 import { PartSchematicSvg } from "./PartSchematicSvg.tsx";
+import { SpmpRichChatPanel } from "./SpmpRichChatPanel.tsx";
 
 interface CartDrawerProps {
   storeSlugContext?: string;
@@ -48,6 +58,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
   const [customerCity, setCustomerCity] = useState("");
   const [notes, setNotes] = useState("");
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+  const [confirmedChatOpen, setConfirmedChatOpen] = useState<boolean>(false);
 
   if (!cartDrawerOpen) return null;
 
@@ -82,37 +93,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
     }
   };
 
+  const unverifiedFitmentLines = fitmentGate.lineStates.filter(
+    (l) => l.classification !== "VERIFIED_FIT"
+  );
+  const showFitmentBanner = unverifiedFitmentLines.length > 0 || Boolean(fitmentGate.lastOrder);
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-xs">
-      <section data-testid="spmp-checkout-fitment-live-panel" className="mb-3 rounded border p-3 space-y-2">
-        {fitmentGate.lineStates
-          .filter((l) => l.classification !== "VERIFIED_FIT")
-          .map((line) => (
-            <label key={line.lineId} className="flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                checked={line.acknowledged}
-                onChange={(e) => fitmentGate.acknowledgeLine(line.lineId, e.target.checked)}
-              />
-              <span>
-                Acknowledge <bdi dir="ltr">{line.lineId}</bdi> ({line.classification})
-              </span>
-            </label>
-          ))}
-        {fitmentGate.lastOrder && (
-          <PartialFulfillmentBanner
-            compositeStatus={
-              (fitmentGate.lastOrder as unknown as {
-                compositeStatus?: string;
-                composite_status?: string;
-              })?.compositeStatus ??
-              (fitmentGate.lastOrder as unknown as {
-                composite_status?: string;
-              })?.composite_status
-            }
-          />
-        )}
-      </section>
       <div
         role="dialog"
         aria-modal="true"
@@ -120,7 +107,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
         className="w-full max-w-lg h-full bg-white dark:bg-[#0b1b16] border-s border-slate-200 dark:border-[#1c382f] flex flex-col justify-between overflow-hidden"
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-[#1c382f] flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-[#1c382f] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <ShoppingBag className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <div className="min-w-0">
@@ -140,7 +127,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
               setConfirmedOrder(null);
               setCartDrawerOpen(false);
             }}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#132c24] transition-colors"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#132c24] transition-colors"
             aria-label={tr(lang, "إغلاق", "Close")}
           >
             <X className="w-5 h-5" />
@@ -149,7 +136,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
 
         {/* Multi-store cart selector when opened from Standalone Marketplace */}
         {!storeSlugContext && distinctCartStores.length > 1 && !confirmedOrder && (
-          <div className="px-6 py-2.5 bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] flex items-center gap-2 overflow-x-auto">
+          <div className="px-4 sm:px-6 py-2.5 bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] flex items-center gap-2 overflow-x-auto">
             <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
               {tr(lang, "سلة المتجر:", "Store Basket:")}
             </span>
@@ -177,7 +164,37 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+          <section
+            data-testid="spmp-checkout-fitment-live-panel"
+            className={showFitmentBanner ? "rounded-lg border border-amber-300/60 p-3 space-y-2" : "hidden"}
+          >
+            {unverifiedFitmentLines.map((line) => (
+              <label key={line.lineId} className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={line.acknowledged}
+                  onChange={(e) => fitmentGate.acknowledgeLine(line.lineId, e.target.checked)}
+                />
+                <span>
+                  Acknowledge <bdi dir="ltr">{line.lineId}</bdi> ({line.classification})
+                </span>
+              </label>
+            ))}
+            {fitmentGate.lastOrder && (
+              <PartialFulfillmentBanner
+                compositeStatus={
+                  (fitmentGate.lastOrder as unknown as {
+                    compositeStatus?: string;
+                    composite_status?: string;
+                  })?.compositeStatus ??
+                  (fitmentGate.lastOrder as unknown as {
+                    composite_status?: string;
+                  })?.composite_status
+                }
+              />
+            )}
+          </section>
           {confirmedOrder ? (
             <div className="p-5 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 space-y-4">
               <div className="flex items-start gap-3">
@@ -225,7 +242,42 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ storeSlugContext }) => {
 
               <button
                 type="button"
+                onClick={() => setConfirmedChatOpen((v) => !v)}
+                className="w-full py-2.5 px-4 rounded-lg border border-emerald-600 bg-white dark:bg-[#0b1b16] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-[#10261f] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>
+                  {confirmedChatOpen
+                    ? tr(lang, "إخفاء محادثة الطلب والمرفقات", "Hide Request Chat")
+                    : tr(
+                        lang,
+                        "فتح محادثة الطلب وإرفاق صور / PDF / Excel / كاميرا",
+                        "Open Request Chat (PDF / Photos / Excel / Camera)"
+                      )}
+                </span>
+              </button>
+
+              {confirmedChatOpen && (
+                <SpmpRichChatPanel
+                  lang={lang}
+                  kind="request"
+                  storeSlug={confirmedOrder.storeSlug}
+                  targetKey={confirmedOrder.orderNumber}
+                  titleAr="محادثة طلب قطع الغيار والمرفقات الفنية"
+                  titleEn="Spare Part Request Chat & Technical Files"
+                  subtitleAr="تواصل مباشر مع مبيعات ومستودع المتجر"
+                  subtitleEn="Direct thread with store sales & fitment desk"
+                  senderSide="client"
+                  senderName={confirmedOrder.customerName}
+                  senderRole={tr(lang, "طالب القطعة / المشتري", "Buyer / Requestor")}
+                  messagesMaxHeightClass="max-h-64"
+                />
+              )}
+
+              <button
+                type="button"
                 onClick={() => {
+                  setConfirmedChatOpen(false);
                   setConfirmedOrder(null);
                   setCartDrawerOpen(false);
                 }}
@@ -387,6 +439,7 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
   );
 
   const [query, setQuery] = useState<string>(sampleOrders[0]?.orderNumber || "ORD-SAN-1041");
+  const [requestChatOpen, setRequestChatOpen] = useState<boolean>(true);
 
   if (!open) return null;
 
@@ -400,12 +453,12 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4 overflow-y-auto">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={tr(lang, "فحص حالة طلب قطع الغيار", "Check Order Status")}
-        className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] p-6 space-y-5"
+        className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] p-6 space-y-4 my-6 max-h-[92vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -502,11 +555,59 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
               ))}
             </div>
 
-            <div className="pt-2 border-t border-slate-200 dark:border-[#1c382f] flex items-center justify-between font-mono font-bold text-sm tabular-nums">
+            <div className="pt-2 border-t border-slate-200 dark:border-[#1c382f] flex flex-wrap items-center justify-between gap-2 font-mono font-bold text-sm tabular-nums">
               <span>{tr(lang, "الإجمالي", "Total")}</span>
               <span className="text-emerald-700 dark:text-emerald-400">
                 {formatMoney(matchedOrder.totalAmount, matchedOrder.currency)}
               </span>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 dark:border-[#1c382f] space-y-3 font-sans">
+              <button
+                type="button"
+                onClick={() => setRequestChatOpen((v) => !v)}
+                className="w-full py-2 px-3.5 rounded-lg border border-emerald-600/60 bg-emerald-500/10 hover:border-emerald-500 text-emerald-800 dark:text-emerald-300 font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>
+                  {requestChatOpen
+                    ? tr(
+                        lang,
+                        "إخفاء محادثة الطلب والمرفقات الفنية",
+                        "Hide Spare Part Request Chat"
+                      )
+                    : tr(
+                        lang,
+                        "محادثة الطلب وإرفاق PDF / صور / Excel / كاميرا",
+                        "Spare Part Request Chat (PDF / Photos / Excel / Camera)"
+                      )}
+                </span>
+              </button>
+
+              {requestChatOpen && (
+                <SpmpRichChatPanel
+                  lang={lang}
+                  kind="request"
+                  storeSlug={matchedOrder.storeSlug}
+                  targetKey={matchedOrder.orderNumber}
+                  titleAr={`محادثة طلب قطع الغيار — ${matchedOrder.customerName}`}
+                  titleEn={`Spare Part Request Thread — ${matchedOrder.customerName}`}
+                  subtitleAr={
+                    matchedStore
+                      ? `التواصل المباشر مع ${matchedStore.nameAr} (PDF · صور · Excel · كاميرا)`
+                      : undefined
+                  }
+                  subtitleEn={
+                    matchedStore
+                      ? `Direct technical chat with ${matchedStore.nameEn}`
+                      : undefined
+                  }
+                  senderSide="client"
+                  senderName={matchedOrder.customerName}
+                  senderRole={tr(lang, "طالب القطعة / العميل", "Client / Buyer")}
+                  messagesMaxHeightClass="max-h-64"
+                />
+              )}
             </div>
           </div>
         ) : (

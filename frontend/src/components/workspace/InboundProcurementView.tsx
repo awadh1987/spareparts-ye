@@ -25,6 +25,7 @@ import {
   labelVertical,
   tr,
 } from "../../utils/formatters.ts";
+import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
 
 type ProcurementSubTab = "pos_grn" | "bills" | "vendors";
@@ -927,6 +928,16 @@ export const InboundProcurementView: React.FC = () => {
             </div>
 
             <form onSubmit={handleCreatePo} className="space-y-3.5">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="procurement"
+                formKey={`po_create_${activeStore.slug}`}
+                titleAr="أمر شراء توريد مخزني (PO)"
+                titleEn="Purchase Order Processing Form"
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block font-semibold mb-1">
@@ -1091,6 +1102,16 @@ export const InboundProcurementView: React.FC = () => {
             )}
 
             <form onSubmit={handlePostGrn} className="space-y-3.5">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="procurement"
+                formKey={`grn_post_${activeStore.slug}`}
+                titleAr="ترحيل استلام بضاعة وإصدار فاتورة مورد لدفتر الأستاذ (GRN -> GL)"
+                titleEn="GRN Inventory & Vendor Bill GL Posting Form"
+              />
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold mb-1">
@@ -1197,6 +1218,16 @@ export const InboundProcurementView: React.FC = () => {
             </div>
 
             <form onSubmit={handleSettleBill} className="space-y-3.5">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="treasury_gl"
+                formKey={`settle_vendor_bill_${activeStore.slug}`}
+                titleAr="سند صرف وسداد ذمم موردين وترحيل للخزينة والأستاذ العام"
+                titleEn="Vendor Bill Payment Voucher & Treasury GL Posting"
+              />
               <div>
                 <label className="block font-semibold mb-1.5">
                   {tr(lang, "حساب الخزينة / المحفظة المسدد منها *", "Pay From Treasury Account *")}

@@ -32,11 +32,126 @@ export type SchematicKind =
 
 export type ShellId =
   | "landing"
+  | "global_login"
   | "marketplace"
   | "storefront"
+  | "hub"
+  | "store_login"
   | "portal"
   | "workspace"
   | "admin";
+
+export type AccentThemeId =
+  | "emerald"
+  | "cobalt"
+  | "amber"
+  | "teal"
+  | "indigo"
+  | "violet"
+  | "rose";
+export type GlowIntensityId = "subtle" | "balanced" | "dynamic" | "off";
+
+export type OperationalModuleId =
+  | "catalog"
+  | "sales_rfqs"
+  | "procurement"
+  | "warehouse"
+  | "dispatch"
+  | "coa6"
+  | "treasury_gl"
+  | "clients"
+  | "rbac_settings"
+  | "platform_stores"
+  | "platform_plans"
+  | "landing_studio"
+  | "platform_users";
+
+export interface PlatformStudioConfig {
+  platformBrandAr: string;
+  platformBrandEn: string;
+  platformSubtitleAr: string;
+  platformSubtitleEn: string;
+  heroEyebrowAr: string;
+  heroEyebrowEn: string;
+  heroTitleAr: string;
+  heroTitleEn: string;
+  heroDescriptionAr: string;
+  heroDescriptionEn: string;
+  announcementEnabled: boolean;
+  announcementAr: string;
+  announcementEn: string;
+  showQrVerifier: boolean;
+  showOemQuickSearch: boolean;
+  showActivePortals: boolean;
+  showInstantProvisioning: boolean;
+  showLiveKpis: boolean;
+  showOfficialApps: boolean;
+  kuraimiAccount: string;
+  ewalletMerchantId: string;
+  jeebWallet?: string;
+  jawaliWallet?: string;
+  onecashWallet?: string;
+  bankIbanAccount?: string;
+  supportPhone: string;
+  supportWhatsapp: string;
+  winExeVersion: string;
+  androidApkVersion: string;
+  defaultAccentTheme: AccentThemeId;
+  adminAccentTheme?: AccentThemeId;
+  defaultGlowIntensity: GlowIntensityId;
+  platformLogoUrl?: string;
+  platformFaviconUrl?: string;
+  platformPreApprovalRequired: boolean;
+  allowInstantAutoActivation: boolean;
+  updatedAt: string;
+}
+
+export interface OperationalDraftRecord {
+  id: string;
+  code: string;
+  scope: "platform" | "store";
+  storeSlug?: string;
+  module: OperationalModuleId;
+  formKey: string;
+  titleAr: string;
+  titleEn: string;
+  summary: string;
+  author: string;
+  formData: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export type ApprovalActionType =
+  | "none"
+  | "create_store"
+  | "toggle_store_status"
+  | "update_landing_studio"
+  | "update_plan_pricing"
+  | "create_part"
+  | "stock_adjustment"
+  | "create_purchase_order"
+  | "post_manual_journal"
+  | "update_client_credit";
+
+export interface OperationalApprovalRecord {
+  id: string;
+  code: string;
+  scope: "platform" | "store";
+  storeSlug?: string;
+  module: OperationalModuleId;
+  titleAr: string;
+  titleEn: string;
+  impactSummary: string;
+  requestedBy: string;
+  status: "draft" | "pending_approval" | "approved" | "rejected" | "returned_to_draft";
+  stage: 1 | 2 | 3;
+  reviewerNote?: string;
+  reviewedBy?: string;
+  actionType?: ApprovalActionType;
+  actionPayload?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type StaffRoleId =
   | "store_admin"
@@ -44,7 +159,8 @@ export type StaffRoleId =
   | "warehouse_operator"
   | "dispatch_coordinator"
   | "purchasing_officer"
-  | "accountant";
+  | "accountant"
+  | "auditor_readonly";
 
 export type RbacPermissionKey =
   | "manage_catalog"
@@ -76,6 +192,17 @@ export type GlAccountCategory =
   | "cogs"
   | "expense";
 
+export type PackagingUnitCode = "piece" | "set" | "box";
+
+export interface PackagingUnitOption {
+  code: PackagingUnitCode;
+  labelAr: string;
+  labelEn: string;
+  factor: number;
+  barcode?: string;
+  unitPrice?: number;
+}
+
 export interface StoreRecord {
   id: string;
   slug: string;
@@ -88,6 +215,13 @@ export interface StoreRecord {
   phone: string;
   whatsapp: string;
   logoUrl?: string;
+  logoDataUrl?: string;
+  faviconUrl?: string;
+  faviconDataUrl?: string;
+  primaryColor?: string;
+  secondaryColor?: string;
+  accentTheme?: AccentThemeId;
+  ownerEmail?: string;
   defaultCurrency: Currency;
   planTier: PlanTierId;
   billingCycle: "monthly" | "quarterly" | "yearly";
@@ -96,6 +230,23 @@ export interface StoreRecord {
   isActive: boolean;
   verifiedYear: number;
   primaryVertical: PartVertical;
+  taxOrCrNumber?: string;
+  addressAr?: string;
+  addressEn?: string;
+  invoiceFooterAr?: string;
+  invoiceFooterEn?: string;
+  fiscalLockDate?: string;
+  preApprovalRequired?: boolean;
+  publicQrVerifyEnabled?: boolean;
+  portalWelcomeAr?: string;
+  portalWelcomeEn?: string;
+  portalPriceListDate?: string;
+  portalPriceListNoteAr?: string;
+  portalPriceListNoteEn?: string;
+  settlementAccountsText?: string;
+  licenseSignature?: string;
+  customDomain?: string;
+  cnameVerified?: boolean;
 }
 
 export interface SaasPlanDefinition {
@@ -122,6 +273,10 @@ export interface WarehouseRecord {
   cityAr: string;
   cityEn: string;
   isActive: boolean;
+  keeperName?: string;
+  phone?: string;
+  zoneCount?: number;
+  addressNote?: string;
 }
 
 export interface FitmentSpec {
@@ -131,6 +286,7 @@ export interface FitmentSpec {
   yearTo: number;
   specNote: string;
   kvaRating?: number;
+  vinPrefix?: string;
 }
 
 export interface PartRecord {
@@ -149,7 +305,12 @@ export interface PartRecord {
   packSize?: number;
   currency: Currency;
   unitPrice: number;
+  wholesalePrice?: number;
   unitCost?: number;
+  minReorderQty?: number;
+  maxStockQty?: number;
+  portalPublishStatus?: "published" | "draft" | "hidden";
+  unitOptions?: PackagingUnitOption[];
   warrantyAr: string;
   warrantyEn: string;
   schematic: SchematicKind;
@@ -158,6 +319,42 @@ export interface PartRecord {
   kvaMin?: number;
   kvaMax?: number;
   isPublished: boolean;
+  binLocation?: string;
+  publishInClientPortal?: boolean;
+  publishInStoreMarketplace?: boolean;
+  publishInPlatformMarketplace?: boolean;
+}
+
+export interface IsolatedPublishChannels {
+  clientPortal: boolean;
+  storeMarketplace: boolean;
+  platformMarketplace: boolean;
+}
+
+export interface BulkPartImportRow {
+  sku: string;
+  oemNumber: string;
+  interchangeRaw?: string;
+  brand: string;
+  nameAr: string;
+  nameEn: string;
+  vertical: PartVertical;
+  condition: ConditionGrade;
+  unitPrice: number;
+  wholesalePrice?: number;
+  unitCost?: number;
+  packSize?: number;
+  minReorderQty?: number;
+  initialOnHand: number;
+  binLocation?: string;
+  schematic: SchematicKind;
+  customImageUrl?: string;
+  make?: string;
+  model?: string;
+  yearFrom?: number;
+  yearTo?: number;
+  kvaRating?: number;
+  channelsOverride?: Partial<IsolatedPublishChannels>;
 }
 
 export interface WarehouseStockBucket {
@@ -168,6 +365,9 @@ export interface WarehouseStockBucket {
   onHand: number;
   reserved: number;
   staged: number;
+  damaged?: number;
+  binLocation?: string;
+  lastCountedAt?: string;
   updatedAt: string;
 }
 
@@ -207,6 +407,10 @@ export interface OrderLineItem {
   deliveredQuantity?: number;
   unitPrice: number;
   lineTotal: number;
+  unitCode?: PackagingUnitCode;
+  unitLabel?: string;
+  unitFactor?: number;
+  isEstimatedCustom?: boolean;
 }
 
 export interface OrderMessage {
@@ -223,12 +427,17 @@ export interface OrderRecord {
   id: string;
   orderNumber: string;
   storeSlug: string;
+  customerAccountId?: string;
   customerName: string;
   customerPhone: string;
   customerCity: string;
   status: OrderStatus;
   currency: Currency;
   totalAmount: number;
+  isEstimatedTotal?: boolean;
+  deliveryMode?: "pickup" | "delivery";
+  preferredWindow?: string;
+  qrVerifyCode?: string;
   warehouseId: string;
   notes: string;
   createdAt: string;
@@ -247,6 +456,7 @@ export interface RfqRecord {
   id: string;
   rfqNumber: string;
   storeSlug: string;
+  customerAccountId?: string;
   customerName: string;
   customerPhone: string;
   partName: string;
@@ -258,6 +468,7 @@ export interface RfqRecord {
   quotedPrice?: number;
   quotedCurrency?: Currency;
   sellerNote?: string;
+  qrVerifyCode?: string;
   createdAt: string;
 }
 
@@ -266,6 +477,7 @@ export interface PaymentProofRecord {
   referenceCode: string;
   scope: "buyer_order" | "store_subscription";
   storeSlug: string;
+  customerAccountId?: string;
   orderNumber?: string;
   planTier?: PlanTierId;
   payerName: string;
@@ -276,7 +488,71 @@ export interface PaymentProofRecord {
   notes: string;
   status: "pending" | "approved" | "rejected";
   reviewerNote?: string;
+  qrVerifyCode?: string;
   createdAt: string;
+}
+
+export interface WorkshopFleetAsset {
+  id: string;
+  label: string;
+  vinOrSerial: string;
+  kvaOrEngine?: string;
+  vertical?: PartVertical;
+  makeModel?: string;
+  year?: number;
+  kvaRating?: number;
+}
+
+export interface WorkshopClientAccount {
+  id: string;
+  code: string;
+  storeSlug: string;
+  coaSubAccountCode: string;
+  nameAr: string;
+  nameEn: string;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  cityAr: string;
+  cityEn: string;
+  taxOrCrNumber?: string;
+  pinCode: string;
+  status: "active" | "pending" | "suspended";
+  currency: Currency;
+  creditLimit: number;
+  openingBalance: number;
+  repeatPartIds: string[];
+  fleetAssets: WorkshopFleetAsset[];
+  createdAt: string;
+}
+
+export interface Coa6AccountNode {
+  id: string;
+  storeSlug: string;
+  code: string;
+  parentCode: string | null;
+  generation: 1 | 2 | 3 | 4 | 5 | 6;
+  nameAr: string;
+  nameEn: string;
+  category: GlAccountCategory;
+  nature: "debit" | "credit";
+  isPostable: boolean;
+  linkedLegacyCode?: string;
+  linkedPartnerId?: string;
+}
+
+export interface BackupSnapshotMeta {
+  id: string;
+  storeSlug: string;
+  filename: string;
+  createdAt: string;
+  actor: string;
+  kind: "manual" | "pre_reset_safety";
+  partsCount: number;
+  ordersCount: number;
+  journalsCount: number;
+  sizeBytes: number;
+  rawJson: string;
 }
 
 export interface VendorRecord {

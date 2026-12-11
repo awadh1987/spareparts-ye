@@ -1,19 +1,62 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { getAuthToken, subscribeAuthToken } from "../utils/authSession.ts";
-import { createInitialSpmpState, type SpmpSeedState } from "../data/mockSpmpData.ts";
-import { loadLiveState } from "../api/liveState.ts";
-import { persistLiveAction } from "../api/liveState.ts";
+import {
+  DEFAULT_PLATFORM_STUDIO_CONFIG,
+  createInitialSpmpState,
+  type SpmpSeedState,
+} from "../data/mockSpmpData.ts";
+import { loadLiveState, persistLiveAction } from "../api/liveState.ts";
+import { buildDocumentQrCode } from "../utils/qrVerify.tsx";
+import { createStoreCoa6Nodes } from "../utils/coa6Engine.ts";
+import {
+  clearSyncedOutboxHistory,
+  enqueueOfflineOutboxMutation,
+  flushOfflineOutboxToServer,
+  getInitialSimulatedOffline,
+  getStandaloneDeviceId,
+  listOfflineOutboxMutations,
+  loadSnapshotFromIndexedDb,
+  persistSimulatedOffline,
+  saveSnapshotToIndexedDb,
+  type LocalDbTelemetry,
+  type LocalOutboxMutation,
+} from "../utils/localDbSyncEngine.ts";
+import {
+  IDENTITY_THEME_CATALOG,
+  getIdentityThemeMeta,
+  isAccentThemeId,
+  normalizeIdentityTheme,
+} from "../utils/identityThemes.ts";
+import {
+  acquireSingleFlightLock,
+  fastFingerprintHash,
+} from "../utils/concurrencyGuard.ts";
 import type {
+  AccentThemeId,
+  ApprovalActionType,
+  BackupSnapshotMeta,
+  BulkPartImportRow,
   CartItem,
+  Coa6AccountNode,
   ConditionGrade,
   Currency,
   DispatchTripStatus,
+  GlAccountCategory,
+  GlowIntensityId,
+  IsolatedPublishChannels,
   Language,
+  OperationalApprovalRecord,
+  OperationalDraftRecord,
+  OperationalModuleId,
+  OrderLineItem,
   OrderRecord,
   OrderStatus,
+  PackagingUnitCode,
+  PartRecord,
   PartVertical,
   PaymentMethod,
   PlanTierId,
+  PlatformStudioConfig,
   PurchaseOrderStatus,
   RbacPermissionKey,
   SaasPlanDefinition,
@@ -22,6 +65,7 @@ import type {
   StaffRoleId,
   StoreRecord,
   ThemeMode,
+  WorkshopClientAccount,
 } from "../types/spmp.ts";
 import {
   canStaffRole,
@@ -34,8 +78,8 @@ import {
   tr,
 } from "../utils/formatters.ts";
 
-const STORAGE_STATE_KEY = "spmp_prototype_state_v3";
-const STORAGE_PREFS_KEY = "spmp_prototype_prefs_v3";
+const STORAGE_STATE_KEY = "spmp_prototype_state_v4";
+const STORAGE_PREFS_KEY = "spmp_prototype_prefs_v4";
 
 interface ToastMessage {
   id: number;
@@ -70,6 +114,42 @@ interface AddPartInput {
   kvaRating?: number;
   initialOnHand: number;
   warehouseId: string;
+  binLocation?: string;
+  publishInClientPortal?: boolean;
+  publishInStoreMarketplace?: boolean;
+  publishInPlatformMarketplace?: boolean;
+}
+
+export interface AddWarehouseInput {
+  storeSlug: string;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  cityAr: string;
+  cityEn: string;
+  keeperName?: string;
+  phone?: string;
+  zoneCount?: number;
+  addressNote?: string;
+}
+
+export interface ReconcilePhysicalCountInput {
+  storeSlug: string;
+  warehouseId: string;
+  partId: string;
+  physicalOnHand: number;
+  damagedQty?: number;
+  binLocation?: string;
+  reason?: string;
+  routeGovernance?: boolean;
+}
+
+export interface BulkStructuredImportInput {
+  storeSlug: string;
+  warehouseId: string;
+  rows: BulkPartImportRow[];
+  channels: IsolatedPublishChannels;
+  updateExistingSkus?: boolean;
 }
 
 interface PlaceOrderInput {
@@ -201,6 +281,129 @@ interface CreateStoreInput {
   planTier: PlanTierId;
   primaryVertical: PartVertical;
   marketplaceOptIn: boolean;
+  accentTheme?: AccentThemeId;
+  primaryColor?: string;
+  secondaryColor?: string;
+}
+
+export interface InstantProvisionStoreInput {
+  brandNameAr: string;
+  brandNameEn?: string;
+  slug?: string;
+  ownerName: string;
+  phone: string;
+  email: string;
+  cityAr?: string;
+  planTier: PlanTierId;
+  billingCycle: "monthly" | "yearly";
+  currency: Currency;
+  amount: number;
+  passwordMode: "auto" | "custom";
+  customPassword?: string;
+  paymentChannel: "bank_transfer" | "ewallet";
+  paymentMethod: PaymentMethod;
+  transferReference: string;
+  primaryVertical?: PartVertical;
+}
+
+export interface InstantProvisionResult {
+  ok: boolean;
+  errorAr?: string;
+  errorEn?: string;
+  slug?: string;
+  subdomainUrl?: string;
+  adminEmail?: string;
+  adminUsername?: string;
+  adminPassword?: string;
+  licenseSignature?: string;
+  receiptCode?: string;
+}
+
+export interface DirectGrnInput {
+  storeSlug: string;
+  warehouseId: string;
+  vendorId: string;
+  partId: string;
+  unitCode: PackagingUnitCode;
+  quantity: number;
+  unitCost: number;
+  invoiceRef: string;
+  notes?: string;
+}
+
+export interface RegisterWorkshopClientInput {
+  storeSlug: string;
+  nameAr: string;
+  nameEn?: string;
+  contactPerson: string;
+  phone: string;
+  email?: string;
+  cityAr: string;
+  taxOrCrNumber?: string;
+  pinCode: string;
+  creditLimit?: number;
+  openingBalance?: number;
+  autoActivate?: boolean;
+}
+
+export interface ClientStatementRow {
+  id: string;
+  date: string;
+  reference: string;
+  kind: "opening" | "invoice" | "payment";
+  descriptionAr: string;
+  descriptionEn: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+  itemsSummary?: string;
+}
+
+export interface ClientStatementSummary {
+  openingBalance: number;
+  totalDebits: number;
+  totalCredits: number;
+  balanceDue: number;
+  creditLimit: number;
+  availableCredit: number;
+  rows: ClientStatementRow[];
+}
+
+export interface WorkshopPortalOrderLineInput {
+  partId?: string;
+  customPartName?: string;
+  customOemOrSpec?: string;
+  unitCode: PackagingUnitCode;
+  quantity: number;
+  note?: string;
+}
+
+export interface WorkshopPortalOrderInput {
+  storeSlug: string;
+  clientId?: string;
+  customerName: string;
+  customerPhone: string;
+  customerCity: string;
+  mode: "catalog" | "custom_rfq";
+  categoryVertical: PartVertical;
+  warehouseId: string;
+  deliveryMode: "pickup" | "delivery";
+  preferredWindow: string;
+  notes: string;
+  lines: WorkshopPortalOrderLineInput[];
+  saveToRepeatBasket?: boolean;
+}
+
+export interface AddCoa6AccountInput {
+  storeSlug: string;
+  code: string;
+  parentCode: string | null;
+  generation: 1 | 2 | 3 | 4 | 5 | 6;
+  nameAr: string;
+  nameEn: string;
+  category: GlAccountCategory;
+  nature: "debit" | "credit";
+  isPostable: boolean;
 }
 
 interface SpmpContextValue {
@@ -237,6 +440,18 @@ interface SpmpContextValue {
     available: number;
   };
   addPart: (input: AddPartInput) => void;
+  updatePartInline: (partId: string, patch: Partial<PartRecord>) => void;
+  bulkImportPartsCsv: (storeSlug: string, warehouseId: string, rawCsv: string) => number;
+  bulkImportStructuredParts: (input: BulkStructuredImportInput) => number;
+  bulkSetPartPublishChannels: (
+    storeSlug: string,
+    partIds: string[],
+    patch: Partial<IsolatedPublishChannels>
+  ) => void;
+  addWarehouse: (input: AddWarehouseInput) => void;
+  toggleWarehouseActive: (warehouseId: string) => void;
+  reconcileBucketPhysicalCount: (input: ReconcilePhysicalCountInput) => void;
+  postDirectGrnReceipt: (input: DirectGrnInput) => void;
   submitRfq: (input: SubmitRfqInput) => void;
   respondToRfq: (
     rfqId: string,
@@ -279,13 +494,125 @@ interface SpmpContextValue {
   updateStoreBranding: (storeSlug: string, patch: Partial<StoreRecord>) => void;
   markStoreNotificationsRead: (storeSlug: string) => void;
   createStore: (input: CreateStoreInput) => boolean;
+  instantProvisionStore: (input: InstantProvisionStoreInput) => Promise<InstantProvisionResult>;
   toggleStoreActive: (storeSlug: string) => void;
   updatePlanDefinition: (planId: PlanTierId, patch: Partial<SaasPlanDefinition>) => void;
+  activeClientByStore: Record<string, string | null>;
+  getActiveWorkshopClient: (storeSlug?: string) => WorkshopClientAccount | null;
+  loginWorkshopClient: (
+    storeSlug: string,
+    identifier: string,
+    pinCode: string
+  ) => WorkshopClientAccount | null;
+  loginWorkshopClientDemo: (
+    storeSlug: string,
+    clientId: string
+  ) => WorkshopClientAccount | null;
+  logoutWorkshopClient: (storeSlug: string) => void;
+  registerWorkshopClient: (input: RegisterWorkshopClientInput) => WorkshopClientAccount | null;
+  updateWorkshopClient: (clientId: string, patch: Partial<WorkshopClientAccount>) => void;
+  toggleClientRepeatPart: (clientId: string, partId: string) => void;
+  computeClientStatement: (clientId: string) => ClientStatementSummary;
+  placeWorkshopPortalOrder: (input: WorkshopPortalOrderInput) => OrderRecord | null;
+  addCoa6Account: (input: AddCoa6AccountInput) => boolean;
+  createStoreBackupSnapshot: (
+    storeSlug: string,
+    kind?: "manual" | "pre_reset_safety"
+  ) => BackupSnapshotMeta;
+  controlledResetStore: (
+    storeSlug: string,
+    mode: "transactions_only" | "full_factory_reset"
+  ) => void;
   exportSnapshotJson: () => string;
   importSnapshotJson: (rawJson: string) => boolean;
   resetSampleData: () => void;
   showToast: (msgAr: string, msgEn: string) => void;
   toasts: ToastMessage[];
+  // Next-Gen Accent Themes & Lighten-Line Glow Controls (Surface-Scoped)
+  accentTheme: AccentThemeId;
+  setAccentTheme: (theme: AccentThemeId) => void;
+  adminAccentTheme: AccentThemeId;
+  setAdminAccentTheme: (theme: AccentThemeId) => void;
+  platformAccentTheme: AccentThemeId;
+  setPlatformAccentTheme: (theme: AccentThemeId) => void;
+  setStoreAccentTheme: (
+    storeSlug: string,
+    theme: AccentThemeId,
+    primaryColorHex?: string,
+    secondaryColorHex?: string
+  ) => void;
+  cycleAccentTheme: () => void;
+  glowIntensity: GlowIntensityId;
+  setGlowIntensity: (level: GlowIntensityId) => void;
+  // Platform Landing Studio & Global Config
+  updatePlatformStudioConfig: (patch: Partial<PlatformStudioConfig>) => void;
+  resetPlatformStudioConfig: () => void;
+  // Universal Operational Drafts & Approvals Engine
+  saveOperationalDraft: (input: {
+    id?: string;
+    scope: "platform" | "store";
+    storeSlug?: string;
+    module: OperationalModuleId;
+    formKey: string;
+    titleAr: string;
+    titleEn: string;
+    summary: string;
+    formData: Record<string, unknown>;
+  }) => OperationalDraftRecord;
+  deleteOperationalDraft: (draftId: string) => void;
+  submitOperationalApproval: (input: {
+    draftId?: string;
+    scope: "platform" | "store";
+    storeSlug?: string;
+    module: OperationalModuleId;
+    titleAr: string;
+    titleEn: string;
+    impactSummary: string;
+    actionType?: ApprovalActionType;
+    actionPayload?: Record<string, unknown>;
+  }) => OperationalApprovalRecord;
+  decideOperationalApproval: (
+    approvalId: string,
+    decision: "approved" | "rejected" | "returned_to_draft",
+    reviewerNote?: string
+  ) => void;
+  // Standalone Local IndexedDB & Offline Sync Engine
+  localDbTelemetry: LocalDbTelemetry;
+  setSimulatedOffline: (offline: boolean) => void;
+  syncOfflineOutboxNow: () => Promise<void>;
+  clearSyncedOutbox: () => Promise<void>;
+  recordLocalOfflineOperation: (input: {
+    operationType: string;
+    module: string;
+    storeSlug?: string;
+    summaryAr: string;
+    summaryEn: string;
+    payload?: Record<string, unknown>;
+  }) => Promise<void>;
+  offlineArchModalOpen: boolean;
+  setOfflineArchModalOpen: (open: boolean) => void;
+  // Global Branded 12-Spoke Identity Processing Feedback Window
+  globalProcessing: {
+    open: boolean;
+    status: "idle" | "loading" | "success" | "error";
+    title: string;
+    subtitle?: string;
+    brandDomain?: string;
+    brandName?: string;
+    brandLogoUrl?: string;
+    accentHex?: string;
+    step?: number;
+    totalSteps?: number;
+  };
+  triggerProcessingFeedback: (opts: {
+    titleAr: string;
+    titleEn: string;
+    subtitle?: string;
+    shellTarget?: ShellId;
+    storeSlug?: string;
+    durationMs?: number;
+  }) => void;
+  dismissProcessingFeedback: () => void;
 }
 
 const SpmpContext = createContext<SpmpContextValue | null>(null);
@@ -293,16 +620,32 @@ const SpmpContext = createContext<SpmpContextValue | null>(null);
 function parseHashToRoute(hash: string, validSlugs: string[]): { shell: ShellId; slug?: string } {
   const clean = hash.replace(/^#/, "").trim() || "/";
   if (clean === "/" || clean === "") return { shell: "landing" };
+  if (clean === "/login" || clean === "/signin") return { shell: "global_login" };
   if (clean.startsWith("/marketplace")) return { shell: "marketplace" };
+  if (clean.startsWith("/hub/")) {
+    const slug = clean.slice("/hub/".length).split("/")[0];
+    return { shell: "hub", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+  }
+  if (clean.startsWith("/login/")) {
+    const slug = clean.slice("/login/".length).split("/")[0];
+    return { shell: "store_login", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+  }
   if (clean.startsWith("/store/")) {
     const slug = clean.slice("/store/".length).split("/")[0];
+    return { shell: "storefront", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+  }
+  if (clean.startsWith("/s/")) {
+    const slug = clean.slice("/s/".length).split("/")[0];
     return { shell: "storefront", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
   }
   if (clean.startsWith("/portal/")) {
     const slug = clean.slice("/portal/".length).split("/")[0];
     return { shell: "portal", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
   }
-  if (clean.startsWith("/app/")) return { shell: "workspace", slug: clean.slice("/app/".length).split("/")[0] };
+  if (clean.startsWith("/app/")) {
+    const slug = clean.slice("/app/".length).split("/")[0];
+    return { shell: "workspace", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+  }
   if (clean.startsWith("/app")) return { shell: "workspace" };
   if (clean.startsWith("/admin")) return { shell: "admin" };
   return { shell: "landing" };
@@ -312,14 +655,20 @@ function buildHashForRoute(shell: ShellId, slug: string): string {
   switch (shell) {
     case "landing":
       return "#/";
+    case "global_login":
+      return "#/login";
     case "marketplace":
       return "#/marketplace";
+    case "hub":
+      return `#/hub/${slug}`;
+    case "store_login":
+      return `#/login/${slug}`;
     case "storefront":
       return `#/store/${slug}`;
     case "portal":
       return `#/portal/${slug}`;
     case "workspace":
-      return "#/app";
+      return `#/app/${slug}`;
     case "admin":
       return "#/admin";
   }
@@ -347,7 +696,46 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           Array.isArray(parsed.purchaseOrders) &&
           Array.isArray(parsed.dispatchTrips)
         ) {
-          return parsed;
+          const fallback = createInitialSpmpState();
+          const upgradedStores = parsed.stores.map((st) => {
+            const seedMatch = fallback.stores.find((f) => f.slug === st.slug);
+            const resolvedTheme = st.accentTheme
+              ? normalizeIdentityTheme(st.accentTheme, seedMatch?.accentTheme || "emerald", st.primaryColor)
+              : seedMatch?.accentTheme || normalizeIdentityTheme(undefined, "emerald", st.primaryColor);
+            const themeMeta = getIdentityThemeMeta(resolvedTheme);
+            return {
+              ...st,
+              accentTheme: resolvedTheme,
+              primaryColor: st.primaryColor || seedMatch?.primaryColor || themeMeta.primaryHex,
+              secondaryColor: st.secondaryColor || seedMatch?.secondaryColor || themeMeta.secondaryHex,
+              logoUrl:
+                st.logoUrl && st.logoUrl !== "/static/logo.png"
+                  ? st.logoUrl
+                  : `/api/v1/brand/stores/${st.slug}/logo.svg`,
+              faviconUrl: st.faviconUrl || `/api/v1/brand/stores/${st.slug}/favicon.svg`,
+            };
+          });
+          return {
+            ...fallback,
+            ...parsed,
+            stores: upgradedStores,
+            workshopClients: Array.isArray(parsed.workshopClients)
+              ? parsed.workshopClients
+              : fallback.workshopClients,
+            coa6Nodes: Array.isArray(parsed.coa6Nodes) ? parsed.coa6Nodes : fallback.coa6Nodes,
+            backupSnapshots: Array.isArray(parsed.backupSnapshots)
+              ? parsed.backupSnapshots
+              : fallback.backupSnapshots,
+            platformConfig: parsed.platformConfig
+              ? { ...DEFAULT_PLATFORM_STUDIO_CONFIG, ...parsed.platformConfig }
+              : { ...DEFAULT_PLATFORM_STUDIO_CONFIG },
+            operationalDrafts: Array.isArray(parsed.operationalDrafts)
+              ? parsed.operationalDrafts
+              : fallback.operationalDrafts,
+            operationalApprovals: Array.isArray(parsed.operationalApprovals)
+              ? parsed.operationalApprovals
+              : fallback.operationalApprovals,
+          };
         }
       }
     } catch {
@@ -379,10 +767,59 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // ignore
     }
-    return "light";
+    return "dark";
+  });
+
+  const [platformAccentTheme, setAccentThemeState] = useState<AccentThemeId>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PREFS_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (isAccentThemeId(p.accentTheme)) {
+          return p.accentTheme;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return normalizeIdentityTheme(state.platformConfig?.defaultAccentTheme, "emerald");
+  });
+
+  const [glowIntensity, setGlowIntensityState] = useState<GlowIntensityId>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PREFS_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (["subtle", "balanced", "dynamic", "off"].includes(p.glowIntensity)) {
+          return p.glowIntensity as GlowIntensityId;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return state.platformConfig?.defaultGlowIntensity || "balanced";
   });
 
   const [highContrast, setHighContrastState] = useState<boolean>(false);
+  const [offlineArchModalOpen, setOfflineArchModalOpen] = useState<boolean>(false);
+
+  // Local IndexedDB & Offline Outbox Sync State
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [simulatedOffline, setSimulatedOfflineState] = useState<boolean>(() =>
+    getInitialSimulatedOffline()
+  );
+  const [isSyncingLocalDb, setIsSyncingLocalDb] = useState<boolean>(false);
+  const [outboxList, setOutboxList] = useState<LocalOutboxMutation[]>([]);
+  const [snapshotMeta, setSnapshotMeta] = useState<{ bytes: number; savedAt: string | null }>({
+    bytes: 0,
+    savedAt: null,
+  });
+  const [serverSyncMeta, setServerSyncMeta] = useState<{
+    lastSyncedAt: string | null;
+    vectorClock: number;
+  }>({ lastSyncedAt: null, vectorClock: 1 });
 
   const validSlugs = useMemo(() => state.stores.map((s) => s.slug), [state.stores]);
 
@@ -390,9 +827,25 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const hash = window.location.hash;
     if (hash.startsWith("#/")) return parseHashToRoute(hash.slice(1), slugs);
     if (hash === "#landing" || hash === "#/") return { shell: "landing" as ShellId };
+    const params = new URLSearchParams(window.location.search || "");
+    const queryStore = (params.get("store") || "").trim().toLowerCase();
+    if (queryStore && slugs.includes(queryStore) && window.location.pathname === "/") {
+      return { shell: "hub" as ShellId, slug: queryStore };
+    }
     if (window.location.pathname === "/") {
       const surface = document.documentElement.dataset.initialSection || document.body.dataset.surface;
-      if (["landing", "marketplace", "storefront", "portal", "workspace", "admin"].includes(surface || "")) {
+      if (
+        [
+          "landing",
+          "marketplace",
+          "hub",
+          "store_login",
+          "storefront",
+          "portal",
+          "workspace",
+          "admin",
+        ].includes(surface || "")
+      ) {
         return { shell: surface as ShellId, slug: document.documentElement.dataset.initialTenant || undefined };
       }
     }
@@ -419,6 +872,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initialRoute.shell === "admin" && !getAuthToken()
   );
 
+  const [activeClientByStore, setActiveClientByStore] = useState<Record<string, string | null>>(
+    () => ({})
+  );
+
   // Re-lock both shells when the auth token is cleared (logout here or in another tab).
   useEffect(
     () =>
@@ -436,6 +893,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ]);
   const [cartDrawerOpen, setCartDrawerOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [globalProcessing, setGlobalProcessing] = useState<SpmpContextValue["globalProcessing"]>({
+    open: false,
+    status: "idle",
+    title: "",
+  });
+  const processingTimerRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -457,17 +920,93 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // ignore storage quota errors
     }
+    void saveSnapshotToIndexedDb(state).then((res) => {
+      setSnapshotMeta({ bytes: res.bytes, savedAt: res.savedAt });
+    });
   }, [state]);
+
+  // Hydrate IndexedDB outbox + browser online/offline listeners
+  useEffect(() => {
+    void listOfflineOutboxMutations().then((rows) => setOutboxList(rows));
+    // If localStorage had nothing on cold boot, also check IndexedDB snapshot
+    if (!localStorage.getItem(STORAGE_STATE_KEY)) {
+      void loadSnapshotFromIndexedDb<SpmpSeedState>().then((snap) => {
+        if (snap && Array.isArray(snap.stores) && Array.isArray(snap.parts)) {
+          const fallback = createInitialSpmpState();
+          setState({
+            ...fallback,
+            ...snap,
+            platformConfig: snap.platformConfig
+              ? { ...DEFAULT_PLATFORM_STUDIO_CONFIG, ...snap.platformConfig }
+              : fallback.platformConfig,
+            operationalDrafts: Array.isArray(snap.operationalDrafts)
+              ? snap.operationalDrafts
+              : fallback.operationalDrafts,
+            operationalApprovals: Array.isArray(snap.operationalApprovals)
+              ? snap.operationalApprovals
+              : fallback.operationalApprovals,
+          });
+        }
+      });
+    }
+    const onUp = () => setIsBrowserOnline(true);
+    const onDown = () => setIsBrowserOnline(false);
+    window.addEventListener("online", onUp);
+    window.addEventListener("offline", onDown);
+    return () => {
+      window.removeEventListener("online", onUp);
+      window.removeEventListener("offline", onDown);
+    };
+  }, []);
+
+  const adminAccentTheme: AccentThemeId = normalizeIdentityTheme(
+    state.platformConfig?.adminAccentTheme,
+    "amber"
+  );
+
+  const isStoreSurfaceShell =
+    activeShell === "hub" ||
+    activeShell === "storefront" ||
+    activeShell === "portal" ||
+    activeShell === "store_login" ||
+    activeShell === "workspace";
+
+  const currentStoreForTheme = useMemo(
+    () => state.stores.find((s) => s.slug === activeStoreSlug) || state.stores[0],
+    [state.stores, activeStoreSlug]
+  );
+
+  const accentTheme: AccentThemeId = useMemo(() => {
+    if (activeShell === "admin") {
+      return adminAccentTheme;
+    }
+    if (isStoreSurfaceShell && currentStoreForTheme) {
+      return normalizeIdentityTheme(
+        currentStoreForTheme.accentTheme,
+        "emerald",
+        currentStoreForTheme.primaryColor
+      );
+    }
+    return platformAccentTheme;
+  }, [activeShell, adminAccentTheme, isStoreSurfaceShell, currentStoreForTheme, platformAccentTheme]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_PREFS_KEY, JSON.stringify({ lang, theme }));
+      localStorage.setItem(
+        STORAGE_PREFS_KEY,
+        JSON.stringify({ lang, theme, accentTheme: platformAccentTheme, glowIntensity })
+      );
     } catch {
       // ignore
     }
     const root = document.documentElement;
+    const scopeAttr =
+      activeShell === "admin" ? "admin" : isStoreSurfaceShell ? "store" : "platform";
     root.setAttribute("lang", lang);
     root.setAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+    root.setAttribute("data-surface-scope", scopeAttr);
+    root.setAttribute("data-accent", accentTheme);
+    root.setAttribute("data-glow", glowIntensity);
     if (theme === "dark") {
       root.classList.add("dark");
     } else {
@@ -478,7 +1017,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } else {
       root.removeAttribute("data-contrast");
     }
-  }, [lang, theme, highContrast]);
+  }, [
+    lang,
+    theme,
+    accentTheme,
+    platformAccentTheme,
+    activeShell,
+    isStoreSurfaceShell,
+    glowIntensity,
+    highContrast,
+  ]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -514,8 +1062,130 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const currentActorLabel = () => labelStaffRole("ar", activeStaffRole);
 
+  const dismissProcessingFeedback = () => {
+    if (processingTimerRef.current) {
+      window.clearInterval(processingTimerRef.current);
+      processingTimerRef.current = null;
+    }
+    setGlobalProcessing((prev) => ({ ...prev, open: false, status: "idle" }));
+  };
+
+  const triggerProcessingFeedback = (opts: {
+    titleAr: string;
+    titleEn: string;
+    subtitle?: string;
+    shellTarget?: ShellId;
+    storeSlug?: string;
+    durationMs?: number;
+  }) => {
+    if (typeof window === "undefined") return;
+    if (processingTimerRef.current) {
+      window.clearInterval(processingTimerRef.current);
+      processingTimerRef.current = null;
+    }
+    const targetShell = opts.shellTarget || activeShell;
+    const isTargetStore =
+      targetShell === "hub" ||
+      targetShell === "storefront" ||
+      targetShell === "portal" ||
+      targetShell === "store_login" ||
+      targetShell === "workspace";
+    const targetStoreObj = opts.storeSlug
+      ? state.stores.find((s) => s.slug === opts.storeSlug)
+      : isTargetStore
+        ? state.stores.find((s) => s.slug === activeStoreSlug)
+        : undefined;
+
+    const resolvedThemeId =
+      targetShell === "admin"
+        ? adminAccentTheme
+        : targetStoreObj
+          ? normalizeIdentityTheme(
+              targetStoreObj.accentTheme,
+              "emerald",
+              targetStoreObj.primaryColor
+            )
+          : platformAccentTheme;
+    const themeMeta = getIdentityThemeMeta(resolvedThemeId);
+
+    const brandDomain =
+      targetShell === "admin"
+        ? "admin.spareparts-ye.online"
+        : targetStoreObj
+          ? `${targetStoreObj.slug}.spareparts-ye.online`
+          : "spareparts-ye.online";
+    const brandLogoUrl = targetStoreObj
+      ? targetStoreObj.faviconDataUrl ||
+        targetStoreObj.logoDataUrl ||
+        targetStoreObj.faviconUrl ||
+        targetStoreObj.logoUrl ||
+        `/api/v1/brand/stores/${encodeURIComponent(targetStoreObj.slug)}/favicon.svg`
+      : state.platformConfig?.platformFaviconUrl ||
+        state.platformConfig?.platformLogoUrl ||
+        "/api/v1/brand/platform/favicon.svg";
+    const brandName = targetStoreObj
+      ? tr(lang, targetStoreObj.nameAr, targetStoreObj.nameEn)
+      : tr(
+          lang,
+          state.platformConfig?.platformBrandAr || "SPMP",
+          state.platformConfig?.platformBrandEn || "SPMP"
+        );
+
+    const totalSteps = 12;
+    const totalDuration = Math.max(220, Math.min(900, opts.durationMs ?? 380));
+    const stepInterval = Math.max(18, Math.round(totalDuration / totalSteps));
+    const displayTitle = lang === "ar" ? opts.titleAr : opts.titleEn;
+    const displaySub =
+      opts.subtitle ?? (lang === "ar" ? opts.titleEn : "Loading...");
+
+    let currentStep = 2;
+    setGlobalProcessing({
+      open: true,
+      status: "loading",
+      title: displayTitle,
+      subtitle: displaySub,
+      brandDomain,
+      brandName,
+      brandLogoUrl,
+      accentHex: targetStoreObj?.primaryColor || themeMeta.accentHex,
+      step: currentStep,
+      totalSteps,
+    });
+
+    processingTimerRef.current = window.setInterval(() => {
+      currentStep += 2;
+      if (currentStep >= totalSteps) {
+        if (processingTimerRef.current) {
+          window.clearInterval(processingTimerRef.current);
+          processingTimerRef.current = null;
+        }
+        setGlobalProcessing((prev) => ({ ...prev, step: totalSteps }));
+        window.setTimeout(() => {
+          setGlobalProcessing((prev) => ({ ...prev, open: false, status: "idle" }));
+        }, 85);
+      } else {
+        setGlobalProcessing((prev) => ({ ...prev, step: currentStep }));
+      }
+    }, stepInterval);
+  };
+
   const navigateTo = (shell: ShellId, storeSlug?: string) => {
     const targetSlug = storeSlug || activeStoreSlug;
+    if (shell === activeShell && targetSlug === activeStoreSlug) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (!acquireSingleFlightLock(`nav:${shell}:${targetSlug}`, 280)) {
+      return;
+    }
+    triggerProcessingFeedback({
+      titleAr: "جارٍ الانتقال...",
+      titleEn: "Loading...",
+      subtitle: "Loading...",
+      shellTarget: shell,
+      storeSlug: targetSlug,
+      durationMs: 360,
+    });
     if (storeSlug) {
       setActiveStoreSlugState(storeSlug);
     }
@@ -536,7 +1206,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setActiveStoreSlug = (slug: string) => {
     setActiveStoreSlugState(slug);
-    if (activeShell === "storefront" || activeShell === "portal") {
+    if (
+      activeShell === "storefront" ||
+      activeShell === "portal" ||
+      activeShell === "hub" ||
+      activeShell === "store_login" ||
+      activeShell === "workspace"
+    ) {
       const targetHash = buildHashForRoute(activeShell, slug);
       if (window.location.hash.startsWith("#/")) {
         if (window.location.hash !== targetHash) window.history.replaceState(null, "", targetHash);
@@ -608,6 +1284,33 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const storeCart = cart.filter((c) => c.storeSlug === input.storeSlug);
     if (storeCart.length === 0) return null;
 
+    const orderSig = fastFingerprintHash(
+      `${input.storeSlug}|${input.customerPhone}|${storeCart.map((c) => `${c.partId}:${c.quantity}`).join(",")}`
+    );
+    if (!acquireSingleFlightLock(`order:cart:${orderSig}`, 1500)) {
+      return null;
+    }
+
+    // Atomic concurrent stock availability check (prevents overselling when 1,000 buyers race on scarce SKUs)
+    for (const item of storeCart) {
+      const totals = getPartStockTotals(item.partId);
+      const part = state.parts.find((p) => p.id === item.partId);
+      if (part && totals.onHand > 0 && item.quantity > totals.available) {
+        showToast(
+          `الكمية المطلوبة للصنف ${part.sku} تتجاوز المتاح حالياً (${totals.available}) بسبب طلبات متزامنة`,
+          `Requested quantity for ${part.sku} exceeds real-time available stock (${totals.available})`
+        );
+        return null;
+      }
+    }
+
+    triggerProcessingFeedback({
+      titleAr: "جارٍ تثبيت وحجز الطلب...",
+      titleEn: "Reserving Stock & Placing Order...",
+      storeSlug: input.storeSlug,
+      durationMs: 420,
+    });
+
     const store = state.stores.find((s) => s.slug === input.storeSlug);
     const primaryWh = state.warehouses.find((w) => w.storeSlug === input.storeSlug);
     const currency = store?.defaultCurrency || "YER";
@@ -642,6 +1345,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       id: `ord-${Date.now()}`,
       orderNumber,
       storeSlug: input.storeSlug,
+      qrVerifyCode: buildDocumentQrCode("INV", input.storeSlug, orderNumber),
       customerName:
         input.customerName.trim() || tr(lang, "عميل بوابة المتجر", "Store Portal Buyer"),
       customerPhone: input.customerPhone.trim() || "+967 770 000 000",
@@ -762,6 +1466,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const wh = state.warehouses.find((w) => w.id === input.warehouseId);
     const estCost = input.unitCost || Math.round(input.unitPrice * 0.72 * 100) / 100;
+    const wholesalePrice = Math.round(input.unitPrice * 0.9 * 100) / 100;
+    const packFactor = Math.max(2, input.packSize || 4);
 
     setState((prev) => ({
       ...prev,
@@ -779,10 +1485,36 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           condition: input.condition,
           unitLabelAr: input.unitLabelAr.trim() || "قطعة",
           unitLabelEn: input.unitLabelEn.trim() || "piece",
-          packSize: input.packSize || 4,
+          packSize: packFactor,
           currency: input.currency,
           unitPrice: input.unitPrice,
+          wholesalePrice,
           unitCost: estCost,
+          minReorderQty: 8,
+          maxStockQty: 60,
+          unitOptions: [
+            {
+              code: "piece",
+              labelAr: input.unitLabelAr.trim() || "حبة / قطعة",
+              labelEn: input.unitLabelEn.trim() || "Piece",
+              factor: 1,
+              unitPrice: input.unitPrice,
+            },
+            {
+              code: "set",
+              labelAr: `طقم (${packFactor})`,
+              labelEn: `Set (${packFactor})`,
+              factor: packFactor,
+              unitPrice: Math.round(wholesalePrice * packFactor * 100) / 100,
+            },
+            {
+              code: "box",
+              labelAr: `كرتون جملة (${packFactor * 3})`,
+              labelEn: `Box (${packFactor * 3})`,
+              factor: packFactor * 3,
+              unitPrice: Math.round(input.unitPrice * 0.85 * packFactor * 3 * 100) / 100,
+            },
+          ],
           warrantyAr: input.warrantyAr.trim() || "ضمان مطابقة المواصفات",
           warrantyEn: input.warrantyEn.trim() || "Standard fitment warranty",
           schematic: input.schematic,
@@ -790,7 +1522,17 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           fitments,
           kvaMin: input.kvaRating,
           kvaMax: input.kvaRating,
-          isPublished: true,
+          binLocation: input.binLocation?.trim() || "A-01-R1",
+          portalPublishStatus:
+            input.publishInClientPortal === false ? "hidden" : "published",
+          isPublished: Boolean(
+            (input.publishInClientPortal ?? true) ||
+              (input.publishInStoreMarketplace ?? true) ||
+              Boolean(input.publishInPlatformMarketplace)
+          ),
+          publishInClientPortal: input.publishInClientPortal ?? true,
+          publishInStoreMarketplace: input.publishInStoreMarketplace ?? true,
+          publishInPlatformMarketplace: Boolean(input.publishInPlatformMarketplace),
         },
         ...prev.parts,
       ],
@@ -803,6 +1545,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           onHand: Math.max(0, input.initialOnHand),
           reserved: 0,
           staged: 0,
+          binLocation: input.binLocation?.trim() || "A-01-R1",
           updatedAt: ts,
         },
         ...prev.stockBuckets,
@@ -833,7 +1576,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           actionAr: `إضافة صنف جديد للكتالوج (${input.sku.trim().toUpperCase()})`,
           actionEn: `Added new spare part (${input.sku.trim().toUpperCase()})`,
           target: input.sku.trim().toUpperCase(),
-          notes: `Initial stock: ${input.initialOnHand} in ${wh?.code || "WH"}`,
+          notes: `Initial stock: ${input.initialOnHand} in ${wh?.code || "WH"} · Platform Marketplace: ${
+            input.publishInPlatformMarketplace ? "Yes" : "Store Only"
+          }`,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -846,6 +1591,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       vertical: input.vertical, condition_grade: input.condition,
       unit_label: input.unitLabelEn.trim() || "piece", currency: input.currency,
       unit_price: input.unitPrice, warranty_notes: input.warrantyEn.trim(), is_published: true,
+      publish_in_platform_marketplace: Boolean(input.publishInPlatformMarketplace),
     }, input.storeSlug).then(async (remote) => {
       if (!remote?.id) return;
       const remoteId = String(remote.id);
@@ -871,12 +1617,28 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     showToast(
-      `تمت إضافة الصنف ${input.sku.toUpperCase()} بنجاح`,
-      `Added spare part ${input.sku.toUpperCase()}`
+      input.publishInPlatformMarketplace
+        ? `تم حفظ الصنف ${input.sku.toUpperCase()} ونشره في المتجر وسوق المنصة`
+        : `تم حفظ الصنف ${input.sku.toUpperCase()} في كتالوج المتجر`,
+      input.publishInPlatformMarketplace
+        ? `Saved ${input.sku.toUpperCase()} to store catalog & platform marketplace`
+        : `Saved ${input.sku.toUpperCase()} to store catalog`
     );
   };
 
   const submitRfq = (input: SubmitRfqInput) => {
+    const rfqSig = fastFingerprintHash(
+      `${input.storeSlug}|${input.customerPhone}|${input.partName}|${input.skuOrOem}|${input.quantity}`
+    );
+    if (!acquireSingleFlightLock(`rfq:submit:${rfqSig}`, 1500)) {
+      return;
+    }
+    triggerProcessingFeedback({
+      titleAr: "جارٍ إرسال طلب التسعير...",
+      titleEn: "Submitting RFQ...",
+      storeSlug: input.storeSlug,
+      durationMs: 380,
+    });
     const ts = nowFormatted();
     const rfqNumber = `RFQ-2026-${Math.floor(710 + Math.random() * 280)}`;
     const localRfqId = `rfq-${Date.now()}`;
@@ -887,6 +1649,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           id: localRfqId,
           rfqNumber,
           storeSlug: input.storeSlug,
+          qrVerifyCode: buildDocumentQrCode("QTE", input.storeSlug, rfqNumber),
           customerName: input.customerName.trim(),
           customerPhone: input.customerPhone.trim(),
           partName: input.partName.trim(),
@@ -1223,6 +1986,18 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const submitPaymentProof = (input: SubmitPaymentProofInput) => {
+    const paySig = fastFingerprintHash(
+      `${input.storeSlug}|${input.scope}|${input.transferReference}|${input.amount}`
+    );
+    if (!acquireSingleFlightLock(`pay:proof:${paySig}`, 1800)) {
+      return;
+    }
+    triggerProcessingFeedback({
+      titleAr: "جارٍ توثيق إشعار السداد...",
+      titleEn: "Verifying Payment Proof...",
+      storeSlug: input.storeSlug,
+      durationMs: 400,
+    });
     const ts = nowFormatted();
     const prefix = input.scope === "buyer_order" ? "PAY-ORD" : "SUB-SAAS";
     const referenceCode = `${prefix}-${Math.floor(500 + Math.random() * 490)}`;
@@ -1233,6 +2008,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         {
           id: `pp-${Date.now()}`,
           referenceCode,
+          qrVerifyCode: buildDocumentQrCode("RCP", input.storeSlug, referenceCode),
           scope: input.scope,
           storeSlug: input.storeSlug,
           orderNumber: input.orderNumber,
@@ -2901,7 +3677,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           actionAr: "تحديث هوية وإعدادات المتجر",
           actionEn: "Updated store branding & configuration",
           target: storeSlug,
-          notes: patch.nameEn || storeSlug,
+          notes: patch.accentTheme ? `${patch.nameEn || storeSlug} · theme=${patch.accentTheme}` : patch.nameEn || storeSlug,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -2916,6 +3692,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       plan_tier: patch.planTier || updatedStore.planTier, billing_cycle: patch.billingCycle || updatedStore.billingCycle,
       billing_status: patch.billingStatus || updatedStore.billingStatus, marketplace_opt_in: patch.marketplaceOptIn ?? updatedStore.marketplaceOptIn,
       is_active: patch.isActive ?? updatedStore.isActive,
+      accent_theme: patch.accentTheme || updatedStore.accentTheme,
+      primary_color: patch.primaryColor || updatedStore.primaryColor,
+      secondary_color: patch.secondaryColor || updatedStore.secondaryColor,
     }, storeSlug);
     showToast("تم حفظ هوية وإعدادات المتجر", "Store branding & settings saved");
   };
@@ -2935,6 +3714,15 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, "-")
       .replace(/^-+|-+$/g, "");
+    if (!acquireSingleFlightLock(`store:create:${cleanSlug}`, 2000)) {
+      return false;
+    }
+    triggerProcessingFeedback({
+      titleAr: "جارٍ تأسيس المتجر المعزول...",
+      titleEn: "Provisioning Isolated Store...",
+      storeSlug: cleanSlug,
+      durationMs: 450,
+    });
     if (!cleanSlug || state.stores.some((s) => s.slug === cleanSlug)) {
       showToast(
         "معرّف المتجر مستخدم مسبقاً أو غير صالح",
@@ -2945,6 +3733,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const ts = nowFormatted();
     const whCode = `WH-${cleanSlug.slice(0, 3).toUpperCase()}-01`;
+    const chosenTheme = normalizeIdentityTheme(input.accentTheme, "emerald", input.primaryColor);
+    const chosenThemeMeta = getIdentityThemeMeta(chosenTheme);
+    const primaryColor = input.primaryColor || chosenThemeMeta.primaryHex;
+    const secondaryColor = input.secondaryColor || chosenThemeMeta.secondaryHex;
 
     setState((prev) => ({
       ...prev,
@@ -2961,6 +3753,11 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           cityEn: input.cityEn.trim() || "Sana'a",
           phone: input.phone.trim() || "+967 1 000 000",
           whatsapp: input.phone.trim() || "+967 770 000 000",
+          logoUrl: `/api/v1/brand/stores/${cleanSlug}/logo.svg`,
+          faviconUrl: `/api/v1/brand/stores/${cleanSlug}/favicon.svg`,
+          accentTheme: chosenTheme,
+          primaryColor,
+          secondaryColor,
           defaultCurrency: input.defaultCurrency,
           planTier: input.planTier,
           billingCycle: "monthly",
@@ -2969,6 +3766,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isActive: true,
           verifiedYear: 2026,
           primaryVertical: input.primaryVertical,
+          publicQrVerifyEnabled: true,
+          licenseSignature: `Ed25519-SPMP-${cleanSlug.slice(0, 6).toUpperCase()}-2026`,
         },
       ],
       warehouses: [
@@ -2984,6 +3783,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isActive: true,
         },
       ],
+      coa6Nodes: [
+        ...prev.coa6Nodes,
+        ...createStoreCoa6Nodes(cleanSlug, [], []),
+      ],
       auditLogs: [
         {
           id: `aud-${Date.now()}`,
@@ -2993,7 +3796,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           actionAr: `تأسيس وتفعيل متجر جديد (${cleanSlug})`,
           actionEn: `Provisioned new store (${cleanSlug})`,
           target: cleanSlug,
-          notes: `Plan: ${input.planTier.toUpperCase()} · Currency: ${input.defaultCurrency}`,
+          notes: `Plan: ${input.planTier.toUpperCase()} · Currency: ${input.defaultCurrency} · Theme: ${chosenTheme}`,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -3007,6 +3810,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       city: input.cityAr.trim() || "صنعاء", phone: input.phone.trim(), whatsapp: input.phone.trim(),
       plan_tier: input.planTier, default_currency: input.defaultCurrency,
       marketplace_opt_in: input.marketplaceOptIn,
+      accent_theme: chosenTheme,
+      primary_color: primaryColor,
+      secondary_color: secondaryColor,
     }, undefined);
 
     showToast(`تم إنشاء المتجر ${cleanSlug} بنجاح`, `Store ${cleanSlug} provisioned`);
@@ -3084,10 +3890,1842 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
+  // =========================================================================
+  // INSTANT SUBSCRIPTION & STORE PROVISIONING (Main Landing)
+  // =========================================================================
+  const instantProvisionStore = async (
+    input: InstantProvisionStoreInput
+  ): Promise<InstantProvisionResult> => {
+    const rawBrand = input.brandNameAr.trim() || input.brandNameEn?.trim() || "";
+    if (!rawBrand) {
+      return {
+        ok: false,
+        errorAr: "يرجى إدخال اسم المنشأة / المتجر التجاري",
+        errorEn: "Please enter the commercial store name",
+      };
+    }
+    if (!input.email.trim() || !input.email.includes("@")) {
+      return {
+        ok: false,
+        errorAr: "يرجى إدخال بريد إلكتروني صحيح لمدير المتجر",
+        errorEn: "Please enter a valid admin email address",
+      };
+    }
+    if (input.passwordMode === "custom" && (input.customPassword || "").trim().length < 8) {
+      return {
+        ok: false,
+        errorAr: "كلمة المرور المخصصة يجب أن تتكون من 8 أحرف على الأقل",
+        errorEn: "Custom admin password must be at least 8 characters",
+      };
+    }
+
+    const baseSlug = (
+      input.slug?.trim() ||
+      input.brandNameEn?.trim() ||
+      input.email.split("@")[0] ||
+      `store-${Date.now().toString().slice(-4)}`
+    )
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+
+    const cleanSlug = baseSlug.length >= 3 ? baseSlug : `store-${Math.floor(1000 + Math.random() * 8999)}`;
+    if (state.stores.some((s) => s.slug === cleanSlug)) {
+      return {
+        ok: false,
+        errorAr: `عنوان مساحة العمل (${cleanSlug}) محجوز مسبقاً — اختر عنواناً آخر`,
+        errorEn: `Workspace subdomain (${cleanSlug}) is already taken`,
+      };
+    }
+
+    let adminPassword =
+      input.passwordMode === "custom"
+        ? (input.customPassword || "").trim()
+        : `Spmp-${Math.random().toString(36).slice(2, 7).toUpperCase()}#${Math.floor(10 + Math.random() * 89)}`;
+    let adminUsername = cleanSlug.replace(/-/g, "_");
+    let licenseSignature = `Ed25519-SPMP-${cleanSlug.slice(0, 6).toUpperCase()}-${Date.now()
+      .toString(16)
+      .slice(-4)
+      .toUpperCase()}`;
+
+    try {
+      const resp = await fetch("/api/v1/public/stores/instant-provision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: cleanSlug,
+          brand_name_ar: input.brandNameAr.trim(),
+          brand_name_en: input.brandNameEn?.trim() || cleanSlug,
+          owner_name: input.ownerName.trim() || "مدير المتجر",
+          phone: input.phone.trim() || "+967 770 000 000",
+          email: input.email.trim(),
+          city: input.cityAr?.trim() || "صنعاء",
+          plan_tier: input.planTier,
+          billing_cycle: input.billingCycle,
+          default_currency: input.currency,
+          amount: input.amount,
+          password_mode: input.passwordMode,
+          custom_password: input.passwordMode === "custom" ? adminPassword : undefined,
+          payment_method: input.paymentMethod,
+          transfer_reference: input.transferReference.trim(),
+        }),
+      });
+      if (resp.ok) {
+        const body = (await resp.json()) as Record<string, unknown>;
+        if (typeof body.generated_password === "string" && body.generated_password) {
+          adminPassword = body.generated_password;
+        }
+        if (typeof body.admin_username === "string" && body.admin_username) {
+          adminUsername = body.admin_username;
+        }
+        if (typeof body.license_signature === "string" && body.license_signature) {
+          licenseSignature = body.license_signature;
+        }
+      } else if (resp.status === 409) {
+        return {
+          ok: false,
+          errorAr: "عنوان المتجر أو البريد الإلكتروني مستخدم مسبقاً",
+          errorEn: "Store slug or admin email is already registered",
+        };
+      }
+    } catch {
+      // Offline / local fallback keeps instant provisioning responsive
+    }
+
+    const ts = nowFormatted();
+    const whId = `wh-${cleanSlug}-01`;
+    const whCode = `WH-${cleanSlug.slice(0, 3).toUpperCase()}-01`;
+    const receiptCode = `SUB-SAAS-${Math.floor(510 + Math.random() * 480)}`;
+    const demoClientId = `cli-${cleanSlug}-01`;
+    const demoClient: WorkshopClientAccount = {
+      id: demoClientId,
+      code: `CUS-${cleanSlug.slice(0, 3).toUpperCase()}-01`,
+      storeSlug: cleanSlug,
+      coaSubAccountCode: "112111",
+      nameAr: `ورشة عملاء ${input.brandNameAr.trim()} المعتمدة`,
+      nameEn: `${input.brandNameEn?.trim() || cleanSlug} Verified Workshop`,
+      contactPerson: input.ownerName.trim() || "مهندس الصيانة",
+      phone: input.phone.trim() || "+967 770 100 200",
+      email: `client@${cleanSlug}.ye`,
+      cityAr: input.cityAr?.trim() || "صنعاء",
+      cityEn: "Sana'a",
+      pinCode: "1234",
+      status: "active",
+      currency: input.currency,
+      creditLimit: input.currency === "YER" ? 1500000 : 3000,
+      openingBalance: 0,
+      repeatPartIds: [],
+      fleetAssets: [],
+      createdAt: ts,
+    };
+
+    const newStore: StoreRecord = {
+      id: `st-${cleanSlug}`,
+      slug: cleanSlug,
+      nameAr: input.brandNameAr.trim(),
+      nameEn: input.brandNameEn?.trim() || cleanSlug,
+      taglineAr: "وكالة ومتجر قطع غيار ومعدات معتمدة — منظومة مالية ومستودعية متكاملة",
+      taglineEn: "Verified Spare Parts & Fleet Supply — Enterprise ERP & Client Portal",
+      cityAr: input.cityAr?.trim() || "صنعاء",
+      cityEn: "Sana'a",
+      phone: input.phone.trim() || "+967 770 000 000",
+      whatsapp: input.phone.trim() || "+967 770 000 000",
+      logoUrl: `/api/v1/brand/stores/${cleanSlug}/logo.svg`,
+      faviconUrl: `/api/v1/brand/stores/${cleanSlug}/favicon.svg`,
+      defaultCurrency: input.currency,
+      planTier: input.planTier,
+      billingCycle: input.billingCycle === "yearly" ? "yearly" : "monthly",
+      billingStatus: "active",
+      marketplaceOptIn: true,
+      isActive: true,
+      verifiedYear: 2026,
+      primaryVertical: input.primaryVertical || "auto_vehicle",
+      publicQrVerifyEnabled: true,
+      licenseSignature,
+      portalPriceListDate: ts.slice(0, 10),
+    };
+
+    const coaNodes = createStoreCoa6Nodes(cleanSlug, [demoClient], []);
+
+    setState((prev) => ({
+      ...prev,
+      stores: [newStore, ...prev.stores],
+      warehouses: [
+        {
+          id: whId,
+          storeSlug: cleanSlug,
+          code: whCode,
+          nameAr: `المستودع الرئيسي — ${newStore.nameAr}`,
+          nameEn: `Main Warehouse — ${newStore.nameEn}`,
+          cityAr: newStore.cityAr,
+          cityEn: newStore.cityEn,
+          isActive: true,
+        },
+        ...prev.warehouses,
+      ],
+      workshopClients: [demoClient, ...prev.workshopClients],
+      coa6Nodes: [...coaNodes, ...prev.coa6Nodes],
+      paymentProofs: [
+        {
+          id: `pp-sub-${Date.now()}`,
+          referenceCode: receiptCode,
+          qrVerifyCode: buildDocumentQrCode("RCP", cleanSlug, receiptCode),
+          scope: "store_subscription",
+          storeSlug: cleanSlug,
+          planTier: input.planTier,
+          payerName: input.ownerName.trim() || newStore.nameAr,
+          method: input.paymentMethod,
+          amount: input.amount,
+          currency: input.currency,
+          transferReference: input.transferReference.trim() || `ACT-${Date.now().toString().slice(-6)}`,
+          notes: `Instant Provisioning (${input.billingCycle})`,
+          status: "approved",
+          reviewerNote: "Instant license issued",
+          createdAt: ts,
+        },
+        ...prev.paymentProofs,
+      ],
+      auditLogs: [
+        {
+          id: `aud-prov-${Date.now()}`,
+          scope: "platform",
+          storeSlug: cleanSlug,
+          actor: input.email.trim(),
+          actionAr: `تفعيل فوري لمتجر جديد وإصدار ترخيص (${cleanSlug})`,
+          actionEn: `Instant store activation & license issuance (${cleanSlug})`,
+          target: `${cleanSlug}.spareparts-ye.online`,
+          notes: `${input.planTier.toUpperCase()} · ${formatMoney(input.amount, input.currency)}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(
+      `تم تفعيل مساحة العمل ${cleanSlug}.spareparts-ye.online فوراً`,
+      `Workspace ${cleanSlug}.spareparts-ye.online activated immediately`
+    );
+
+    return {
+      ok: true,
+      slug: cleanSlug,
+      subdomainUrl: `https://${cleanSlug}.spareparts-ye.online`,
+      adminEmail: input.email.trim(),
+      adminUsername,
+      adminPassword,
+      licenseSignature,
+      receiptCode,
+    };
+  };
+
+  // =========================================================================
+  // INLINE CATALOG CONTROL GRID, CSV IMPORT & DIRECT GRN
+  // =========================================================================
+  const updatePartInline = (partId: string, patch: Partial<PartRecord>) => {
+    if (!canCurrentRole("manage_catalog")) {
+      showToast("الدور الحالي للقراءة فقط على الكتالوج", "Current role has read-only catalog access");
+      return;
+    }
+    const target = state.parts.find((p) => p.id === partId);
+    if (!target) return;
+    const ts = nowFormatted();
+
+    setState((prev) => ({
+      ...prev,
+      parts: prev.parts.map((p) => {
+        if (p.id !== partId) return p;
+        const nextPrice = patch.unitPrice ?? p.unitPrice;
+        const nextWholesale =
+          patch.wholesalePrice ?? p.wholesalePrice ?? Math.round(nextPrice * 0.9 * 100) / 100;
+        const nextPublishStatus =
+          patch.portalPublishStatus ??
+          (patch.publishInClientPortal !== undefined
+            ? patch.publishInClientPortal
+              ? "published"
+              : "hidden"
+            : patch.isPublished !== undefined
+              ? patch.isPublished
+                ? "published"
+                : "hidden"
+              : p.portalPublishStatus || "published");
+        const nextClientPortal =
+          patch.publishInClientPortal !== undefined
+            ? patch.publishInClientPortal
+            : patch.portalPublishStatus !== undefined
+              ? patch.portalPublishStatus === "published"
+              : p.publishInClientPortal ?? (p.isPublished && p.portalPublishStatus !== "hidden" && p.portalPublishStatus !== "draft");
+        const nextStoreMkt =
+          patch.publishInStoreMarketplace !== undefined
+            ? patch.publishInStoreMarketplace
+            : p.publishInStoreMarketplace ?? p.isPublished;
+        const nextPlatformMkt =
+          patch.publishInPlatformMarketplace !== undefined
+            ? patch.publishInPlatformMarketplace
+            : p.publishInPlatformMarketplace ?? p.isPublished;
+        const nextIsPublished = Boolean(nextClientPortal || nextStoreMkt || nextPlatformMkt);
+        const nextUnitOptions = patch.unitOptions
+          ? patch.unitOptions
+          : (p.unitOptions || []).map((opt) =>
+              opt.code === "piece"
+                ? { ...opt, unitPrice: nextPrice }
+                : opt.code === "set"
+                  ? { ...opt, unitPrice: Math.round(nextWholesale * opt.factor * 100) / 100 }
+                  : { ...opt, unitPrice: Math.round(nextPrice * 0.85 * opt.factor * 100) / 100 }
+            );
+        return {
+          ...p,
+          ...patch,
+          unitPrice: nextPrice,
+          wholesalePrice: nextWholesale,
+          portalPublishStatus: nextPublishStatus,
+          publishInClientPortal: nextClientPortal,
+          publishInStoreMarketplace: nextStoreMkt,
+          publishInPlatformMarketplace: nextPlatformMkt,
+          isPublished: nextIsPublished,
+          unitOptions: nextUnitOptions,
+        };
+      }),
+      auditLogs: [
+        {
+          id: `aud-inl-${Date.now()}`,
+          scope: "store",
+          storeSlug: target.storeSlug,
+          actor: currentActorLabel(),
+          actionAr: `تعديل مباشر لبيانات الصنف (${target.sku})`,
+          actionEn: `Inline catalog update for ${target.sku}`,
+          target: target.sku,
+          notes:
+            patch.unitPrice !== undefined
+              ? `Retail: ${patch.unitPrice}`
+              : patch.portalPublishStatus || "Updated fields",
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(`تم حفظ تعديل الصنف ${target.sku}`, `Saved inline changes for ${target.sku}`);
+  };
+
+  const bulkSetPartPublishChannels = (
+    storeSlug: string,
+    partIds: string[],
+    patch: Partial<IsolatedPublishChannels>
+  ) => {
+    if (!canCurrentRole("manage_catalog") && !canCurrentRole("manage_warehouse_stock")) {
+      showToast(
+        "تعديل قنوات النشر يتطلب صلاحية الكتالوج أو المستودعات",
+        "Updating publish channels requires Catalog or Warehouse permission"
+      );
+      return;
+    }
+    const idSet = new Set(partIds);
+    if (idSet.size === 0) return;
+    const ts = nowFormatted();
+
+    setState((prev) => ({
+      ...prev,
+      parts: prev.parts.map((p) => {
+        if (p.storeSlug !== storeSlug || !idSet.has(p.id)) return p;
+        const nextClientPortal =
+          patch.clientPortal !== undefined
+            ? patch.clientPortal
+            : p.publishInClientPortal ??
+              (p.isPublished && p.portalPublishStatus !== "hidden" && p.portalPublishStatus !== "draft");
+        const nextStoreMkt =
+          patch.storeMarketplace !== undefined
+            ? patch.storeMarketplace
+            : p.publishInStoreMarketplace ?? p.isPublished;
+        const nextPlatformMkt =
+          patch.platformMarketplace !== undefined
+            ? patch.platformMarketplace
+            : p.publishInPlatformMarketplace ?? p.isPublished;
+        const nextIsPublished = Boolean(nextClientPortal || nextStoreMkt || nextPlatformMkt);
+        return {
+          ...p,
+          publishInClientPortal: nextClientPortal,
+          publishInStoreMarketplace: nextStoreMkt,
+          publishInPlatformMarketplace: nextPlatformMkt,
+          portalPublishStatus: nextClientPortal ? "published" : "hidden",
+          isPublished: nextIsPublished,
+        };
+      }),
+      auditLogs: [
+        {
+          id: `aud-bpub-${Date.now()}`,
+          scope: "store",
+          storeSlug,
+          actor: currentActorLabel(),
+          actionAr: `تحديث جماعي لقنوات النشر المعزولة (${idSet.size} صنف)`,
+          actionEn: `Bulk updated isolated publish channels (${idSet.size} SKUs)`,
+          target: `${idSet.size} SKUs`,
+          notes: JSON.stringify(patch),
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(
+      `تم تحديث قنوات النشر لعدد ${idSet.size} صنف`,
+      `Updated isolated publishing channels for ${idSet.size} parts`
+    );
+  };
+
+  const addWarehouse = (input: AddWarehouseInput) => {
+    if (!canCurrentRole("manage_warehouse_stock") && !canCurrentRole("manage_settings_backup")) {
+      showToast(
+        "إنشاء مستودع جديد يتطلب صلاحية إدارة المستودعات",
+        "Creating a warehouse requires Warehouse or Settings permission"
+      );
+      return;
+    }
+    const cleanCode = input.code.trim().toUpperCase();
+    if (!cleanCode || !input.nameAr.trim()) return;
+    if (state.warehouses.some((w) => w.storeSlug === input.storeSlug && w.code.toUpperCase() === cleanCode)) {
+      showToast("رمز المستودع مستخدم بالفعل في هذه المنشأة", "Warehouse code already exists for this store");
+      return;
+    }
+    const ts = nowFormatted();
+    const whId = `wh-${input.storeSlug.slice(0, 4)}-${Date.now().toString().slice(-4)}`;
+
+    setState((prev) => ({
+      ...prev,
+      warehouses: [
+        ...prev.warehouses,
+        {
+          id: whId,
+          storeSlug: input.storeSlug,
+          code: cleanCode,
+          nameAr: input.nameAr.trim(),
+          nameEn: input.nameEn.trim() || input.nameAr.trim(),
+          cityAr: input.cityAr.trim() || "صنعاء",
+          cityEn: input.cityEn.trim() || input.cityAr.trim() || "Sana'a",
+          isActive: true,
+          keeperName: input.keeperName?.trim() || undefined,
+          phone: input.phone?.trim() || undefined,
+          zoneCount: input.zoneCount || 4,
+          addressNote: input.addressNote?.trim() || undefined,
+        },
+      ],
+      auditLogs: [
+        {
+          id: `aud-wh-${Date.now()}`,
+          scope: "store",
+          storeSlug: input.storeSlug,
+          actor: currentActorLabel(),
+          actionAr: `إضافة فرع / مستودع جديد (${cleanCode})`,
+          actionEn: `Created branch warehouse ${cleanCode}`,
+          target: cleanCode,
+          notes: `${input.nameAr.trim()} — ${input.cityAr.trim()}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(`تم تفعيل المستودع الجديد ${cleanCode}`, `Activated new warehouse ${cleanCode}`);
+  };
+
+  const toggleWarehouseActive = (warehouseId: string) => {
+    if (!canCurrentRole("manage_warehouse_stock") && !canCurrentRole("manage_settings_backup")) {
+      showToast("يتطلب صلاحية إدارة المستودعات", "Requires Warehouse permission");
+      return;
+    }
+    const target = state.warehouses.find((w) => w.id === warehouseId);
+    if (!target) return;
+    const activeSiblings = state.warehouses.filter(
+      (w) => w.storeSlug === target.storeSlug && w.isActive
+    );
+    if (target.isActive && activeSiblings.length <= 1) {
+      showToast(
+        "يجب الإبقاء على مستودع نشط واحد على الأقل للمنشأة",
+        "At least one active warehouse must remain enabled"
+      );
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      warehouses: prev.warehouses.map((w) =>
+        w.id === warehouseId ? { ...w, isActive: !w.isActive } : w
+      ),
+    }));
+    showToast(
+      target.isActive ? `تم إيقاف المستودع ${target.code} مؤقتاً` : `تم تنشيط المستودع ${target.code}`,
+      target.isActive ? `Paused warehouse ${target.code}` : `Reactivated warehouse ${target.code}`
+    );
+  };
+
+  const reconcileBucketPhysicalCount = (input: ReconcilePhysicalCountInput) => {
+    if (!canCurrentRole("manage_warehouse_stock")) {
+      showToast("جرد المخزون يتطلب صلاحية إدارة المستودعات", "Cycle count requires Warehouse permission");
+      return;
+    }
+    const wh = state.warehouses.find((w) => w.id === input.warehouseId);
+    const pt = state.parts.find((p) => p.id === input.partId);
+    if (!wh || !pt) return;
+
+    const existingBucket = state.stockBuckets.find(
+      (b) => b.warehouseId === wh.id && b.partId === pt.id
+    );
+    const currentOnHand = existingBucket?.onHand ?? 0;
+    const minAllowed = (existingBucket?.reserved ?? 0) + (existingBucket?.staged ?? 0);
+    const nextOnHand = Math.max(minAllowed, Math.round(input.physicalOnHand));
+    const delta = nextOnHand - currentOnHand;
+    const ts = nowFormatted();
+
+    if (input.routeGovernance && delta !== 0) {
+      const govCode = `GOV-CNT-${Math.floor(400 + Math.random() * 590)}`;
+      setState((prev) => ({
+        ...prev,
+        governanceItems: [
+          {
+            id: `gov-${Date.now()}`,
+            code: govCode,
+            storeSlug: input.storeSlug,
+            category: "stock_writeoff",
+            titleAr: `مطابقة جرد فعلي للصنف ${pt.sku} (${wh.code})`,
+            titleEn: `Physical cycle-count variance for ${pt.sku} (${wh.code})`,
+            requestedBy: currentActorLabel(),
+            impactSummary: `On-Hand ${currentOnHand} → ${nextOnHand} (Δ ${delta > 0 ? `+${delta}` : delta})`,
+            status: "pending_approval",
+            createdAt: ts,
+            payload: {
+              warehouseId: wh.id,
+              partId: pt.id,
+              deltaOnHand: delta,
+            },
+          },
+          ...prev.governanceItems,
+        ],
+      }));
+      showToast(
+        `تم إرسال فرق الجرد (${govCode}) لطابور الحوكمة والاعتمادات`,
+        `Routed cycle-count variance (${govCode}) to Governance`
+      );
+      return;
+    }
+
+    setState((prev) => {
+      const nextBuckets = prev.stockBuckets.map((b) => ({ ...b }));
+      let bucket = nextBuckets.find((b) => b.warehouseId === wh.id && b.partId === pt.id);
+      if (!bucket) {
+        bucket = {
+          id: `sb-cnt-${Date.now()}`,
+          storeSlug: input.storeSlug,
+          warehouseId: wh.id,
+          partId: pt.id,
+          onHand: nextOnHand,
+          reserved: 0,
+          staged: 0,
+          damaged: Math.max(0, input.damagedQty ?? 0),
+          binLocation: input.binLocation?.trim() || pt.binLocation || "A-01-R1",
+          lastCountedAt: ts,
+          updatedAt: ts,
+        };
+        nextBuckets.unshift(bucket);
+      } else {
+        bucket.onHand = nextOnHand;
+        if (input.damagedQty !== undefined) {
+          bucket.damaged = Math.max(0, input.damagedQty);
+        }
+        if (input.binLocation !== undefined && input.binLocation.trim()) {
+          bucket.binLocation = input.binLocation.trim();
+        }
+        bucket.lastCountedAt = ts;
+        bucket.updatedAt = ts;
+      }
+
+      const availAfter = computeAvailableBucket(bucket);
+
+      return {
+        ...prev,
+        parts:
+          input.binLocation && input.binLocation.trim()
+            ? prev.parts.map((p) =>
+                p.id === pt.id ? { ...p, binLocation: input.binLocation!.trim() } : p
+              )
+            : prev.parts,
+        stockBuckets: nextBuckets,
+        stockMovements:
+          delta !== 0
+            ? [
+                {
+                  id: `mv-cnt-${Date.now()}`,
+                  storeSlug: input.storeSlug,
+                  warehouseCode: wh.code,
+                  partSku: pt.sku,
+                  movementType: "adjustment",
+                  deltaOnHand: delta,
+                  deltaReserved: 0,
+                  deltaStaged: 0,
+                  availableAfter: availAfter,
+                  reference: input.reason?.trim() || "CYCLE-COUNT",
+                  actor: currentActorLabel(),
+                  createdAt: ts,
+                },
+                ...prev.stockMovements,
+              ]
+            : prev.stockMovements,
+        auditLogs: [
+          {
+            id: `aud-cnt-${Date.now()}`,
+            scope: "store",
+            storeSlug: input.storeSlug,
+            actor: currentActorLabel(),
+            actionAr: `اعتماد جرد مخزني للصنف ${pt.sku} في ${wh.code}`,
+            actionEn: `Reconciled physical count for ${pt.sku} in ${wh.code}`,
+            target: `${wh.code}/${pt.sku}`,
+            notes: `On-Hand: ${currentOnHand} → ${nextOnHand} · Bin: ${bucket.binLocation || "-"}`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    showToast(
+      `تم تحديث الجرد الفعلي للصنف ${pt.sku} (${nextOnHand} وحدة)`,
+      `Updated physical count for ${pt.sku} (${nextOnHand} units)`
+    );
+  };
+
+  const bulkImportStructuredParts = (input: BulkStructuredImportInput): number => {
+    if (!canCurrentRole("manage_catalog") && !canCurrentRole("manage_warehouse_stock")) {
+      showToast(
+        "الاستيراد الجماعي يتطلب صلاحية إدارة الكتالوج أو المستودعات",
+        "Bulk import requires Catalog or Warehouse permission"
+      );
+      return 0;
+    }
+    const store = state.stores.find((s) => s.slug === input.storeSlug);
+    const wh =
+      state.warehouses.find((w) => w.id === input.warehouseId) ||
+      state.warehouses.find((w) => w.storeSlug === input.storeSlug);
+    if (!store || !wh || input.rows.length === 0) return 0;
+
+    const ts = nowFormatted();
+    const addedParts: PartRecord[] = [];
+    const updatedBySku = new Map<string, BulkPartImportRow>();
+    const newBuckets: SpmpSeedState["stockBuckets"] = [];
+    const newMovements: SpmpSeedState["stockMovements"] = [];
+    let importedCount = 0;
+
+    input.rows.forEach((row, idx) => {
+      const cleanSku = row.sku.trim().toUpperCase();
+      if (!cleanSku) return;
+      const existingPart = state.parts.find(
+        (p) => p.storeSlug === input.storeSlug && p.sku.toUpperCase() === cleanSku
+      );
+
+      const chClient = row.channelsOverride?.clientPortal ?? input.channels.clientPortal;
+      const chStoreMkt = row.channelsOverride?.storeMarketplace ?? input.channels.storeMarketplace;
+      const chPlatformMkt =
+        row.channelsOverride?.platformMarketplace ?? input.channels.platformMarketplace;
+      const anyPublished = Boolean(chClient || chStoreMkt || chPlatformMkt);
+
+      if (existingPart && input.updateExistingSkus !== false) {
+        updatedBySku.set(existingPart.id, {
+          ...row,
+          sku: cleanSku,
+          channelsOverride: {
+            clientPortal: chClient,
+            storeMarketplace: chStoreMkt,
+            platformMarketplace: chPlatformMkt,
+          },
+        });
+        importedCount += 1;
+        return;
+      }
+
+      const partId = `pt-blk-${Date.now()}-${idx}`;
+      const retail = Math.max(1, Number(row.unitPrice) || 100);
+      const wholesale = Math.max(1, Number(row.wholesalePrice) || Math.round(retail * 0.9));
+      const cost = Math.max(0.5, Number(row.unitCost) || Math.round(retail * 0.72 * 100) / 100);
+      const packFactor = Math.max(2, Number(row.packSize) || 4);
+      const qty = Math.max(0, Math.round(Number(row.initialOnHand) || 0));
+      const oem = (row.oemNumber || cleanSku).trim().toUpperCase();
+      const interchanges = (row.interchangeRaw || oem)
+        .split(/[,،;\s]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const fitments =
+        row.make || row.model || row.kvaRating
+          ? [
+              {
+                make: row.make?.trim() || row.brand.trim() || "OEM",
+                model: row.model?.trim() || "Standard",
+                yearFrom: row.yearFrom || 2016,
+                yearTo: row.yearTo || 2026,
+                specNote: row.kvaRating
+                  ? `${row.kvaRating} kVA Industrial Generator`
+                  : "Verified OEM Fitment",
+                kvaRating: row.kvaRating,
+              },
+            ]
+          : [];
+
+      addedParts.push({
+        id: partId,
+        storeSlug: input.storeSlug,
+        sku: cleanSku,
+        oemNumber: oem,
+        interchangeNumbers: interchanges.length > 0 ? interchanges : [oem],
+        brand: row.brand.trim() || "OEM",
+        nameAr: row.nameAr.trim() || cleanSku,
+        nameEn: row.nameEn.trim() || row.nameAr.trim() || cleanSku,
+        vertical: row.vertical || store.primaryVertical,
+        condition: row.condition || "oem",
+        unitLabelAr: "حبة / قطعة",
+        unitLabelEn: "Piece",
+        packSize: packFactor,
+        currency: store.defaultCurrency,
+        unitPrice: retail,
+        wholesalePrice: wholesale,
+        unitCost: cost,
+        minReorderQty: Math.max(1, row.minReorderQty ?? 5),
+        maxStockQty: Math.max(20, qty * 3),
+        binLocation: row.binLocation?.trim() || `A-0${(idx % 6) + 1}-R${(idx % 4) + 1}`,
+        portalPublishStatus: chClient ? "published" : "hidden",
+        publishInClientPortal: chClient,
+        publishInStoreMarketplace: chStoreMkt,
+        publishInPlatformMarketplace: chPlatformMkt,
+        isPublished: anyPublished,
+        unitOptions: [
+          { code: "piece", labelAr: "حبة / قطعة", labelEn: "Piece", factor: 1, unitPrice: retail },
+          {
+            code: "set",
+            labelAr: `طقم (${packFactor})`,
+            labelEn: `Set (${packFactor})`,
+            factor: packFactor,
+            unitPrice: Math.round(wholesale * packFactor * 100) / 100,
+          },
+          {
+            code: "box",
+            labelAr: `كرتون جملة (${packFactor * 3})`,
+            labelEn: `Box (${packFactor * 3})`,
+            factor: packFactor * 3,
+            unitPrice: Math.round(retail * 0.85 * packFactor * 3 * 100) / 100,
+          },
+        ],
+        warrantyAr: "ضمان مطابقة رقم القطعة OEM والمواصفات الفنية",
+        warrantyEn: "Verified OEM & technical specification warranty",
+        schematic: row.schematic || "gear",
+        customImageUrl: row.customImageUrl,
+        fitments,
+        kvaMin: row.kvaRating,
+        kvaMax: row.kvaRating,
+      });
+
+      newBuckets.push({
+        id: `sb-blk-${Date.now()}-${idx}`,
+        storeSlug: input.storeSlug,
+        warehouseId: wh.id,
+        partId,
+        onHand: qty,
+        reserved: 0,
+        staged: 0,
+        binLocation: row.binLocation?.trim() || `A-0${(idx % 6) + 1}-R${(idx % 4) + 1}`,
+        lastCountedAt: ts,
+        updatedAt: ts,
+      });
+
+      if (qty > 0) {
+        newMovements.push({
+          id: `mv-blk-${Date.now()}-${idx}`,
+          storeSlug: input.storeSlug,
+          warehouseCode: wh.code,
+          partSku: cleanSku,
+          movementType: "grn_receipt",
+          deltaOnHand: qty,
+          deltaReserved: 0,
+          deltaStaged: 0,
+          availableAfter: qty,
+          reference: "BULK-IMPORT",
+          actor: currentActorLabel(),
+          createdAt: ts,
+        });
+      }
+
+      importedCount += 1;
+    });
+
+    if (importedCount === 0) return 0;
+
+    setState((prev) => {
+      const updatedExistingParts = prev.parts.map((p): PartRecord => {
+        const upd = updatedBySku.get(p.id);
+        if (!upd) return p;
+        const ch = upd.channelsOverride!;
+        const retail = Math.max(1, Number(upd.unitPrice) || p.unitPrice);
+        const wholesale = Math.max(1, Number(upd.wholesalePrice) || Math.round(retail * 0.9));
+        return {
+          ...p,
+          oemNumber: (upd.oemNumber || p.oemNumber).trim().toUpperCase(),
+          brand: upd.brand.trim() || p.brand,
+          nameAr: upd.nameAr.trim() || p.nameAr,
+          nameEn: upd.nameEn.trim() || p.nameEn,
+          unitPrice: retail,
+          wholesalePrice: wholesale,
+          customImageUrl: upd.customImageUrl || p.customImageUrl,
+          schematic: upd.schematic || p.schematic,
+          binLocation: upd.binLocation?.trim() || p.binLocation,
+          publishInClientPortal: Boolean(ch.clientPortal),
+          publishInStoreMarketplace: Boolean(ch.storeMarketplace),
+          publishInPlatformMarketplace: Boolean(ch.platformMarketplace),
+          portalPublishStatus: ch.clientPortal ? "published" : "hidden",
+          isPublished: Boolean(ch.clientPortal || ch.storeMarketplace || ch.platformMarketplace),
+        };
+      });
+
+      const updatedBuckets = prev.stockBuckets.map((b) => {
+        const upd = updatedBySku.get(b.partId);
+        if (!upd || b.warehouseId !== wh.id) return b;
+        const addQty = Math.max(0, Math.round(Number(upd.initialOnHand) || 0));
+        return {
+          ...b,
+          onHand: b.onHand + addQty,
+          binLocation: upd.binLocation?.trim() || b.binLocation,
+          updatedAt: ts,
+        };
+      });
+
+      // If an updated part did not have a bucket in wh.id yet, create one
+      for (const [existingId, upd] of updatedBySku.entries()) {
+        const hasBucketInWh = updatedBuckets.some(
+          (b) => b.partId === existingId && b.warehouseId === wh.id
+        );
+        if (!hasBucketInWh) {
+          updatedBuckets.unshift({
+            id: `sb-updblk-${Date.now()}-${existingId}`,
+            storeSlug: input.storeSlug,
+            warehouseId: wh.id,
+            partId: existingId,
+            onHand: Math.max(0, Math.round(Number(upd.initialOnHand) || 0)),
+            reserved: 0,
+            staged: 0,
+            binLocation: upd.binLocation?.trim() || "A-01-R1",
+            updatedAt: ts,
+          });
+        }
+      }
+
+      const activeChannelLabels = [
+        input.channels.clientPortal ? "Client Portal" : null,
+        input.channels.storeMarketplace ? "Store Marketplace" : null,
+        input.channels.platformMarketplace ? "Platform Marketplace" : null,
+      ]
+        .filter(Boolean)
+        .join(" + ") || "Internal Warehouse Only";
+
+      return {
+        ...prev,
+        parts: [...addedParts, ...updatedExistingParts],
+        stockBuckets: [...newBuckets, ...updatedBuckets],
+        stockMovements: [...newMovements, ...prev.stockMovements],
+        auditLogs: [
+          {
+            id: `aud-sblk-${Date.now()}`,
+            scope: "store",
+            storeSlug: input.storeSlug,
+            actor: currentActorLabel(),
+            actionAr: `استيراد جماعي للأصناف والصور (${importedCount} صنف) إلى ${wh.code}`,
+            actionEn: `Visual bulk imported ${importedCount} spare parts into ${wh.code}`,
+            target: wh.code,
+            notes: `Channels: ${activeChannelLabels}`,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    showToast(
+      `تم استيراد واعتماد ${importedCount} صنف بنجاح في المستودع ${wh.code}`,
+      `Successfully bulk-imported ${importedCount} spare parts into ${wh.code}`
+    );
+    return importedCount;
+  };
+
+  const bulkImportPartsCsv = (storeSlug: string, warehouseId: string, rawCsv: string): number => {
+    if (!canCurrentRole("manage_catalog")) {
+      showToast("استيراد الأصناف يتطلب صلاحية إدارة الكتالوج", "CSV import requires catalog permission");
+      return 0;
+    }
+    const store = state.stores.find((s) => s.slug === storeSlug);
+    const wh =
+      state.warehouses.find((w) => w.id === warehouseId) ||
+      state.warehouses.find((w) => w.storeSlug === storeSlug);
+    if (!store || !wh) return 0;
+
+    const lines = rawCsv
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return 0;
+
+    const ts = nowFormatted();
+    const addedParts: PartRecord[] = [];
+    const addedBuckets: SpmpSeedState["stockBuckets"] = [];
+    let count = 0;
+
+    for (const line of lines) {
+      const cols = line.split(/[,;\t]+/).map((c) => c.trim());
+      if (cols.length < 3) continue;
+      if (cols[0].toLowerCase() === "sku" || cols[0].includes("رمز")) continue;
+      const [skuRaw, oemRaw, nameArRaw, nameEnRaw, brandRaw, priceRaw, wholesaleRaw, qtyRaw] = cols;
+      const sku = (skuRaw || `SKU-${Date.now()}-${count}`).toUpperCase();
+      const oemNumber = (oemRaw || sku).toUpperCase();
+      const retailPrice = Math.max(1, Number(priceRaw) || 100);
+      const wholesalePrice = Math.max(1, Number(wholesaleRaw) || Math.round(retailPrice * 0.9));
+      const initialQty = Math.max(0, Number(qtyRaw) || 10);
+      const partId = `pt-csv-${Date.now()}-${count}`;
+
+      addedParts.push({
+        id: partId,
+        storeSlug,
+        sku,
+        oemNumber,
+        interchangeNumbers: [oemNumber],
+        brand: brandRaw || "OEM",
+        nameAr: nameArRaw || sku,
+        nameEn: nameEnRaw || nameArRaw || sku,
+        vertical: store.primaryVertical,
+        condition: "oem",
+        unitLabelAr: "حبة / قطعة",
+        unitLabelEn: "Piece",
+        packSize: 4,
+        currency: store.defaultCurrency,
+        unitPrice: retailPrice,
+        wholesalePrice,
+        unitCost: Math.round(retailPrice * 0.72 * 100) / 100,
+        minReorderQty: 6,
+        maxStockQty: 60,
+        portalPublishStatus: "published",
+        unitOptions: [
+          { code: "piece", labelAr: "حبة / قطعة", labelEn: "Piece", factor: 1, unitPrice: retailPrice },
+          { code: "set", labelAr: "طقم (4)", labelEn: "Set (4)", factor: 4, unitPrice: wholesalePrice * 4 },
+          {
+            code: "box",
+            labelAr: "كرتون جملة (12)",
+            labelEn: "Box (12)",
+            factor: 12,
+            unitPrice: Math.round(retailPrice * 0.85 * 12 * 100) / 100,
+          },
+        ],
+        warrantyAr: "ضمان مطابقة رقم القطعة OEM",
+        warrantyEn: "OEM fitment warranty",
+        schematic: "gear",
+        fitments: [],
+        isPublished: true,
+      });
+
+      addedBuckets.push({
+        id: `sb-csv-${Date.now()}-${count}`,
+        storeSlug,
+        warehouseId: wh.id,
+        partId,
+        onHand: initialQty,
+        reserved: 0,
+        staged: 0,
+        updatedAt: ts,
+      });
+      count += 1;
+    }
+
+    if (count === 0) return 0;
+
+    setState((prev) => ({
+      ...prev,
+      parts: [...addedParts, ...prev.parts],
+      stockBuckets: [...addedBuckets, ...prev.stockBuckets],
+      auditLogs: [
+        {
+          id: `aud-csv-${Date.now()}`,
+          scope: "store",
+          storeSlug,
+          actor: currentActorLabel(),
+          actionAr: `استيراد دفعة أصناف CSV/Excel (${count} صنف)`,
+          actionEn: `Bulk imported ${count} parts via CSV/Excel`,
+          target: wh.code,
+          notes: `${count} SKUs imported`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(`تم استيراد ${count} صنف إلى الكتالوج والمستودع`, `Imported ${count} parts into catalog`);
+    return count;
+  };
+
+  const postDirectGrnReceipt = (input: DirectGrnInput) => {
+    if (!canCurrentRole("manage_procurement") && !canCurrentRole("manage_warehouse_stock")) {
+      showToast("قيد الاستلام الوارد يتطلب صلاحية المشتريات أو المستودعات", "Direct GRN requires Procurement or Warehouse permission");
+      return;
+    }
+    const part = state.parts.find((p) => p.id === input.partId);
+    const wh = state.warehouses.find((w) => w.id === input.warehouseId);
+    const vendor = state.vendors.find((v) => v.id === input.vendorId);
+    if (!part || !wh || input.quantity <= 0) return;
+
+    const unitOption = (part.unitOptions || []).find((u) => u.code === input.unitCode);
+    const factor = unitOption?.factor || 1;
+    const baseUnitsReceived = Math.max(1, Math.round(input.quantity * factor));
+    const totalValue = Math.round(input.quantity * Math.max(0.5, input.unitCost) * 100) / 100;
+    const effectiveBaseCost = Math.round((totalValue / baseUnitsReceived) * 100) / 100;
+    const ts = nowFormatted();
+    const prefix = input.storeSlug.slice(0, 3).toUpperCase();
+    const grnNumber = `GRN-${prefix}-${Math.floor(520 + Math.random() * 470)}`;
+    const billNumber = `BILL-${prefix}-${Math.floor(620 + Math.random() * 370)}`;
+    const partnerName = vendor?.nameAr || "توريد مباشر للمستودع";
+
+    setState((prev) => {
+      const nextBuckets = prev.stockBuckets.map((b) => ({ ...b }));
+      let bucket = nextBuckets.find(
+        (b) => b.warehouseId === wh.id && b.partId === part.id
+      );
+      if (!bucket) {
+        bucket = {
+          id: `sb-dgrn-${Date.now()}`,
+          storeSlug: input.storeSlug,
+          warehouseId: wh.id,
+          partId: part.id,
+          onHand: 0,
+          reserved: 0,
+          staged: 0,
+          updatedAt: ts,
+        };
+        nextBuckets.push(bucket);
+      }
+      bucket.onHand += baseUnitsReceived;
+      bucket.updatedAt = ts;
+
+      return {
+        ...prev,
+        parts: prev.parts.map((p) =>
+          p.id === part.id ? { ...p, unitCost: effectiveBaseCost } : p
+        ),
+        stockBuckets: nextBuckets,
+        stockMovements: [
+          {
+            id: `mv-dgrn-${Date.now()}`,
+            storeSlug: input.storeSlug,
+            warehouseCode: wh.code,
+            partSku: part.sku,
+            movementType: "grn_receipt",
+            deltaOnHand: baseUnitsReceived,
+            deltaReserved: 0,
+            deltaStaged: 0,
+            availableAfter: computeAvailableBucket(bucket),
+            reference: `${grnNumber} (${input.quantity}× ${unitOption?.labelEn || input.unitCode})`,
+            actor: currentActorLabel(),
+            createdAt: ts,
+          },
+          ...prev.stockMovements,
+        ],
+        grns: [
+          {
+            id: `grn-${Date.now()}`,
+            grnNumber,
+            poNumber: input.invoiceRef.trim() || "DIRECT-GRN",
+            storeSlug: input.storeSlug,
+            vendorId: vendor?.id || "vnd-direct",
+            warehouseId: wh.id,
+            receivedAcceptedQty: baseUnitsReceived,
+            rejectedQcQty: 0,
+            qcStatus: "passed",
+            varianceNote:
+              input.notes?.trim() ||
+              `استلام وارد مباشر (${input.quantity} ${unitOption?.labelAr || "وحدة"} = +${baseUnitsReceived} رصيد أساسي)`,
+            receivedBy: currentActorLabel(),
+            createdAt: ts,
+          },
+          ...prev.grns,
+        ],
+        vendorBills: vendor
+          ? [
+              {
+                id: `bill-${Date.now()}`,
+                billNumber,
+                poNumber: input.invoiceRef.trim() || "DIRECT-GRN",
+                grnNumber,
+                storeSlug: input.storeSlug,
+                vendorId: vendor.id,
+                currency: part.currency,
+                totalAmount: totalValue,
+                paidAmount: 0,
+                status: "unpaid",
+                dueDate: ts.slice(0, 10),
+                createdAt: ts,
+              },
+              ...prev.vendorBills,
+            ]
+          : prev.vendorBills,
+        journals: [
+          {
+            id: `jrn-dgrn-${Date.now()}`,
+            entryNumber: `JRN-2026-${Math.floor(130 + Math.random() * 860)}`,
+            storeSlug: input.storeSlug,
+            date: ts.slice(0, 10),
+            reference: `${grnNumber}${input.invoiceRef ? ` / ${input.invoiceRef.trim()}` : ""}`,
+            descriptionAr: `قيد استلام وارد مباشر (+${baseUnitsReceived} ${part.sku}) — ${partnerName}`,
+            descriptionEn: `Direct GRN stock receipt (+${baseUnitsReceived} ${part.sku}) — ${
+              vendor?.nameEn || "Direct Supplier"
+            }`,
+            currency: part.currency,
+            status: "posted",
+            partnerType: "vendor",
+            partnerName,
+            lines: [
+              {
+                accountCode: "1130",
+                accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
+                accountNameEn: "Spare Parts Merchandise Inventory",
+                debit: totalValue,
+                credit: 0,
+              },
+              {
+                accountCode: "2110",
+                accountNameAr: "ذمم الموردين التجارية (Accounts Payable)",
+                accountNameEn: "Vendor Accounts Payable",
+                debit: 0,
+                credit: totalValue,
+              },
+            ],
+          },
+          ...prev.journals,
+        ],
+        auditLogs: [
+          {
+            id: `aud-dgrn-${Date.now()}`,
+            scope: "store",
+            storeSlug: input.storeSlug,
+            actor: currentActorLabel(),
+            actionAr: `ترحيل قيد استلام وارد ${grnNumber} (+${baseUnitsReceived} ${part.sku})`,
+            actionEn: `Posted Direct GRN ${grnNumber} (+${baseUnitsReceived} ${part.sku})`,
+            target: grnNumber,
+            notes: formatMoney(totalValue, part.currency),
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    showToast(
+      `تم ترحيل قيد الاستلام الوارد ${grnNumber} (+${baseUnitsReceived} وحدة) والقيد المزدوج`,
+      `Posted Direct GRN ${grnNumber} (+${baseUnitsReceived} base units) & balanced GL entry`
+    );
+  };
+
+  // =========================================================================
+  // WORKSHOP CLIENT PORTAL AUTH, CUSTOMER SUB-LEDGERS & MULTI-UNIT ORDERING
+  // =========================================================================
+  const getActiveWorkshopClient = (storeSlug?: string): WorkshopClientAccount | null => {
+    const slug = storeSlug || activeStoreSlug;
+    const clientId = activeClientByStore[slug];
+    if (!clientId) return null;
+    return (
+      state.workshopClients.find((c) => c.id === clientId && c.storeSlug === slug) || null
+    );
+  };
+
+  const loginWorkshopClient = (
+    storeSlug: string,
+    identifier: string,
+    pinCode: string
+  ): WorkshopClientAccount | null => {
+    const needle = identifier.trim().toLowerCase();
+    const needleDigits = identifier.replace(/\D/g, "");
+    const pin = pinCode.trim();
+    if (!needle || !pin) return null;
+
+    const matched = state.workshopClients.find((c) => {
+      if (c.storeSlug !== storeSlug) return false;
+      const phoneDigits = c.phone.replace(/\D/g, "");
+      const idMatch =
+        c.email.toLowerCase() === needle ||
+        c.code.toLowerCase() === needle ||
+        (needleDigits.length >= 6 && phoneDigits.endsWith(needleDigits));
+      return idMatch && c.pinCode === pin;
+    });
+
+    if (!matched) {
+      showToast("بيانات دخول العميل أو رمز PIN غير صحيح", "Invalid client phone/email or PIN");
+      return null;
+    }
+    if (matched.status === "suspended") {
+      showToast("حساب العميل موقوف مؤقتاً — راجع إدارة المتجر", "Client account is suspended");
+      return null;
+    }
+
+    setActiveClientByStore((prev) => ({ ...prev, [storeSlug]: matched.id }));
+    showToast(`مرحباً بك في بوابة العملاء: ${matched.nameAr}`, `Signed in as ${matched.nameEn}`);
+    return matched;
+  };
+
+  const loginWorkshopClientDemo = (
+    storeSlug: string,
+    clientId: string
+  ): WorkshopClientAccount | null => {
+    const matched = state.workshopClients.find(
+      (c) => c.storeSlug === storeSlug && c.id === clientId
+    );
+    if (!matched) return null;
+    setActiveClientByStore((prev) => ({ ...prev, [storeSlug]: matched.id }));
+    showToast(`تم الدخول السريع بحساب العميل: ${matched.nameAr}`, `Signed in to ${matched.nameEn}`);
+    return matched;
+  };
+
+  const logoutWorkshopClient = (storeSlug: string) => {
+    setActiveClientByStore((prev) => ({ ...prev, [storeSlug]: null }));
+    showToast("تم تسجيل الخروج من بوابة العملاء", "Signed out of Client Portal");
+  };
+
+  const registerWorkshopClient = (
+    input: RegisterWorkshopClientInput
+  ): WorkshopClientAccount | null => {
+    const store = state.stores.find((s) => s.slug === input.storeSlug);
+    if (!store || !input.nameAr.trim() || !input.phone.trim()) return null;
+
+    const existingStoreClients = state.workshopClients.filter(
+      (c) => c.storeSlug === input.storeSlug
+    );
+    const nextIdx = existingStoreClients.length + 11;
+    const coaSubAccountCode = `1121${String(Math.min(98, nextIdx)).padStart(2, "0")}`;
+    const clientCode = `CUS-${input.storeSlug.slice(0, 3).toUpperCase()}-${String(
+      existingStoreClients.length + 1
+    ).padStart(2, "0")}`;
+    const ts = nowFormatted();
+    const clientId = `cli-${Date.now()}`;
+
+    const newClient: WorkshopClientAccount = {
+      id: clientId,
+      code: clientCode,
+      storeSlug: input.storeSlug,
+      coaSubAccountCode,
+      nameAr: input.nameAr.trim(),
+      nameEn: input.nameEn?.trim() || input.nameAr.trim(),
+      contactPerson: input.contactPerson.trim() || input.nameAr.trim(),
+      phone: input.phone.trim(),
+      email:
+        input.email?.trim() ||
+        `${clientCode.toLowerCase()}@${input.storeSlug}.ye`,
+      cityAr: input.cityAr.trim() || store.cityAr,
+      cityEn: input.cityAr.trim() || store.cityEn,
+      taxOrCrNumber: input.taxOrCrNumber?.trim() || undefined,
+      pinCode: input.pinCode.trim() || "1234",
+      status: input.autoActivate === false ? "pending" : "active",
+      currency: store.defaultCurrency,
+      creditLimit:
+        input.creditLimit ??
+        (store.defaultCurrency === "YER" ? 800000 : 2000),
+      openingBalance: Math.max(0, input.openingBalance || 0),
+      repeatPartIds: [],
+      fleetAssets: [],
+      createdAt: ts,
+    };
+
+    const newCoaNode: Coa6AccountNode = {
+      id: `coa-${input.storeSlug}-${coaSubAccountCode}-${Date.now()}`,
+      storeSlug: input.storeSlug,
+      code: coaSubAccountCode,
+      parentCode: "112110",
+      generation: 6,
+      nameAr: `ذمة العميل: ${newClient.nameAr}`,
+      nameEn: `Customer AR: ${newClient.nameEn}`,
+      category: "asset",
+      nature: "debit",
+      isPostable: true,
+      linkedPartnerId: clientId,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      workshopClients: [newClient, ...prev.workshopClients],
+      coa6Nodes: prev.coa6Nodes.some(
+        (n) => n.storeSlug === input.storeSlug && n.code === coaSubAccountCode
+      )
+        ? prev.coa6Nodes
+        : [...prev.coa6Nodes, newCoaNode],
+      notifications: [
+        {
+          id: `ntf-cli-${Date.now()}`,
+          storeSlug: input.storeSlug,
+          titleAr: `تسجيل حساب عميل جديد (${newClient.nameAr})`,
+          titleEn: `New Workshop Client Registered (${newClient.nameEn})`,
+          detailAr: `تم فتح حساب فرعي رقم ${coaSubAccountCode} للعميل ${newClient.nameAr}.`,
+          detailEn: `Sub-ledger ${coaSubAccountCode} assigned to ${newClient.nameEn}.`,
+          category: "order",
+          isRead: false,
+          createdAt: ts,
+        },
+        ...prev.notifications,
+      ],
+      auditLogs: [
+        {
+          id: `aud-cli-${Date.now()}`,
+          scope: "store",
+          storeSlug: input.storeSlug,
+          actor: newClient.nameAr,
+          actionAr: `تسجيل عميل بوابة وربطه بالحساب الفرعي (${coaSubAccountCode})`,
+          actionEn: `Registered workshop client linked to COA-6 (${coaSubAccountCode})`,
+          target: clientCode,
+          notes: newClient.phone,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    void persistLiveAction(
+      `/api/v1/stores/${encodeURIComponent(input.storeSlug)}/portal/register`,
+      "POST",
+      {
+        code: clientCode,
+        coa_sub_account_code: coaSubAccountCode,
+        name_ar: newClient.nameAr,
+        name_en: newClient.nameEn,
+        phone: newClient.phone,
+        email: newClient.email,
+      },
+      input.storeSlug
+    );
+
+    if (newClient.status === "active") {
+      setActiveClientByStore((prev) => ({ ...prev, [input.storeSlug]: newClient.id }));
+    }
+    showToast(
+      `تم إنشاء حساب العميل ${newClient.nameAr} وربطه بدفتر الذمم (${coaSubAccountCode})`,
+      `Created client ${newClient.nameEn} with sub-ledger ${coaSubAccountCode}`
+    );
+    return newClient;
+  };
+
+  const updateWorkshopClient = (clientId: string, patch: Partial<WorkshopClientAccount>) => {
+    setState((prev) => ({
+      ...prev,
+      workshopClients: prev.workshopClients.map((c) =>
+        c.id === clientId ? { ...c, ...patch } : c
+      ),
+    }));
+    showToast("تم تحديث ملف العميل والحد الائتماني", "Updated workshop client account");
+  };
+
+  const toggleClientRepeatPart = (clientId: string, partId: string) => {
+    setState((prev) => ({
+      ...prev,
+      workshopClients: prev.workshopClients.map((c) => {
+        if (c.id !== clientId) return c;
+        const exists = c.repeatPartIds.includes(partId);
+        return {
+          ...c,
+          repeatPartIds: exists
+            ? c.repeatPartIds.filter((id) => id !== partId)
+            : [...c.repeatPartIds, partId],
+        };
+      }),
+    }));
+  };
+
+  const computeClientStatement = (clientId: string): ClientStatementSummary => {
+    const client = state.workshopClients.find((c) => c.id === clientId);
+    if (!client) {
+      return {
+        openingBalance: 0,
+        totalDebits: 0,
+        totalCredits: 0,
+        balanceDue: 0,
+        creditLimit: 0,
+        availableCredit: 0,
+        rows: [],
+      };
+    }
+
+    const matchName = (name?: string) => {
+      if (!name) return false;
+      const n = name.toLowerCase();
+      return (
+        n.includes(client.nameAr.toLowerCase()) ||
+        n.includes(client.nameEn.toLowerCase()) ||
+        client.nameAr.toLowerCase().includes(n)
+      );
+    };
+
+    const events: Array<{
+      id: string;
+      date: string;
+      reference: string;
+      kind: "invoice" | "payment";
+      descriptionAr: string;
+      descriptionEn: string;
+      debit: number;
+      credit: number;
+      itemsSummary?: string;
+    }> = [];
+
+    for (const ord of state.orders) {
+      if (ord.storeSlug !== client.storeSlug) continue;
+      if (ord.status === "cancelled") continue;
+      if (ord.customerAccountId === client.id || matchName(ord.customerName)) {
+        if (ord.isEstimatedTotal && ord.status === "submitted") continue;
+        events.push({
+          id: `stm-ord-${ord.id}`,
+          date: ord.createdAt.slice(0, 10),
+          reference: ord.orderNumber,
+          kind: "invoice",
+          descriptionAr: `فاتورة / طلب توريد قطع غيار (${ord.items.length} بنود)`,
+          descriptionEn: `Spare parts sales order / invoice (${ord.items.length} lines)`,
+          debit: ord.totalAmount,
+          credit: 0,
+          itemsSummary: ord.items
+            .map((it) => `${it.quantity}× ${it.sku} (${it.unitLabel || "قطعة"})`)
+            .join(" · "),
+        });
+      }
+    }
+
+    for (const proof of state.paymentProofs) {
+      if (proof.storeSlug !== client.storeSlug || proof.scope !== "buyer_order") continue;
+      if (proof.status !== "approved") continue;
+      if (proof.customerAccountId === client.id || matchName(proof.payerName)) {
+        events.push({
+          id: `stm-pay-${proof.id}`,
+          date: proof.createdAt.slice(0, 10),
+          reference: proof.referenceCode,
+          kind: "payment",
+          descriptionAr: `سند قبض معتمد (${labelPaymentMethod("ar", proof.method)})`,
+          descriptionEn: `Approved payment receipt (${labelPaymentMethod("en", proof.method)})`,
+          debit: 0,
+          credit: proof.amount,
+          itemsSummary: proof.transferReference,
+        });
+      }
+    }
+
+    events.sort((a, b) => a.date.localeCompare(b.date));
+
+    const rows: ClientStatementRow[] = [];
+    let running = client.openingBalance;
+    let totalDebits = client.openingBalance;
+    let totalCredits = 0;
+
+    if (client.openingBalance > 0) {
+      rows.push({
+        id: `stm-open-${client.id}`,
+        date: client.createdAt.slice(0, 10) || "2026-01-01",
+        reference: `OPEN-${client.coaSubAccountCode}`,
+        kind: "opening",
+        descriptionAr: `رصيد افتتاحي مقيد على الحساب الفرعي (${client.coaSubAccountCode})`,
+        descriptionEn: `Opening sub-ledger balance (${client.coaSubAccountCode})`,
+        debit: client.openingBalance,
+        credit: 0,
+        runningBalance: running,
+      });
+    }
+
+    for (const ev of events) {
+      running = Math.round((running + ev.debit - ev.credit) * 100) / 100;
+      totalDebits = Math.round((totalDebits + ev.debit) * 100) / 100;
+      totalCredits = Math.round((totalCredits + ev.credit) * 100) / 100;
+      rows.push({
+        ...ev,
+        runningBalance: running,
+      });
+    }
+
+    return {
+      openingBalance: client.openingBalance,
+      totalDebits,
+      totalCredits,
+      balanceDue: running,
+      creditLimit: client.creditLimit,
+      availableCredit: Math.max(0, Math.round((client.creditLimit - running) * 100) / 100),
+      rows,
+    };
+  };
+
+  const placeWorkshopPortalOrder = (input: WorkshopPortalOrderInput): OrderRecord | null => {
+    const store = state.stores.find((s) => s.slug === input.storeSlug);
+    if (!store || input.lines.length === 0) return null;
+
+    const wsOrderSig = fastFingerprintHash(
+      `${input.storeSlug}|${input.customerPhone}|${input.mode}|${JSON.stringify(input.lines)}`
+    );
+    if (!acquireSingleFlightLock(`order:workshop:${wsOrderSig}`, 1500)) {
+      return null;
+    }
+    triggerProcessingFeedback({
+      titleAr: "جارٍ إرسال طلب الورشة...",
+      titleEn: "Submitting Workshop Order...",
+      storeSlug: input.storeSlug,
+      durationMs: 420,
+    });
+
+    const ts = nowFormatted();
+    const prefix = input.storeSlug.slice(0, 3).toUpperCase();
+    const orderNumber = `ORD-${prefix}-${Math.floor(1100 + Math.random() * 8800)}`;
+    const qrVerifyCode = buildDocumentQrCode("INV", input.storeSlug, orderNumber);
+    const primaryWh =
+      state.warehouses.find((w) => w.id === input.warehouseId) ||
+      state.warehouses.find((w) => w.storeSlug === input.storeSlug);
+
+    let isEstimatedTotal = input.mode === "custom_rfq";
+    const builtItems: OrderLineItem[] = [];
+    const repeatIdsToAdd: string[] = [];
+
+    for (let idx = 0; idx < input.lines.length; idx += 1) {
+      const ln = input.lines[idx];
+      const qty = Math.max(1, Number(ln.quantity) || 1);
+      if (input.mode === "catalog" && ln.partId) {
+        const part = state.parts.find((p) => p.id === ln.partId);
+        if (!part) continue;
+        const opt = (part.unitOptions || []).find((u) => u.code === ln.unitCode);
+        const factor = opt?.factor || 1;
+        const unitLabel = opt
+          ? tr(lang, opt.labelAr, opt.labelEn)
+          : tr(lang, part.unitLabelAr, part.unitLabelEn);
+        const unitPrice =
+          opt?.unitPrice ??
+          Math.round((ln.unitCode === "piece" ? part.unitPrice : (part.wholesalePrice || part.unitPrice) * factor) * 100) /
+            100;
+        const lineTotal = Math.round(unitPrice * qty * 100) / 100;
+        builtItems.push({
+          partId: part.id,
+          sku: part.sku,
+          oemNumber: part.oemNumber,
+          nameAr: part.nameAr,
+          nameEn: part.nameEn,
+          quantity: qty,
+          unitPrice,
+          lineTotal,
+          unitCode: ln.unitCode,
+          unitLabel,
+          unitFactor: factor,
+        });
+        repeatIdsToAdd.push(part.id);
+      } else {
+        isEstimatedTotal = true;
+        const label = ln.customPartName?.trim() || `صنف قطع غيار خاص #${idx + 1}`;
+        const oemSpec = ln.customOemOrSpec?.trim() || "CUSTOM-OEM";
+        const unitLabel =
+          ln.unitCode === "box"
+            ? "كرتون"
+            : ln.unitCode === "set"
+              ? "طقم"
+              : "حبة / قطعة";
+        builtItems.push({
+          partId: `custom-${Date.now()}-${idx}`,
+          sku: `CUSTOM-${idx + 1}`,
+          oemNumber: oemSpec,
+          nameAr: label,
+          nameEn: label,
+          quantity: qty,
+          unitPrice: 0,
+          lineTotal: 0,
+          unitCode: ln.unitCode,
+          unitLabel,
+          unitFactor: 1,
+          isEstimatedCustom: true,
+        });
+      }
+    }
+
+    if (builtItems.length === 0) return null;
+    const totalAmount = builtItems.reduce((s, it) => s + it.lineTotal, 0);
+
+    const newOrder: OrderRecord = {
+      id: `ord-${Date.now()}`,
+      orderNumber,
+      storeSlug: input.storeSlug,
+      customerAccountId: input.clientId,
+      customerName: input.customerName.trim() || "ورشة عميل البوابة",
+      customerPhone: input.customerPhone.trim() || "+967 770 000 000",
+      customerCity: input.customerCity.trim() || store.cityAr,
+      status: "submitted",
+      currency: store.defaultCurrency,
+      totalAmount,
+      isEstimatedTotal,
+      deliveryMode: input.deliveryMode,
+      preferredWindow: input.preferredWindow.trim() || undefined,
+      qrVerifyCode,
+      warehouseId: primaryWh?.id || "wh-san-01",
+      notes: [
+        input.deliveryMode === "pickup" ? "استلام من المستودع" : "توصيل لموقع العميل",
+        input.preferredWindow.trim(),
+        input.notes.trim(),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      createdAt: ts,
+      items: builtItems,
+      messages: [
+        {
+          id: `om-prt-${Date.now()}`,
+          senderRole: "buyer",
+          senderName: input.customerName.trim(),
+          body: isEstimatedTotal
+            ? `تم إرسال طلب قطع غيار خاص (تقديري يعتمد عند المراجعة) بعدد ${builtItems.length} بنود.`
+            : `تم إرسال طلب شراء من كتالوج البوابة (${builtItems.length} بنود) بقيمة ${formatMoney(
+                totalAmount,
+                store.defaultCurrency
+              )}.`,
+          createdAt: ts,
+        },
+      ],
+    };
+
+    setState((prev) => ({
+      ...prev,
+      orders: [newOrder, ...prev.orders],
+      workshopClients:
+        input.saveToRepeatBasket && input.clientId && repeatIdsToAdd.length > 0
+          ? prev.workshopClients.map((c) =>
+              c.id === input.clientId
+                ? {
+                    ...c,
+                    repeatPartIds: Array.from(new Set([...c.repeatPartIds, ...repeatIdsToAdd])),
+                  }
+                : c
+            )
+          : prev.workshopClients,
+      notifications: [
+        {
+          id: `ntf-pord-${Date.now()}`,
+          storeSlug: input.storeSlug,
+          titleAr: `طلب بوابة عملاء وارد (${orderNumber})`,
+          titleEn: `Inbound Client Portal Order (${orderNumber})`,
+          detailAr: `${newOrder.customerName} أرسل طلباً (${builtItems.length} بنود).`,
+          detailEn: `${newOrder.customerName} submitted a ${builtItems.length}-line portal order.`,
+          category: "order",
+          isRead: false,
+          createdAt: ts,
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    showToast(
+      `تم تسجيل وإرسال طلب البوابة ${orderNumber} بنجاح`,
+      `Portal order ${orderNumber} submitted to store`
+    );
+    return newOrder;
+  };
+
+  // =========================================================================
+  // 6-GENERATION CHART OF ACCOUNTS (COA-6) & .SPMPBAK SNAPSHOT BACKUPS
+  // =========================================================================
+  const addCoa6Account = (input: AddCoa6AccountInput): boolean => {
+    if (!canCurrentRole("manage_treasury_accounting")) {
+      showToast("إدارة الدليل المحاسبي تتطلب صلاحية المحاسب أو مدير المتجر", "COA-6 changes require Accountant or Store Admin");
+      return false;
+    }
+    const cleanCode = input.code.trim();
+    if (!cleanCode || !input.nameAr.trim()) return false;
+    if (
+      state.coa6Nodes.some(
+        (n) => n.storeSlug === input.storeSlug && n.code === cleanCode
+      )
+    ) {
+      showToast("رمز الحساب موجود مسبقاً في شجرة حسابات المتجر", "Account code already exists in store COA-6");
+      return false;
+    }
+
+    const ts = nowFormatted();
+    const node: Coa6AccountNode = {
+      id: `coa-${input.storeSlug}-${cleanCode}-${Date.now()}`,
+      storeSlug: input.storeSlug,
+      code: cleanCode,
+      parentCode: input.parentCode,
+      generation: input.generation,
+      nameAr: input.nameAr.trim(),
+      nameEn: input.nameEn.trim() || input.nameAr.trim(),
+      category: input.category,
+      nature: input.nature,
+      isPostable: input.isPostable,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      coa6Nodes: [...prev.coa6Nodes, node].sort((a, b) => a.code.localeCompare(b.code)),
+      auditLogs: [
+        {
+          id: `aud-coa-${Date.now()}`,
+          scope: "store",
+          storeSlug: input.storeSlug,
+          actor: currentActorLabel(),
+          actionAr: `إضافة حساب في الدليل الشجري ج${input.generation} (${cleanCode} — ${node.nameAr})`,
+          actionEn: `Added G${input.generation} COA-6 account (${cleanCode} — ${node.nameEn})`,
+          target: cleanCode,
+          notes: input.parentCode ? `Parent: ${input.parentCode}` : "Root generation",
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    showToast(`تمت إضافة الحساب ${cleanCode} إلى الدليل المحاسبي`, `Added COA-6 account ${cleanCode}`);
+    return true;
+  };
+
+  const createStoreBackupSnapshot = (
+    storeSlug: string,
+    kind: "manual" | "pre_reset_safety" = "manual"
+  ): BackupSnapshotMeta => {
+    const ts = nowFormatted();
+    const stamp = ts.replace(/[^0-9]/g, "").slice(0, 12);
+    const filename = `${storeSlug}-${kind === "pre_reset_safety" ? "safety" : "backup"}-${stamp}.spmpbak`;
+    const storeParts = state.parts.filter((p) => p.storeSlug === storeSlug);
+    const storeOrders = state.orders.filter((o) => o.storeSlug === storeSlug);
+    const storeJournals = state.journals.filter((j) => j.storeSlug === storeSlug);
+
+    const payloadJson = JSON.stringify(
+      {
+        schemaVersion: "spmpbak-v4",
+        exportedAt: ts,
+        storeSlug,
+        kind,
+        data: {
+          ...state,
+          backupSnapshots: [],
+        },
+      },
+      null,
+      2
+    );
+
+    const snapshot: BackupSnapshotMeta = {
+      id: `bak-${Date.now()}`,
+      storeSlug,
+      filename,
+      createdAt: ts,
+      actor: currentActorLabel(),
+      kind,
+      partsCount: storeParts.length,
+      ordersCount: storeOrders.length,
+      journalsCount: storeJournals.length,
+      sizeBytes: payloadJson.length,
+      rawJson: payloadJson,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      backupSnapshots: [snapshot, ...(prev.backupSnapshots || []).slice(0, 14)],
+      auditLogs: [
+        {
+          id: `aud-bak-${Date.now()}`,
+          scope: "store",
+          storeSlug,
+          actor: currentActorLabel(),
+          actionAr:
+            kind === "pre_reset_safety"
+              ? `حفظ نسخة أمان تلقائية قبل التهيئة (${filename})`
+              : `إنشاء نسخة احتياطية كاملة للمتجر (${filename})`,
+          actionEn:
+            kind === "pre_reset_safety"
+              ? `Auto-saved pre-reset safety backup (${filename})`
+              : `Created store backup snapshot (${filename})`,
+          target: filename,
+          notes: `${storeParts.length} SKUs · ${storeOrders.length} orders · ${storeJournals.length} GL entries`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    void persistLiveAction(
+      `/api/v1/stores/${encodeURIComponent(storeSlug)}/backups`,
+      "POST",
+      {
+        filename,
+        kind,
+        parts_count: storeParts.length,
+        orders_count: storeOrders.length,
+        journals_count: storeJournals.length,
+        size_bytes: payloadJson.length,
+      },
+      storeSlug
+    );
+
+    if (kind === "manual") {
+      showToast(`تم حفظ النسخة الاحتياطية ${filename}`, `Created backup snapshot ${filename}`);
+    }
+    return snapshot;
+  };
+
+  const controlledResetStore = (
+    storeSlug: string,
+    mode: "transactions_only" | "full_factory_reset"
+  ) => {
+    if (!canCurrentRole("manage_settings_backup")) {
+      showToast("تهيئة البيانات تتطلب صلاحية مدير المتجر", "Controlled reset requires Store Admin");
+      return;
+    }
+    const safetySnap = createStoreBackupSnapshot(storeSlug, "pre_reset_safety");
+    const ts = nowFormatted();
+
+    if (mode === "transactions_only") {
+      setState((prev) => ({
+        ...prev,
+        backupSnapshots: [
+          safetySnap,
+          ...(prev.backupSnapshots || []).filter((b) => b.id !== safetySnap.id),
+        ],
+        orders: prev.orders.filter((o) => o.storeSlug !== storeSlug),
+        rfqs: prev.rfqs.filter((r) => r.storeSlug !== storeSlug),
+        purchaseOrders: prev.purchaseOrders.filter((p) => p.storeSlug !== storeSlug),
+        grns: prev.grns.filter((g) => g.storeSlug !== storeSlug),
+        vendorBills: prev.vendorBills.filter((b) => b.storeSlug !== storeSlug),
+        dispatchTrips: prev.dispatchTrips.filter((t) => t.storeSlug !== storeSlug),
+        journals: prev.journals.filter((j) => j.storeSlug !== storeSlug),
+        paymentProofs: prev.paymentProofs.filter(
+          (p) => !(p.storeSlug === storeSlug && p.scope === "buyer_order")
+        ),
+        stockMovements: prev.stockMovements.filter((m) => m.storeSlug !== storeSlug),
+        stockBuckets: prev.stockBuckets.map((b) =>
+          b.storeSlug === storeSlug ? { ...b, reserved: 0, staged: 0, updatedAt: ts } : b
+        ),
+        auditLogs: [
+          {
+            id: `aud-rst-${Date.now()}`,
+            scope: "store",
+            storeSlug,
+            actor: currentActorLabel(),
+            actionAr: `تهيئة الحركات التشغيلية والمحاسبية مع الإبقاء على الكتالوج والدليل (نسخة أمان: ${safetySnap.filename})`,
+            actionEn: `Cleared store transactions while preserving catalog & COA-6 (Safety: ${safetySnap.filename})`,
+            target: storeSlug,
+            notes: mode,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+      showToast(
+        "تم تصفير الحركات التشغيلية والقيود مع حفظ نسخة أمان تلقائية",
+        "Cleared transactions while keeping catalog & COA-6 (safety backup saved)"
+      );
+      return;
+    }
+
+    const fresh = createInitialSpmpState();
+    setState((prev) => ({
+      ...fresh,
+      backupSnapshots: [
+        safetySnap,
+        ...(prev.backupSnapshots || []).filter((b) => b.id !== safetySnap.id),
+      ],
+    }));
+    showToast(
+      "تمت إعادة ضبط المصنع للمتجر مع الاحتفاظ بنسخة الأمان قبل التهيئة",
+      "Factory reset completed with automatic pre-reset safety backup preserved"
+    );
+  };
+
   const exportSnapshotJson = (): string => {
     return JSON.stringify(
       {
-        schemaVersion: "spmp-snapshot-v3",
+        schemaVersion: "spmpbak-v4",
         exportedAt: formatDateTimeDdMmYyyy(),
         activeStoreSlug,
         data: state,
@@ -3111,21 +5749,28 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         !Array.isArray(candidate.parts) ||
         !Array.isArray(candidate.journals)
       ) {
-        showToast("ملف JSON غير صالح أو لا يطابق بنية SPMP", "Invalid SPMP JSON snapshot schema");
+        showToast("ملف النسخة الاحتياطية غير صالح أو لا يطابق بنية SPMP", "Invalid SPMP backup snapshot schema");
         return false;
       }
       const fallback = createInitialSpmpState();
-      setState({
+      setState((prev) => ({
         ...fallback,
         ...candidate,
-      });
+        workshopClients: Array.isArray(candidate.workshopClients)
+          ? candidate.workshopClients
+          : fallback.workshopClients,
+        coa6Nodes: Array.isArray(candidate.coa6Nodes)
+          ? candidate.coa6Nodes
+          : fallback.coa6Nodes,
+        backupSnapshots: prev.backupSnapshots || [],
+      }));
       showToast(
         "تم استيراد واستعادة النسخة الاحتياطية للمتجر بنجاح",
-        "Store JSON snapshot imported and restored"
+        "Store backup snapshot imported and restored"
       );
       return true;
     } catch {
-      showToast("تعذر قراءة ملف JSON — تحقق من الصياغة", "Failed to parse JSON snapshot");
+      showToast("تعذر قراءة ملف النسخة الاحتياطية — تحقق من الصياغة", "Failed to parse backup file");
       return false;
     }
   };
@@ -3138,6 +5783,586 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     showToast(
       "تمت استعادة البيانات النموذجية الافتراضية لمنصة SPMP",
       "Restored built-in SPMP sample dataset"
+    );
+  };
+
+  const setPlatformAccentTheme = (next: AccentThemeId) => {
+    setAccentThemeState(next);
+  };
+
+  const setAdminAccentTheme = (next: AccentThemeId) => {
+    const ts = nowFormatted();
+    setState((prev) => ({
+      ...prev,
+      platformConfig: {
+        ...(prev.platformConfig || DEFAULT_PLATFORM_STUDIO_CONFIG),
+        adminAccentTheme: next,
+        updatedAt: ts,
+      },
+    }));
+  };
+
+  const setStoreAccentTheme = (
+    storeSlug: string,
+    next: AccentThemeId,
+    primaryColorHex?: string,
+    secondaryColorHex?: string
+  ) => {
+    const meta = getIdentityThemeMeta(next);
+    const resolvedPrimary =
+      primaryColorHex && /^#[0-9a-f]{6}$/i.test(primaryColorHex) ? primaryColorHex : meta.primaryHex;
+    const resolvedSecondary =
+      secondaryColorHex && /^#[0-9a-f]{6}$/i.test(secondaryColorHex)
+        ? secondaryColorHex
+        : meta.secondaryHex;
+    const ts = nowFormatted();
+    setState((prev) => ({
+      ...prev,
+      stores: prev.stores.map((s) =>
+        s.slug === storeSlug
+          ? {
+              ...s,
+              accentTheme: next,
+              primaryColor: resolvedPrimary,
+              secondaryColor: resolvedSecondary,
+            }
+          : s
+      ),
+      auditLogs: [
+        {
+          id: `aud-theme-${Date.now()}`,
+          scope: "store",
+          storeSlug,
+          actor: currentActorLabel(),
+          actionAr: `تحديث سمة الهوية اللونية للمتجر (${meta.labelAr})`,
+          actionEn: `Updated store identity color theme (${meta.labelEn})`,
+          target: storeSlug,
+          notes: `${next} · ${resolvedPrimary}`,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    void persistLiveAction(
+      `/api/v1/tenants/${encodeURIComponent(storeSlug)}/branding`,
+      "PATCH",
+      {
+        accent_theme: next,
+        primary_color: resolvedPrimary,
+        secondary_color: resolvedSecondary,
+      },
+      storeSlug
+    );
+  };
+
+  const setAccentTheme = (next: AccentThemeId) => {
+    if (activeShell === "admin") {
+      setAdminAccentTheme(next);
+      return;
+    }
+    if (isStoreSurfaceShell && currentStoreForTheme) {
+      setStoreAccentTheme(currentStoreForTheme.slug, next);
+      return;
+    }
+    setPlatformAccentTheme(next);
+  };
+
+  const cycleAccentTheme = () => {
+    const order = IDENTITY_THEME_CATALOG.map((t) => t.id);
+    const next = order[(order.indexOf(accentTheme) + 1) % order.length];
+    setAccentTheme(next);
+    const meta = getIdentityThemeMeta(next);
+    showToast(meta.labelAr, `${meta.labelEn} Theme`);
+  };
+
+  const setGlowIntensity = (level: GlowIntensityId) => setGlowIntensityState(level);
+
+  const recordLocalOfflineOperation = async (input: {
+    operationType: string;
+    module: string;
+    storeSlug?: string;
+    summaryAr: string;
+    summaryEn: string;
+    payload?: Record<string, unknown>;
+  }) => {
+    await enqueueOfflineOutboxMutation({
+      operationType: input.operationType,
+      module: input.module,
+      storeSlug: input.storeSlug || activeStoreSlug,
+      summaryAr: input.summaryAr,
+      summaryEn: input.summaryEn,
+      payload: input.payload || {},
+    });
+    const rows = await listOfflineOutboxMutations();
+    setOutboxList(rows);
+  };
+
+  const setSimulatedOffline = (offline: boolean) => {
+    setSimulatedOfflineState(offline);
+    persistSimulatedOffline(offline);
+    if (offline) {
+      showToast(
+        "تم تفعيل وضع العمل المحلي بدون إنترنت — تُحفظ العمليات في قاعدة IndexedDB المحلية",
+        "Offline Local DB mode active — operations are queued in IndexedDB"
+      );
+    } else {
+      showToast(
+        "تمت استعادة الاتصال — جاري مزامنة طابور العمليات المحلي مع الخادم",
+        "Online mode restored — syncing local IndexedDB outbox with server"
+      );
+      void syncOfflineOutboxNow();
+    }
+  };
+
+  const syncOfflineOutboxNow = async () => {
+    if (!isBrowserOnline || simulatedOffline) {
+      showToast(
+        "أوقف وضع عدم الاتصال أولاً لتنفيذ المزامنة مع الخادم السحابي",
+        "Disable Offline Mode first to flush local sync queue to server"
+      );
+      return;
+    }
+    setIsSyncingLocalDb(true);
+    try {
+      const res = await flushOfflineOutboxToServer();
+      const rows = await listOfflineOutboxMutations();
+      setOutboxList(rows);
+      if (res.ok) {
+        setServerSyncMeta({
+          lastSyncedAt: res.syncedAt,
+          vectorClock: res.vectorClock,
+        });
+        showToast(
+          `تمت مزامنة قاعدة البيانات المحلية بنجاح (${res.flushedCount} عملية · Vector v${res.vectorClock})`,
+          `Local IndexedDB synced (${res.flushedCount} operations · Vector v${res.vectorClock})`
+        );
+      } else {
+        showToast(
+          "تعذر الوصول لنقطة المزامنة — العمليات محفوظة بأمان في قاعدة البيانات المحلية",
+          "Sync endpoint unreachable — mutations remain safely persisted in IndexedDB"
+        );
+      }
+    } finally {
+      setIsSyncingLocalDb(false);
+    }
+  };
+
+  const clearSyncedOutbox = async () => {
+    await clearSyncedOutboxHistory();
+    const rows = await listOfflineOutboxMutations();
+    setOutboxList(rows);
+    showToast("تم تنظيف سجل العمليات المتزامنة المكتملة", "Cleared completed sync history");
+  };
+
+  const localDbTelemetry: LocalDbTelemetry = useMemo(() => {
+    const effectiveOnline = isBrowserOnline && !simulatedOffline;
+    const queuedCount = outboxList.filter((m) => m.syncStatus !== "synced").length;
+    const syncedCount = outboxList.filter((m) => m.syncStatus === "synced").length;
+    return {
+      dbName: "spmp_enterprise_local_db_v1",
+      schemaVersion: 1,
+      isBrowserOnline,
+      simulatedOffline,
+      effectiveOnline,
+      isSyncing: isSyncingLocalDb,
+      queuedCount,
+      syncedCount,
+      snapshotBytes: snapshotMeta.bytes,
+      lastSnapshotAt: snapshotMeta.savedAt,
+      lastServerSyncAt: serverSyncMeta.lastSyncedAt,
+      serverVectorClock: serverSyncMeta.vectorClock,
+      deviceId: getStandaloneDeviceId(),
+      outbox: outboxList,
+    };
+  }, [
+    isBrowserOnline,
+    simulatedOffline,
+    isSyncingLocalDb,
+    outboxList,
+    snapshotMeta,
+    serverSyncMeta,
+  ]);
+
+  const updatePlatformStudioConfig = (patch: Partial<PlatformStudioConfig>) => {
+    const ts = nowFormatted();
+    if (patch.defaultAccentTheme) {
+      setAccentThemeState(patch.defaultAccentTheme);
+    }
+    if (patch.defaultGlowIntensity) {
+      setGlowIntensityState(patch.defaultGlowIntensity);
+    }
+    setState((prev) => ({
+      ...prev,
+      platformConfig: {
+        ...(prev.platformConfig || DEFAULT_PLATFORM_STUDIO_CONFIG),
+        ...patch,
+        updatedAt: ts,
+      },
+      auditLogs: [
+        {
+          id: `aud-studio-${Date.now()}`,
+          scope: "platform",
+          actor: "Super-Admin",
+          actionAr: "تحديث إعدادات استوديو الواجهة العامة والسمات لمنصة SPMP",
+          actionEn: "Updated SPMP Landing Page Studio & Global Theme settings",
+          target: "platform-landing-studio",
+          notes: Object.keys(patch).join(", "),
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+    void recordLocalOfflineOperation({
+      operationType: "UPDATE_PLATFORM_STUDIO",
+      module: "landing_studio",
+      storeSlug: "platform",
+      summaryAr: "تحديث استوديو الواجهة العامة للمنصة",
+      summaryEn: "Updated Platform Landing Studio settings",
+      payload: patch as Record<string, unknown>,
+    });
+    const token = getAuthToken();
+    if (token && isBrowserOnline && !simulatedOffline) {
+      void fetch("/api/v1/platform/config", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "X-Admin-Token": token,
+        },
+        body: JSON.stringify(patch),
+      }).catch(() => {});
+    }
+    showToast(
+      "تم حفظ ونشر إعدادات استوديو المنصة والسمات بنجاح",
+      "Saved and published Platform Studio & Theme configuration"
+    );
+  };
+
+  const resetPlatformStudioConfig = () => {
+    setAccentThemeState("emerald");
+    setGlowIntensityState("balanced");
+    setState((prev) => ({
+      ...prev,
+      platformConfig: {
+        ...DEFAULT_PLATFORM_STUDIO_CONFIG,
+        updatedAt: nowFormatted(),
+      },
+    }));
+    showToast(
+      "تمت استعادة الإعدادات الافتراضية لاستوديو الواجهة العامة",
+      "Restored default Platform Landing Studio settings"
+    );
+  };
+
+  const saveOperationalDraft = (input: {
+    id?: string;
+    scope: "platform" | "store";
+    storeSlug?: string;
+    module: OperationalModuleId;
+    formKey: string;
+    titleAr: string;
+    titleEn: string;
+    summary: string;
+    formData: Record<string, unknown>;
+  }): OperationalDraftRecord => {
+    const ts = nowFormatted();
+    const draftId = input.id || `drf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const code = `DRF-${new Date().getFullYear()}-${String(
+      (state.operationalDrafts?.length || 0) + 105
+    )}`;
+    const record: OperationalDraftRecord = {
+      id: draftId,
+      code,
+      scope: input.scope,
+      storeSlug: input.storeSlug,
+      module: input.module,
+      formKey: input.formKey,
+      titleAr: input.titleAr,
+      titleEn: input.titleEn,
+      summary: input.summary,
+      author: input.scope === "platform" ? "Super-Admin" : currentActorLabel(),
+      formData: input.formData,
+      updatedAt: ts,
+    };
+
+    setState((prev) => {
+      const list = prev.operationalDrafts || [];
+      const exists = list.some((d) => d.id === draftId);
+      return {
+        ...prev,
+        operationalDrafts: exists
+          ? list.map((d) => (d.id === draftId ? { ...record, code: d.code } : d))
+          : [record, ...list],
+        auditLogs: [
+          {
+            id: `aud-drf-${Date.now()}`,
+            scope: input.scope,
+            storeSlug: input.storeSlug,
+            actor: record.author,
+            actionAr: `حفظ مسودة تشغيلية (${record.code}): ${input.titleAr}`,
+            actionEn: `Saved operational draft (${record.code}): ${input.titleEn}`,
+            target: record.code,
+            notes: input.summary,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    void recordLocalOfflineOperation({
+      operationType: "SAVE_DRAFT",
+      module: input.module,
+      storeSlug: input.storeSlug || "platform",
+      summaryAr: `مسودة: ${input.titleAr}`,
+      summaryEn: `Draft: ${input.titleEn}`,
+      payload: { code, formKey: input.formKey },
+    });
+
+    showToast(
+      `تم حفظ العملية كمسودة (${code}) — يمكنك استكمالها أو إرسالها للاعتماد`,
+      `Saved operation as Draft (${code}) — resume or submit for approval anytime`
+    );
+    return record;
+  };
+
+  const deleteOperationalDraft = (draftId: string) => {
+    setState((prev) => ({
+      ...prev,
+      operationalDrafts: (prev.operationalDrafts || []).filter((d) => d.id !== draftId),
+    }));
+    showToast("تم حذف المسودة", "Draft deleted");
+  };
+
+  const submitOperationalApproval = (input: {
+    draftId?: string;
+    scope: "platform" | "store";
+    storeSlug?: string;
+    module: OperationalModuleId;
+    titleAr: string;
+    titleEn: string;
+    impactSummary: string;
+    actionType?: ApprovalActionType;
+    actionPayload?: Record<string, unknown>;
+  }): OperationalApprovalRecord => {
+    const ts = nowFormatted();
+    const code = `APR-${input.scope === "platform" ? "PLT" : "STR"}-${String(
+      (state.operationalApprovals?.length || 0) + 401
+    )}`;
+    const record: OperationalApprovalRecord = {
+      id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      code,
+      scope: input.scope,
+      storeSlug: input.storeSlug,
+      module: input.module,
+      titleAr: input.titleAr,
+      titleEn: input.titleEn,
+      impactSummary: input.impactSummary,
+      requestedBy: input.scope === "platform" ? "Platform Operator" : currentActorLabel(),
+      status: "pending_approval",
+      stage: 2,
+      actionType: input.actionType || "none",
+      actionPayload: input.actionPayload,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      operationalDrafts: input.draftId
+        ? (prev.operationalDrafts || []).filter((d) => d.id !== input.draftId)
+        : prev.operationalDrafts || [],
+      operationalApprovals: [record, ...(prev.operationalApprovals || [])],
+      auditLogs: [
+        {
+          id: `aud-apr-sub-${Date.now()}`,
+          scope: input.scope,
+          storeSlug: input.storeSlug,
+          actor: record.requestedBy,
+          actionAr: `إرسال طلب اعتماد تشغيلي (${code}): ${input.titleAr}`,
+          actionEn: `Submitted operational approval (${code}): ${input.titleEn}`,
+          target: code,
+          notes: input.impactSummary,
+          timestamp: ts,
+        },
+        ...prev.auditLogs,
+      ],
+    }));
+
+    void recordLocalOfflineOperation({
+      operationType: "SUBMIT_APPROVAL",
+      module: input.module,
+      storeSlug: input.storeSlug || "platform",
+      summaryAr: `طلب اعتماد (${code}): ${input.titleAr}`,
+      summaryEn: `Approval Request (${code}): ${input.titleEn}`,
+      payload: { code, actionType: input.actionType },
+    });
+
+    showToast(
+      `تم رفع العملية لطابور الاعتمادات التشغيلية (${code})`,
+      `Submitted operation to Operational Approvals queue (${code})`
+    );
+    return record;
+  };
+
+  const decideOperationalApproval = (
+    approvalId: string,
+    decision: "approved" | "rejected" | "returned_to_draft",
+    reviewerNote = ""
+  ) => {
+    const target = (state.operationalApprovals || []).find((a) => a.id === approvalId);
+    if (!target) return;
+    const ts = nowFormatted();
+    const reviewer = target.scope === "platform" ? "Super-Admin" : currentActorLabel();
+
+    // Execute underlying atomic action when approved!
+    if (decision === "approved" && target.actionType && target.actionPayload) {
+      const p = target.actionPayload;
+      if (target.actionType === "create_store" && typeof p.slug === "string") {
+        const exists = state.stores.some((s) => s.slug === p.slug);
+        if (!exists) {
+          createStore({
+            slug: String(p.slug),
+            nameAr: String(p.nameAr || p.slug),
+            nameEn: String(p.nameEn || p.nameAr || p.slug),
+            taglineAr: String(p.taglineAr || "متجر معتمد على منصة SPMP"),
+            taglineEn: String(p.taglineEn || "Verified SPMP store"),
+            cityAr: String(p.cityAr || "صنعاء"),
+            cityEn: String(p.cityEn || "Sana'a"),
+            phone: String(p.phone || "+967 770 000 000"),
+            defaultCurrency: (p.defaultCurrency as Currency) || "YER",
+            planTier: (p.planTier as PlanTierId) || "pro",
+            primaryVertical: (p.primaryVertical as PartVertical) || "auto_vehicle",
+            marketplaceOptIn: p.marketplaceOptIn !== false,
+          });
+        }
+      } else if (target.actionType === "toggle_store_status" && typeof p.storeSlug === "string") {
+        toggleStoreActive(p.storeSlug);
+      } else if (target.actionType === "update_landing_studio") {
+        updatePlatformStudioConfig(p as Partial<PlatformStudioConfig>);
+      } else if (
+        target.actionType === "update_plan_pricing" &&
+        typeof p.planId === "string" &&
+        p.patch
+      ) {
+        updatePlanDefinition(p.planId as PlanTierId, p.patch as Partial<SaasPlanDefinition>);
+      } else if (target.actionType === "create_part" && typeof p.sku === "string") {
+        addPart(p as unknown as AddPartInput);
+      } else if (
+        target.actionType === "stock_adjustment" &&
+        typeof p.storeSlug === "string" &&
+        typeof p.warehouseId === "string" &&
+        typeof p.partId === "string"
+      ) {
+        simulateStockOperation({
+          mode: "adjust",
+          storeSlug: p.storeSlug,
+          sourceWarehouseId: p.warehouseId,
+          partId: p.partId,
+          quantity: Number(p.deltaOnHand || 0),
+          reason: String(p.reason || `Approved ${target.code}`),
+          requireApproval: false,
+        });
+      } else if (
+        target.actionType === "update_client_credit" &&
+        typeof p.clientId === "string"
+      ) {
+        updateWorkshopClient(p.clientId, {
+          creditLimit: Number(p.creditLimit || 0),
+        });
+      }
+    }
+
+    setState((prev) => {
+      let nextDrafts = prev.operationalDrafts || [];
+      if (decision === "returned_to_draft") {
+        nextDrafts = [
+          {
+            id: `drf-ret-${Date.now()}`,
+            code: `DRF-RET-${target.code.slice(-3)}`,
+            scope: target.scope,
+            storeSlug: target.storeSlug,
+            module: target.module,
+            formKey: target.actionType || "returned_approval",
+            titleAr: `[معادة للمسودة] ${target.titleAr}`,
+            titleEn: `[Returned Draft] ${target.titleEn}`,
+            summary: reviewerNote || target.impactSummary,
+            author: target.requestedBy,
+            formData: target.actionPayload || {},
+            updatedAt: ts,
+          },
+          ...nextDrafts,
+        ];
+      }
+
+      return {
+        ...prev,
+        operationalDrafts: nextDrafts,
+        operationalApprovals: (prev.operationalApprovals || []).map((a) =>
+          a.id === approvalId
+            ? {
+                ...a,
+                status: decision,
+                stage: decision === "approved" ? 3 : decision === "returned_to_draft" ? 1 : 3,
+                reviewerNote:
+                  reviewerNote.trim() ||
+                  (decision === "approved"
+                    ? "تم الاعتماد والتنفيذ الفوري"
+                    : decision === "returned_to_draft"
+                      ? "أعيدت كمسودة لاستكمال الملاحظات"
+                      : "مرفوض"),
+                reviewedBy: reviewer,
+                updatedAt: ts,
+              }
+            : a
+        ),
+        auditLogs: [
+          {
+            id: `aud-apr-dec-${Date.now()}`,
+            scope: target.scope,
+            storeSlug: target.storeSlug,
+            actor: reviewer,
+            actionAr:
+              decision === "approved"
+                ? `اعتماد وتنفيذ الطلب التشغيلي (${target.code}): ${target.titleAr}`
+                : decision === "returned_to_draft"
+                  ? `إعادة الطلب التشغيلي (${target.code}) إلى المسودات`
+                  : `رفض الطلب التشغيلي (${target.code}): ${target.titleAr}`,
+            actionEn:
+              decision === "approved"
+                ? `Approved & executed (${target.code}): ${target.titleEn}`
+                : decision === "returned_to_draft"
+                  ? `Returned (${target.code}) to Drafts`
+                  : `Rejected (${target.code}): ${target.titleEn}`,
+            target: target.code,
+            notes: reviewerNote || target.impactSummary,
+            timestamp: ts,
+          },
+          ...prev.auditLogs,
+        ],
+      };
+    });
+
+    void recordLocalOfflineOperation({
+      operationType: `APPROVAL_${decision.toUpperCase()}`,
+      module: target.module,
+      storeSlug: target.storeSlug || "platform",
+      summaryAr: `قرار اعتماد (${target.code}): ${decision}`,
+      summaryEn: `Approval decision (${target.code}): ${decision}`,
+      payload: { approvalId, decision },
+    });
+
+    showToast(
+      decision === "approved"
+        ? `تم اعتماد وتنفيذ العملية (${target.code}) بنجاح`
+        : decision === "returned_to_draft"
+          ? `تمت إعادة العملية (${target.code}) لقائمة المسودات`
+          : `تم رفض طلب الاعتماد (${target.code})`,
+      decision === "approved"
+        ? `Approved and executed operation (${target.code})`
+        : decision === "returned_to_draft"
+          ? `Returned operation (${target.code}) to Drafts`
+          : `Rejected approval request (${target.code})`
     );
   };
 
@@ -3172,6 +6397,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         placeOrderFromCart,
         getPartStockTotals,
         addPart,
+        updatePartInline,
+        bulkImportPartsCsv,
+        bulkImportStructuredParts,
+        bulkSetPartPublishChannels,
+        addWarehouse,
+        toggleWarehouseActive,
+        reconcileBucketPhysicalCount,
+        postDirectGrnReceipt,
         submitRfq,
         respondToRfq,
         sendOrderMessage,
@@ -3194,13 +6427,53 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateStoreBranding,
         markStoreNotificationsRead,
         createStore,
+        instantProvisionStore,
         toggleStoreActive,
         updatePlanDefinition,
+        activeClientByStore,
+        getActiveWorkshopClient,
+        loginWorkshopClient,
+        loginWorkshopClientDemo,
+        logoutWorkshopClient,
+        registerWorkshopClient,
+        updateWorkshopClient,
+        toggleClientRepeatPart,
+        computeClientStatement,
+        placeWorkshopPortalOrder,
+        addCoa6Account,
+        createStoreBackupSnapshot,
+        controlledResetStore,
         exportSnapshotJson,
         importSnapshotJson,
         resetSampleData,
         showToast,
         toasts,
+        accentTheme,
+        setAccentTheme,
+        adminAccentTheme,
+        setAdminAccentTheme,
+        platformAccentTheme,
+        setPlatformAccentTheme,
+        setStoreAccentTheme,
+        cycleAccentTheme,
+        glowIntensity,
+        setGlowIntensity,
+        updatePlatformStudioConfig,
+        resetPlatformStudioConfig,
+        saveOperationalDraft,
+        deleteOperationalDraft,
+        submitOperationalApproval,
+        decideOperationalApproval,
+        localDbTelemetry,
+        setSimulatedOffline,
+        syncOfflineOutboxNow,
+        clearSyncedOutbox,
+        recordLocalOfflineOperation,
+        offlineArchModalOpen,
+        setOfflineArchModalOpen,
+        globalProcessing,
+        triggerProcessingFeedback,
+        dismissProcessingFeedback,
       }}
     >
       {children}

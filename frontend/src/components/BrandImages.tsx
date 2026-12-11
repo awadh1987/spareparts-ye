@@ -24,6 +24,7 @@ export const StoreLogo: React.FC<BrandImageProps> = ({ name, imageUrl, className
         src={imageUrl}
         alt={`${label} logo`}
         loading="lazy"
+        referrerPolicy="no-referrer"
         onError={() => setUnavailable(true)}
         className={`inline-flex shrink-0 rounded-lg border border-emerald-200/80 dark:border-emerald-800/60 bg-white dark:bg-[#0a1a15] object-contain ${className}`}
       />
@@ -52,6 +53,7 @@ export const UserAvatar: React.FC<BrandImageProps> = ({ name, imageUrl, classNam
         src={imageUrl}
         alt={`${label} avatar`}
         loading="lazy"
+        referrerPolicy="no-referrer"
         onError={() => setUnavailable(true)}
         className={`inline-flex shrink-0 rounded-full border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0a1a15] object-cover ${className}`}
       />

@@ -24,6 +24,8 @@ import {
   labelTripStatus,
   tr,
 } from "../../utils/formatters.ts";
+import { SpmpGoogleMapsHub } from "../SpmpGoogleMapsHub.tsx";
+import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
 
 export const OutboundDispatchPodView: React.FC = () => {
@@ -407,6 +409,28 @@ export const OutboundDispatchPodView: React.FC = () => {
         </div>
       </section>
 
+      {/* 1B. LIVE GOOGLE MAPS DELIVERY ROUTE & WORKSHOP LOCATOR */}
+      <SpmpGoogleMapsHub
+        scope="store"
+        compact
+        storeCityQuery={tr(
+          lang,
+          `${activeStore.cityAr} قطع غيار وورش صيانة`,
+          `${activeStore.cityEn} auto parts workshops`
+        )}
+        titleAr={`خريطة مسارات توصيل رحلات ${activeStore.nameAr} وحساب المسافة والوقت (Routes API)`}
+        titleEn={`${activeStore.nameEn} Live Dispatch Route & Workshop ETA Calculator`}
+        onApplyRouteToForm={(summary) => {
+          setRouteCity(
+            `${summary.destinationLabel} (${summary.distanceKm} km · ~${summary.durationMinutes} min)`
+          );
+          if (canDispatch && stagedReadyForTrip.length > 0) {
+            setSelectedTripOrderIds(stagedReadyForTrip.map((o) => o.id));
+            setTripModalOpen(true);
+          }
+        }}
+      />
+
       {/* 2. DISPATCH TRIPS, MANIFESTS & LIVE POD SYNC */}
       <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -592,6 +616,16 @@ export const OutboundDispatchPodView: React.FC = () => {
             </div>
 
             <form onSubmit={handleConfirmPickPack} className="space-y-4">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="dispatch"
+                formKey={`pick_pack_${activeStore.slug}`}
+                titleAr="اعتماد محضر التحضير والتعبئة وحجز المخزون (Pick & Pack)"
+                titleEn="Pick & Pack Stock Allocation Processing Form"
+              />
               <div className="border border-slate-200 dark:border-[#1c382f] rounded-xl divide-y divide-slate-200 dark:divide-[#1c382f]">
                 {pickingOrder.items.map((item) => {
                   const picked = pickedQtyMap[item.partId] ?? item.quantity;
@@ -841,6 +875,16 @@ export const OutboundDispatchPodView: React.FC = () => {
             </div>
 
             <form onSubmit={handlePodSubmit} className="space-y-3.5">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="dispatch"
+                formKey={`pod_confirm_${activeStore.slug}`}
+                titleAr="توثيق إثبات التسليم النهائي وصرف المخزون (POD)"
+                titleEn="Proof of Delivery (POD) & Final Stock Issue Processing Form"
+              />
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -995,41 +1039,43 @@ export const OutboundDispatchPodView: React.FC = () => {
               </div>
             </div>
 
-            <table className="w-full border border-slate-200">
-              <thead className="bg-slate-100 border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-3 text-start">{tr(lang, "رقم الطلب", "Order")}</th>
-                  <th className="py-2.5 px-3 text-start">{tr(lang, "العميل والوجهة", "Customer")}</th>
-                  <th className="py-2.5 px-3 text-start">{tr(lang, "البنود", "Items")}</th>
-                  <th className="py-2.5 px-3 text-end">{tr(lang, "القيمة", "Value")}</th>
-                  <th className="py-2.5 px-3 text-start">{tr(lang, "توقيع المستلم", "POD Sign-off")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {storeOrders
-                  .filter((o) => manifestTrip.orderIds.includes(o.id))
-                  .map((ord) => (
-                    <tr key={ord.id}>
-                      <td className="py-2.5 px-3 font-mono font-bold">{ord.orderNumber}</td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-semibold">{ord.customerName}</div>
-                        <div className="text-slate-500">{ord.customerCity}</div>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono">
-                        {ord.items
-                          .map((i) => `${i.pickedQuantity ?? i.quantity}× ${i.sku}`)
-                          .join(", ")}
-                      </td>
-                      <td className="py-2.5 px-3 text-end font-mono tabular-nums">
-                        {formatMoney(ord.totalAmount, ord.currency)}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-600">
-                        {manifestTrip.podReceiverName || "________________"}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[540px] border border-slate-200">
+                <thead className="bg-slate-100 border-b border-slate-200">
+                  <tr>
+                    <th className="py-2.5 px-3 text-start">{tr(lang, "رقم الطلب", "Order")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr(lang, "العميل والوجهة", "Customer")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr(lang, "البنود", "Items")}</th>
+                    <th className="py-2.5 px-3 text-end">{tr(lang, "القيمة", "Value")}</th>
+                    <th className="py-2.5 px-3 text-start">{tr(lang, "توقيع المستلم", "POD Sign-off")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {storeOrders
+                    .filter((o) => manifestTrip.orderIds.includes(o.id))
+                    .map((ord) => (
+                      <tr key={ord.id}>
+                        <td className="py-2.5 px-3 font-mono font-bold">{ord.orderNumber}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold">{ord.customerName}</div>
+                          <div className="text-slate-500">{ord.customerCity}</div>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono">
+                          {ord.items
+                            .map((i) => `${i.pickedQuantity ?? i.quantity}× ${i.sku}`)
+                            .join(", ")}
+                        </td>
+                        <td className="py-2.5 px-3 text-end font-mono tabular-nums">
+                          {formatMoney(ord.totalAmount, ord.currency)}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-600">
+                          {manifestTrip.podReceiverName || "________________"}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

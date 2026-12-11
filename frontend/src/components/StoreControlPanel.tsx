@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, ImagePlus, KeyRound, Palette, RefreshCw, Save, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
-import type { Language } from "../types/spmp.ts";
+import type { AccentThemeId, Language } from "../types/spmp.ts";
 import { tr } from "../utils/formatters.ts";
-import { ChangePasswordForm } from "./AuthSignInCard.tsx";
+import { IdentityThemeSelector, normalizeIdentityTheme } from "../utils/identityThemes.ts";
+import { refreshStoreBranding, WhatsAppBrandPreviewCard } from "../utils/storeBranding.tsx";
+import { buildStorePublicOrigin } from "../utils/whatsappShare.ts";
+import { ActiveSessionsPanel, ChangePasswordForm } from "./AuthSignInCard.tsx";
 import { StoreLogo, UserAvatar } from "./BrandImages.tsx";
 
 type Headers = () => Record<string, string>;
@@ -12,8 +15,8 @@ type Row = Record<string, unknown>;
 const card = "rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50 dark:bg-[#0d211b] p-4 space-y-3 text-xs";
 const input = "w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#091813] text-slate-900 dark:text-emerald-50";
 const label = "block font-semibold text-slate-600 dark:text-slate-300 mb-1";
-const primaryBtn = "inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold";
-const ghostBtn = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] font-semibold hover:border-emerald-600 disabled:opacity-50";
+const primaryBtn = "inline-flex items-center gap-1.5 px-4 py-2 rounded-lg spmp-identity-btn disabled:opacity-60 font-bold transition-colors";
+const ghostBtn = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] font-semibold spmp-identity-border-hover disabled:opacity-50 transition-colors";
 
 const detailOf = (data: unknown, fallback: string): string => {
   const detail = (data as { detail?: unknown } | null)?.detail;
@@ -68,16 +71,6 @@ export const PERMISSION_OPTIONS: Array<{ id: string; ar: string; en: string; own
   { id: "backup:manage", ar: "النسخ الاحتياطي", en: "Backups", ownerOnly: true },
 ];
 
-const ACCENT_THEMES: Array<{ id: string; ar: string; en: string }> = [
-  { id: "trading_emerald", ar: "زمردي", en: "Trading Emerald" },
-  { id: "light", ar: "فاتح", en: "Light" },
-  { id: "light_crisp", ar: "فاتح ناصع", en: "Light Crisp" },
-  { id: "dark", ar: "داكن", en: "Dark" },
-  { id: "slate_dark", ar: "رمادي داكن", en: "Slate Dark" },
-  { id: "warm_sand", ar: "رملي دافئ", en: "Warm Sand" },
-  { id: "royal", ar: "ملكي", en: "Royal" },
-];
-
 const PROFILE_FIELDS = [
   "name", "brand_name_ar", "brand_name_en", "tagline_ar", "tagline_en", "city", "phone", "whatsapp",
   "support_email", "address_ar", "address_en", "working_hours", "tax_or_cr_number",
@@ -97,13 +90,14 @@ export const StoreBrandingStudio: React.FC<{
   isOwner: boolean;
   notify: Notify;
   onSaved?: (profile: Row) => void;
-}> = ({ lang, slug, getHeaders, isOwner, notify, onSaved }) => {
+  onThemePreview?: (themeId: AccentThemeId, primaryColor: string, secondaryColor: string) => void;
+}> = ({ lang, slug, getHeaders, isOwner, notify, onSaved, onThemePreview }) => {
   const [profile, setProfile] = useState<Row | null>(null);
   const [form, setForm] = useState<Record<ProfileField, string>>(() =>
     Object.fromEntries(PROFILE_FIELDS.map((f) => [f, ""])) as Record<ProfileField, string>,
   );
   const [marketplaceOptIn, setMarketplaceOptIn] = useState(true);
-  const [busy, setBusy] = useState<"" | "load" | "save" | "logo" | "banner">("");
+  const [busy, setBusy] = useState<"" | "load" | "save" | "logo" | "favicon" | "banner">("");
   const [error, setError] = useState("");
 
   const applyProfile = useCallback((data: Row) => {
@@ -157,11 +151,12 @@ export const StoreBrandingStudio: React.FC<{
       return;
     }
     applyProfile(res.data);
+    refreshStoreBranding(slug);
     onSaved?.(res.data);
     notify("success", tr(lang, "تم حفظ هوية المتجر والنطاق", "Store branding & domain saved"), String(res.data.subdomain_host || ""));
   };
 
-  const upload = async (kind: "logo" | "banner", event: React.ChangeEvent<HTMLInputElement>) => {
+  const upload = async (kind: "logo" | "favicon" | "banner", event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
@@ -171,13 +166,26 @@ export const StoreBrandingStudio: React.FC<{
     const res = await api(`/api/v1/stores/${encodeURIComponent(slug)}/${kind}`, { method: "POST", body }, getHeaders).catch(() => null);
     setBusy("");
     if (!res || !res.ok) {
-      notify("error", kind === "logo" ? tr(lang, "تعذر رفع الشعار", "Logo upload failed") : tr(lang, "تعذر رفع الغلاف", "Banner upload failed"), detailOf(res?.data, ""));
+      const failTitle =
+        kind === "logo"
+          ? tr(lang, "تعذر رفع الشعار", "Logo upload failed")
+          : kind === "favicon"
+            ? tr(lang, "تعذر رفع أيقونة المتصفح", "Favicon upload failed")
+            : tr(lang, "تعذر رفع الغلاف", "Banner upload failed");
+      notify("error", failTitle, detailOf(res?.data, ""));
       return;
     }
     const next = { ...(profile || {}), ...res.data };
     setProfile(next);
+    refreshStoreBranding(slug);
     onSaved?.(next);
-    notify("success", kind === "logo" ? tr(lang, "تم تحديث الشعار", "Logo updated") : tr(lang, "تم تحديث صورة الغلاف", "Banner updated"));
+    const okTitle =
+      kind === "logo"
+        ? tr(lang, "تم تحديث شعار المتجر", "Store logo updated")
+        : kind === "favicon"
+          ? tr(lang, "تم تحديث أيقونة المتصفح وبطاقة واتساب", "Browser tab favicon & WhatsApp icon updated")
+          : tr(lang, "تم تحديث صورة الغلاف", "Banner updated");
+    notify("success", okTitle);
   };
 
   const host = (form.subdomain_host || `${slug}.spareparts-ye.online`).replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0];
@@ -186,7 +194,8 @@ export const StoreBrandingStudio: React.FC<{
   const primary = /^#[0-9a-f]{6}$/i.test(form.primary_color) ? form.primary_color : "#059669";
   const secondary = /^#[0-9a-f]{6}$/i.test(form.secondary_color) ? form.secondary_color : "#0f172a";
   const bannerUrl = profile?.banner_url ? String(profile.banner_url) : "";
-  const logoUrl = profile?.logo_url ? String(profile.logo_url) : "";
+  const logoUrl = profile?.logo_url ? String(profile.logo_url) : `/api/v1/brand/stores/${encodeURIComponent(slug)}/logo.svg`;
+  const faviconUrl = profile?.favicon_url ? String(profile.favicon_url) : `/api/v1/brand/stores/${encodeURIComponent(slug)}/favicon.svg`;
   const ownerHint = !isOwner ? tr(lang, "(للمالك فقط)", "(owner only)") : "";
 
   const text = (field: ProfileField, ar: string, en: string, opts: { dir?: "ltr"; type?: string; placeholder?: string; disabled?: boolean } = {}) => (
@@ -222,18 +231,38 @@ export const StoreBrandingStudio: React.FC<{
       </div>
 
       <section className={card}>
-        <p className="font-bold inline-flex items-center gap-1.5"><ImagePlus className="w-3.5 h-3.5" />{tr(lang, "الشعار وصورة الغلاف", "Logo & Banner")}</p>
-        <div className="flex flex-wrap gap-2">
+        <p className="font-bold inline-flex items-center gap-1.5"><ImagePlus className="w-3.5 h-3.5" />{tr(lang, "الشعار وأيقونة المتصفح (Favicon) وصورة الغلاف", "Store Logo, Browser Tab Favicon & Banner")}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-[#214237] bg-white dark:bg-[#091511] px-2.5 py-1.5">
+            <StoreLogo name={form.brand_name_en || slug} imageUrl={faviconUrl} className="w-6 h-6 rounded-md" />
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              {tr(lang, "أيقونة تبويب المتصفح", "Active Tab Favicon")}
+            </span>
+          </div>
           <label className={`${ghostBtn} cursor-pointer`}>
-            {busy === "logo" ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع الشعار", "Upload Logo")}
+            {busy === "logo" ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع شعار المتجر", "Upload Logo")}
             <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" disabled={busy !== ""} onChange={(e) => void upload("logo", e)} />
+          </label>
+          <label className={`${ghostBtn} cursor-pointer`}>
+            {busy === "favicon" ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع أيقونة المتصفح (Favicon)", "Upload Favicon")}
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" disabled={busy !== ""} onChange={(e) => void upload("favicon", e)} />
           </label>
           <label className={`${ghostBtn} cursor-pointer`}>
             {busy === "banner" ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة الغلاف", "Upload Banner")}
             <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy !== ""} onChange={(e) => void upload("banner", e)} />
           </label>
         </div>
-        <p className="text-[11px] text-slate-500">{tr(lang, "الشعار: PNG/JPEG/WEBP/SVG حتى 2MB · الغلاف: PNG/JPEG/WEBP حتى 4MB (يفضل 1600×400)", "Logo: PNG/JPEG/WEBP/SVG up to 2 MB · Banner: PNG/JPEG/WEBP up to 4 MB (1600×400 recommended)")}</p>
+        <p className="text-[11px] text-slate-500">{tr(lang, "الشعار وFavicon: PNG/JPEG/WEBP/SVG حتى 2MB (يفضل PNG مربع 256×256 لظهور الشعار في معاينة رابط واتساب وتبويب المتصفح) · الغلاف: حتى 4MB", "Logo & Favicon: PNG/JPEG/WEBP/SVG up to 2 MB (256×256 square PNG recommended for WhatsApp link preview & browser tab) · Banner: up to 4 MB")}</p>
+        <WhatsAppBrandPreviewCard
+          lang={lang}
+          title={tr(lang, form.brand_name_ar, form.brand_name_en) || form.name || slug}
+          description={tr(lang, form.tagline_ar, form.tagline_en) || storefrontUrl}
+          shareUrl={buildStorePublicOrigin(slug, "store")}
+          logoUrl={logoUrl}
+          faviconUrl={faviconUrl}
+          whatsappPhone={form.whatsapp || form.phone}
+          accentColor={primary}
+        />
       </section>
 
       <section className={card}>
@@ -272,23 +301,74 @@ export const StoreBrandingStudio: React.FC<{
       </section>
 
       <section className={card}>
-        <p className="font-bold inline-flex items-center gap-1.5"><Palette className="w-3.5 h-3.5" />{tr(lang, "الألوان والسمة", "Theme & Colors")}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-bold inline-flex items-center gap-1.5">
+            <Palette className="w-3.5 h-3.5 spmp-identity-text" />
+            {tr(lang, "سمات الهوية اللونية المتعددة للمتجر", "Store Multi-Color Identity Themes")}
+          </p>
+          <span className="text-[11px] text-slate-500">
+            {tr(
+              lang,
+              "معاينة فورية على لوحة المتجر وواجهته وبوابة العملاء",
+              "Instant live preview across Store ERP, Storefront & Client Portal"
+            )}
+          </span>
+        </div>
+        <IdentityThemeSelector
+          lang={lang}
+          value={normalizeIdentityTheme(form.accent_theme, "emerald", form.primary_color)}
+          onChange={(t) => {
+            setForm((cur) => ({
+              ...cur,
+              accent_theme: t.id,
+              primary_color: t.primaryHex,
+              secondary_color: t.secondaryHex,
+            }));
+            onThemePreview?.(t.id, t.primaryHex, t.secondaryHex);
+          }}
+        />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           {(["primary_color", "secondary_color"] as const).map((field) => (
             <div key={field}>
-              <label className={label}>{field === "primary_color" ? tr(lang, "اللون الأساسي", "Primary color") : tr(lang, "اللون الثانوي", "Secondary color")}</label>
+              <label className={label}>
+                {field === "primary_color"
+                  ? tr(lang, "درجة اللون الأساسي المخصصة", "Custom Primary Hex")
+                  : tr(lang, "درجة اللون الثانوي المخصصة", "Custom Secondary Hex")}
+              </label>
               <div className="flex items-center gap-2">
-                <input type="color" aria-label={field} value={/^#[0-9a-f]{6}$/i.test(form[field]) ? form[field] : field === "primary_color" ? "#059669" : "#0f172a"} onChange={set(field)} className="h-9 w-11 rounded border border-slate-300 dark:border-[#214237] bg-transparent" />
-                <input type="text" dir="ltr" value={form[field]} onChange={set(field)} placeholder="#059669" className={`${input} font-mono`} />
+                <input
+                  type="color"
+                  aria-label={field}
+                  value={
+                    /^#[0-9a-f]{6}$/i.test(form[field])
+                      ? form[field]
+                      : field === "primary_color"
+                        ? "#059669"
+                        : "#0f172a"
+                  }
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setForm((cur) => {
+                      const nextPrimary = field === "primary_color" ? nextVal : cur.primary_color;
+                      const nextSecondary = field === "secondary_color" ? nextVal : cur.secondary_color;
+                      const resolved = normalizeIdentityTheme(cur.accent_theme, "emerald", nextPrimary);
+                      onThemePreview?.(resolved, nextPrimary, nextSecondary);
+                      return { ...cur, [field]: nextVal };
+                    });
+                  }}
+                  className="h-9 w-11 rounded border border-slate-300 dark:border-[#214237] bg-transparent cursor-pointer"
+                />
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={form[field]}
+                  onChange={set(field)}
+                  placeholder={field === "primary_color" ? "#059669" : "#0f172a"}
+                  className={`${input} font-mono`}
+                />
               </div>
             </div>
           ))}
-          <div>
-            <label className={label}>{tr(lang, "السمة", "Accent theme")}</label>
-            <select value={form.accent_theme} onChange={set("accent_theme")} className={input}>
-              {ACCENT_THEMES.map((t) => <option key={t.id} value={t.id}>{tr(lang, t.ar, t.en)}</option>)}
-            </select>
-          </div>
         </div>
       </section>
 
@@ -301,7 +381,7 @@ export const StoreBrandingStudio: React.FC<{
           {tr(lang, "الظهور في السوق العام", "List in the public marketplace")}
         </label>
         <div className="flex flex-wrap gap-2">
-          <a href={storefrontUrl} target="_blank" rel="noopener noreferrer" className={`${ghostBtn} text-emerald-800 dark:text-emerald-300`}>
+          <a href={storefrontUrl} target="_blank" rel="noopener noreferrer" className={`${ghostBtn} spmp-identity-text`}>
             <ExternalLink className="w-3.5 h-3.5" />{tr(lang, "فتح واجهة المتجر", "Open Storefront")}
           </a>
           <a href={portalUrl} target="_blank" rel="noopener noreferrer" className={ghostBtn}>
@@ -726,6 +806,11 @@ export const RichProfilePanel: React.FC<{
         <button type="submit" disabled={busy} className={primaryBtn}><Save className="w-3.5 h-3.5" />{busy ? tr(lang, "جارٍ الحفظ...", "Saving...") : tr(lang, "حفظ الملف الشخصي", "Save Profile")}</button>
       </form>
       <ChangePasswordForm lang={lang} getHeaders={getHeaders} onDone={(message) => notify("success", tr(lang, "تم تغيير كلمة المرور", "Password changed"), message)} />
+      <ActiveSessionsPanel
+        lang={lang}
+        getHeaders={getHeaders}
+        onNotify={(message) => notify("success", tr(lang, "إدارة الجلسات", "Session Management"), message)}
+      />
     </div>
   );
 };

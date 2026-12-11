@@ -1,13 +1,18 @@
 import type {
   AppNotification,
   AuditLogEntry,
+  BackupSnapshotMeta,
+  Coa6AccountNode,
   DispatchTripRecord,
   GovernanceItem,
   GrnRecord,
   JournalEntry,
+  OperationalApprovalRecord,
+  OperationalDraftRecord,
   OrderRecord,
   PartRecord,
   PaymentProofRecord,
+  PlatformStudioConfig,
   PurchaseOrderRecord,
   RfqRecord,
   SaasPlanDefinition,
@@ -17,7 +22,48 @@ import type {
   VendorRecord,
   WarehouseRecord,
   WarehouseStockBucket,
+  WorkshopClientAccount,
 } from "../types/spmp.ts";
+import { createStoreCoa6Nodes } from "../utils/coa6Engine.ts";
+import { buildDocumentQrCode } from "../utils/qrVerify.tsx";
+
+export const DEFAULT_PLATFORM_STUDIO_CONFIG: PlatformStudioConfig = {
+  platformBrandAr: "منصة قطع الغيار والمستودعات الموحدة (SPMP)",
+  platformBrandEn: "SPMP Unified Spare Parts Platform",
+  platformSubtitleAr: "تجارة الجملة والتجزئة · المستودعات والفروع · بوابات العملاء والمحاسبة",
+  platformSubtitleEn: "Wholesale & Retail Spare Parts · Warehouses & Branches · Client Portals & Accounting",
+  heroEyebrowAr: "منصة تجارة قطع الغيار والمولدات وإدارة المستودعات · SPMP Enterprise",
+  heroEyebrowEn: "SPMP Enterprise · Spare Parts, Generators & Multi-Warehouse ERP",
+  heroTitleAr: "المنصة المتكاملة لتجارة قطع الغيار وإدارة المستودعات وبوابات العملاء",
+  heroTitleEn: "Integrated Spare Parts Trading, Warehouse Control & Workshop Portals",
+  heroDescriptionAr:
+    "كتالوج أصناف متعدد الوحدات (حبة وطقم وكرتون جملة) مع مطابقة أرقام OEM وVIN وقدرات المولدات kVA، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية من 6 أجيال.",
+  heroDescriptionEn:
+    "Multi-unit spare parts catalog (piece, set, wholesale box) with OEM, VIN & generator kVA matching, multi-branch warehouses & POD dispatch, self-service workshop portals, and real-time 6-tier double-entry accounting.",
+  announcementEnabled: false,
+  announcementAr: "إصدار المؤسسات المحدّث: دعم العمل المحلي بدون إنترنت والمزامنة التلقائية وتطبيقات ويندوز وأندرويد.",
+  announcementEn: "Enterprise Release: Full offline IndexedDB vault, automatic batch sync, and Windows/Android apps.",
+  showQrVerifier: true,
+  showOemQuickSearch: true,
+  showActivePortals: true,
+  showInstantProvisioning: true,
+  showLiveKpis: true,
+  showOfficialApps: true,
+  kuraimiAccount: "3004819201",
+  ewalletMerchantId: "773673573",
+  supportPhone: "+967 773 673 5733",
+  supportWhatsapp: "9677736735733",
+  winExeVersion: "2.5.0",
+  androidApkVersion: "2.5.0",
+  defaultAccentTheme: "emerald",
+  adminAccentTheme: "amber",
+  defaultGlowIntensity: "balanced",
+  platformLogoUrl: "/api/v1/brand/platform/logo.svg",
+  platformFaviconUrl: "/api/v1/brand/platform/favicon.svg",
+  platformPreApprovalRequired: false,
+  allowInstantAutoActivation: true,
+  updatedAt: "2026-12-11 08:00",
+};
 
 export interface SpmpSeedState {
   stores: StoreRecord[];
@@ -38,10 +84,157 @@ export interface SpmpSeedState {
   governanceItems: GovernanceItem[];
   auditLogs: AuditLogEntry[];
   notifications: AppNotification[];
+  workshopClients: WorkshopClientAccount[];
+  coa6Nodes: Coa6AccountNode[];
+  backupSnapshots: BackupSnapshotMeta[];
+  platformConfig: PlatformStudioConfig;
+  operationalDrafts: OperationalDraftRecord[];
+  operationalApprovals: OperationalApprovalRecord[];
+}
+
+function buildSeedWorkshopClients(): WorkshopClientAccount[] {
+  return [
+    {
+      id: "wcl-san-01",
+      code: "CL-SAN-01",
+      storeSlug: "sanaa-auto-parts",
+      coaSubAccountCode: "112111",
+      nameAr: "مركز النخبة الهندسي لصيانة السيارات",
+      nameEn: "Elite Auto Engineering Workshop",
+      contactPerson: "م. أحمد عبدالكريم عواض",
+      phone: "+967 771 450 900",
+      email: "elite@workshop-ye.com",
+      cityAr: "صنعاء — شارع تعز",
+      cityEn: "Sana'a — Taiz St",
+      taxOrCrNumber: "CR-WRK-4412",
+      pinCode: "1234",
+      status: "active",
+      currency: "YER",
+      creditLimit: 1500000,
+      openingBalance: 120000,
+      repeatPartIds: ["pt-toy-pad", "pt-hyu-oil", "pt-den-inj"],
+      fleetAssets: [
+        {
+          id: "flt-1",
+          label: "Toyota Hilux 2021 Fleet",
+          vinOrSerial: "MROBA3CD800129451",
+          kvaOrEngine: "2.8L 1GD-FTV Diesel",
+        },
+        {
+          id: "flt-2",
+          label: "Land Cruiser Prado 2016",
+          vinOrSerial: "JTEBU3FJ50K112890",
+          kvaOrEngine: "3.0L 1KD-FTV D-4D",
+        },
+      ],
+      createdAt: "2026-11-15 09:00",
+    },
+    {
+      id: "wcl-san-02",
+      code: "CL-SAN-02",
+      storeSlug: "sanaa-auto-parts",
+      coaSubAccountCode: "112112",
+      nameAr: "شركة تهامة للنقل والأساطيل",
+      nameEn: "Tihama Fleet & Transport Co.",
+      contactPerson: "أ. منصور الحداد",
+      phone: "+967 777 880 310",
+      email: "fleet@tihama-transport.ye",
+      cityAr: "صنعاء — الحصبة",
+      cityEn: "Sana'a — Al-Hasaba",
+      taxOrCrNumber: "CR-TIH-8810",
+      pinCode: "1234",
+      status: "active",
+      currency: "YER",
+      creditLimit: 3000000,
+      openingBalance: 0,
+      repeatPartIds: ["pt-toy-pad", "pt-hyu-oil"],
+      fleetAssets: [
+        {
+          id: "flt-3",
+          label: "Hyundai Tucson Service Fleet",
+          vinOrSerial: "KMHJ3813BJU551920",
+          kvaOrEngine: "2.0L MPI",
+        },
+      ],
+      createdAt: "2026-11-28 11:30",
+    },
+    {
+      id: "wcl-gen-01",
+      code: "CL-GEN-01",
+      storeSlug: "yemen-power-gen",
+      coaSubAccountCode: "112111",
+      nameAr: "مستشفى السلام التخصصي — قسم الطاقة",
+      nameEn: "Al-Salam Hospital — Power Facilities",
+      contactPerson: "م. خالد المقطري",
+      phone: "+967 773 220 440",
+      email: "power@alsalam-hosp.ye",
+      cityAr: "صنعاء",
+      cityEn: "Sana'a",
+      taxOrCrNumber: "CR-HOSP-2091",
+      pinCode: "1234",
+      status: "active",
+      currency: "USD",
+      creditLimit: 12000,
+      openingBalance: 450,
+      repeatPartIds: ["pt-per-sep", "pt-cat-alt", "pt-cum-trb"],
+      fleetAssets: [
+        {
+          id: "flt-4",
+          label: "Perkins 150 kVA Standby Genset",
+          vinOrSerial: "PRK1106DE662910",
+          kvaOrEngine: "150 kVA — 1106D-E66TAG",
+        },
+        {
+          id: "flt-5",
+          label: "Caterpillar C9 Prime 300 kVA",
+          vinOrSerial: "CAT00C9EC9Y01422",
+          kvaOrEngine: "300 kVA — C9",
+        },
+      ],
+      createdAt: "2026-10-20 10:00",
+    },
+    {
+      id: "wcl-trk-01",
+      code: "CL-TRK-01",
+      storeSlug: "aden-heavy-trucks",
+      coaSubAccountCode: "112111",
+      nameAr: "مؤسسة الساحل للمقاولات والموانئ",
+      nameEn: "Al-Sahel Port & Marine Contracting",
+      contactPerson: "م. سالم باعباد",
+      phone: "+967 735 900 112",
+      email: "ops@alsahel-marine.ye",
+      cityAr: "عدن — المعلا",
+      cityEn: "Aden — Ma'alla",
+      taxOrCrNumber: "CR-ADN-7731",
+      pinCode: "1234",
+      status: "active",
+      currency: "SAR",
+      creditLimit: 45000,
+      openingBalance: 1800,
+      repeatPartIds: ["pt-stm-avr", "pt-vol-gear"],
+      fleetAssets: [
+        {
+          id: "flt-6",
+          label: "Volvo FH13 440 Heavy Tractor",
+          vinOrSerial: "YV2AS02A5EB678910",
+          kvaOrEngine: "D13A 440HP I-Shift",
+        },
+      ],
+      createdAt: "2026-11-04 08:45",
+    },
+  ];
 }
 
 export function createInitialSpmpState(): SpmpSeedState {
-  return {
+  const rawState: Omit<
+    SpmpSeedState,
+    | "workshopClients"
+    | "coa6Nodes"
+    | "backupSnapshots"
+    | "platformConfig"
+    | "operationalDrafts"
+    | "operationalApprovals"
+  > = {
     stores: [
       {
         id: "01ca59bd-772a-460e-8762-3772dcfee1f1",
@@ -55,6 +248,9 @@ export function createInitialSpmpState(): SpmpSeedState {
         cityEn: "Sana'a",
         phone: "+967 1 445 890",
         whatsapp: "+967 777 120 340",
+        primaryColor: "#059669",
+        secondaryColor: "#0a1914",
+        accentTheme: "emerald",
         defaultCurrency: "YER",
         planTier: "pro",
         billingCycle: "monthly",
@@ -76,6 +272,9 @@ export function createInitialSpmpState(): SpmpSeedState {
         cityEn: "Sana'a & Aden",
         phone: "+967 2 389 110",
         whatsapp: "+967 771 800 950",
+        primaryColor: "#2563eb",
+        secondaryColor: "#0b1220",
+        accentTheme: "cobalt",
         defaultCurrency: "USD",
         planTier: "enterprise",
         billingCycle: "yearly",
@@ -97,6 +296,9 @@ export function createInitialSpmpState(): SpmpSeedState {
         cityEn: "Aden",
         phone: "+967 2 241 600",
         whatsapp: "+967 733 500 220",
+        primaryColor: "#d97706",
+        secondaryColor: "#0f172a",
+        accentTheme: "amber",
         defaultCurrency: "SAR",
         planTier: "pro",
         billingCycle: "quarterly",
@@ -1814,10 +2016,221 @@ export function createInitialSpmpState(): SpmpSeedState {
         titleEn: "New Marine Genset 250 kVA RFQ",
         detailAr: "مؤسسة الساحل تطلب حساس ضغط زيت Cummins برقم 4921517.",
         detailEn: "Al-Sahel Contracting requested Cummins oil pressure sensor 4921517.",
-        category: "rfq",
+        category: "rfq" as const,
         isRead: false,
         createdAt: "2026-12-09 12:10",
       },
     ],
   };
+
+  const workshopClients = buildSeedWorkshopClients();
+
+  const storeColors: Record<string, { primary: string; secondary: string }> = {
+    "sanaa-auto-parts": { primary: "#059669", secondary: "#0f172a" },
+    "yemen-power-gen": { primary: "#0284c7", secondary: "#0b1220" },
+    "aden-heavy-trucks": { primary: "#b45309", secondary: "#1c1917" },
+  };
+
+  const enrichedStores: StoreRecord[] = rawState.stores.map((st, idx) => ({
+    ...st,
+    logoUrl:
+      st.logoUrl && st.logoUrl !== "/static/logo.png"
+        ? st.logoUrl
+        : `/api/v1/brand/stores/${st.slug}/logo.svg`,
+    faviconUrl:
+      st.faviconUrl || `/api/v1/brand/stores/${st.slug}/favicon.svg`,
+    primaryColor: st.primaryColor || storeColors[st.slug]?.primary || "#059669",
+    secondaryColor: st.secondaryColor || storeColors[st.slug]?.secondary || "#0f172a",
+    taxOrCrNumber: st.taxOrCrNumber || `CR-${st.slug.slice(0, 3).toUpperCase()}-2026-0${idx + 1}9`,
+    addressAr: st.addressAr || `${st.cityAr} — الشارع التجاري الرئيسي`,
+    addressEn: st.addressEn || `${st.cityEn} — Main Commercial District`,
+    invoiceFooterAr:
+      st.invoiceFooterAr ||
+      `شكراً لتعاملكم مع ${st.nameAr} — جميع القطع خاضعة لشروط الضمان ومطابقة رقم OEM`,
+    invoiceFooterEn:
+      st.invoiceFooterEn ||
+      `Thank you for trading with ${st.nameEn} — Subject to OEM fitment & warranty terms`,
+    fiscalLockDate: "2026-10-31",
+    preApprovalRequired: false,
+    publicQrVerifyEnabled: true,
+    portalWelcomeAr: `مرحباً بكم في البوابة الإلكترونية الرسمية لعملاء ${st.nameAr} — استعراض الأسعار المعتمدة، طلبات الجملة والورش، وكشوف الحساب.`,
+    portalWelcomeEn: `Welcome to ${st.nameEn} B2B Workshop Portal — Published price list, multi-unit ordering, and live account statements.`,
+    portalPriceListDate: "2026-12-11",
+    portalPriceListNoteAr: "الأسعار المنشورة محدثة وتشمل خيارات البيع بالحبة والطقم والكرتون.",
+    portalPriceListNoteEn: "Published prices are active across piece, set, and box packaging.",
+    settlementAccountsText:
+      "بنك الكريمي: 102948511 | محفظة جوالي: 777120340 | ون كاش: 777120340",
+    licenseSignature: `Ed25519-SPMP-${st.slug.slice(0, 4).toUpperCase()}-ACTIVE`,
+  }));
+
+  const enrichedParts: PartRecord[] = rawState.parts.map((pt) => {
+    const packFactor = Math.max(2, pt.packSize || 4);
+    const wholesalePrice =
+      pt.wholesalePrice ?? Math.round(pt.unitPrice * 0.92 * 100) / 100;
+    const boxPrice = Math.round(wholesalePrice * packFactor * 0.96 * 100) / 100;
+    const isSetBase = pt.unitLabelEn === "set" || pt.unitLabelEn === "kit";
+    return {
+      ...pt,
+      wholesalePrice,
+      minReorderQty: pt.minReorderQty ?? 6,
+      maxStockQty: pt.maxStockQty ?? 80,
+      portalPublishStatus: pt.portalPublishStatus ?? (pt.isPublished ? "published" : "hidden"),
+      unitOptions: pt.unitOptions ?? [
+        {
+          code: isSetBase ? "set" : "piece",
+          labelAr: isSetBase ? "طقم (Set)" : "حبة / قطعة (Piece)",
+          labelEn: isSetBase ? "Set" : "Piece",
+          factor: 1,
+          barcode: `${pt.sku}-U1`,
+          unitPrice: pt.unitPrice,
+        },
+        {
+          code: "box",
+          labelAr: `كرتون / عبوة (${packFactor}×)`,
+          labelEn: `Box / Pack (${packFactor}x)`,
+          factor: packFactor,
+          barcode: `${pt.sku}-BX${packFactor}`,
+          unitPrice: boxPrice,
+        },
+      ],
+    };
+  });
+
+  const enrichedOrders: OrderRecord[] = rawState.orders.map((ord) => ({
+    ...ord,
+    qrVerifyCode: ord.qrVerifyCode || buildDocumentQrCode("INV", ord.storeSlug, ord.orderNumber),
+  }));
+
+  const enrichedRfqs: RfqRecord[] = rawState.rfqs.map((rfq) => ({
+    ...rfq,
+    qrVerifyCode: rfq.qrVerifyCode || buildDocumentQrCode("QTE", rfq.storeSlug, rfq.rfqNumber),
+  }));
+
+  const enrichedProofs: PaymentProofRecord[] = rawState.paymentProofs.map((pp) => ({
+    ...pp,
+    qrVerifyCode: pp.qrVerifyCode || buildDocumentQrCode("RCP", pp.storeSlug, pp.referenceCode),
+  }));
+
+  const coa6Nodes: Coa6AccountNode[] = enrichedStores.flatMap((st) =>
+    createStoreCoa6Nodes(st.slug, workshopClients, rawState.vendors)
+  );
+
+  const operationalDrafts: OperationalDraftRecord[] = [
+    {
+      id: "drf-san-grn-01",
+      code: "DRF-2026-101",
+      scope: "store",
+      storeSlug: "sanaa-auto-parts",
+      module: "procurement",
+      formKey: "direct_grn_sanaa-auto-parts",
+      titleAr: "مسودة قيد استلام بضاعة (GRN): طقم كلتش هايلكس ديزل أصلي",
+      titleEn: "Draft GRN Ledger Receipt: Toyota Hilux Genuine Clutch Kit",
+      summary: "Inventory DR / Vendor AP CR · 15 pcs × 54,000 YER · WH-SAN-01",
+      author: "owner@sanaa-auto-parts.ye",
+      formData: {
+        grnQty: 15,
+        grnUnitCost: "54000",
+        grnInvoiceRef: "INV-TOY-2026-884",
+      },
+      updatedAt: "2026-12-11 07:30",
+    },
+    {
+      id: "drf-san-po-02",
+      code: "DRF-2026-102",
+      scope: "store",
+      storeSlug: "sanaa-auto-parts",
+      module: "procurement",
+      formKey: "po_create_sanaa-auto-parts",
+      titleAr: "مسودة أمر شراء استيراد فلاتر وبخاخات دينسو",
+      titleEn: "Draft PO: Denso Filters & Common-Rail Injectors",
+      summary: "40 units · Est. 1,420,000 YER · Al-Mahrah Gulf Trading",
+      author: "purchasing@sanaa-auto-parts.ye",
+      formData: {
+        orderedQty: 40,
+        notes: "توريد دفعة الربع الأول مع شهادة منشأ OEM",
+      },
+      updatedAt: "2026-12-11 07:45",
+    },
+    {
+      id: "drf-san-trf-03",
+      code: "DRF-2026-103",
+      scope: "store",
+      storeSlug: "sanaa-auto-parts",
+      module: "treasury_gl",
+      formKey: "treasury_transfer_sanaa-auto-parts",
+      titleAr: "مسودة سند تحويل خزينة داخلي (الكريمي -> الصندوق الرئيسي)",
+      titleEn: "Draft Treasury GL Transfer Voucher (Kuraimi -> Main Cashbox)",
+      summary: "GL 111101 DR / GL 111201 CR · 850,000 YER",
+      author: "accountant@sanaa-auto-parts.ye",
+      formData: {
+        fromMethod: "kuraimi",
+        toMethod: "cash",
+        transferAmount: "850000",
+        transferRef: "TRF-KUR-2026-19",
+      },
+      updatedAt: "2026-12-11 07:50",
+    },
+  ];
+
+  const operationalApprovals: OperationalApprovalRecord[] = [
+    {
+      id: "apr-san-01",
+      code: "APR-SAN-301",
+      scope: "store",
+      storeSlug: "sanaa-auto-parts",
+      module: "warehouse",
+      titleAr: "اعتماد تسوية فرق جرد فعلي (+4 أطقم فحمات هايلكس)",
+      titleEn: "Approve Physical Cycle-Count Variance (+4 Brake Pad Sets)",
+      impactSummary: "WH-SAN-01 · SKU: TOY-04465-0K350 · Delta: +4 pcs",
+      requestedBy: "warehouse@sanaa-auto-parts.ye",
+      status: "pending_approval",
+      stage: 2,
+      actionType: "stock_adjustment",
+      actionPayload: {
+        storeSlug: "sanaa-auto-parts",
+        warehouseId: "wh-san-1",
+        partId: "pt-toy-pad",
+        deltaOnHand: 4,
+        reason: "تسوية جرد فعلي معتمد للرف A-01-R2",
+      },
+      createdAt: "2026-12-11 07:20",
+      updatedAt: "2026-12-11 07:20",
+    },
+    {
+      id: "apr-san-02",
+      code: "APR-SAN-302",
+      scope: "store",
+      storeSlug: "sanaa-auto-parts",
+      module: "clients",
+      titleAr: "اعتماد رفع السقف الائتماني لمركز النخبة الهندسي إلى 2,500,000 ريال",
+      titleEn: "Approve Credit Limit Increase for Elite Auto Workshop to 2.5M YER",
+      impactSummary: "Client: CL-SAN-01 (COA 112111) · 1,500,000 → 2,500,000 YER",
+      requestedBy: "sales@sanaa-auto-parts.ye",
+      status: "pending_approval",
+      stage: 2,
+      actionType: "update_client_credit",
+      actionPayload: {
+        clientId: "wcl-san-01",
+        creditLimit: 2500000,
+      },
+      createdAt: "2026-12-11 07:25",
+      updatedAt: "2026-12-11 07:25",
+    },
+  ];
+
+  return {
+    ...rawState,
+    stores: enrichedStores,
+    parts: enrichedParts,
+    orders: enrichedOrders,
+    rfqs: enrichedRfqs,
+    paymentProofs: enrichedProofs,
+    workshopClients,
+    coa6Nodes,
+    backupSnapshots: [],
+    platformConfig: { ...DEFAULT_PLATFORM_STUDIO_CONFIG },
+    operationalDrafts,
+    operationalApprovals,
+  };
 }
+

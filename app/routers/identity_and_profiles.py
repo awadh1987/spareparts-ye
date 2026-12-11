@@ -473,10 +473,21 @@ async def login(payload: LoginIn, request: Request) -> dict[str, Any]:
         )
         await db.execute(
             text("""
-                INSERT INTO platform_user_sessions(session_id, user_id, token_hash, expires_at)
-                VALUES (:sid, :uid, :th, NOW() + INTERVAL '7 days')
+                INSERT INTO platform_user_sessions(session_id, user_id, token_hash, expires_at,
+                                                   user_agent, ip_address, last_seen_at)
+                VALUES (:sid, :uid, :th, NOW() + INTERVAL '7 days', :ua, :ip, NOW())
             """),
-            {"sid": str(uuid.uuid4()), "uid": user["user_id"], "th": token_hash},
+            {
+                "sid": str(uuid.uuid4()),
+                "uid": user["user_id"],
+                "th": token_hash,
+                "ua": (request.headers.get("user-agent") or "")[:500] or None,
+                "ip": (
+                    (request.headers.get("x-forwarded-for") or (request.client.host if request.client else ""))
+                    .split(",")[0].strip()[:64]
+                    or None
+                ),
+            },
         )
 
         memberships = (
