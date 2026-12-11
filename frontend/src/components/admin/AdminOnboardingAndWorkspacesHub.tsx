@@ -16,6 +16,7 @@ import { useSpmp } from "../../context/SpmpContext.tsx";
 import type { AccentThemeId, Currency, Language, PartVertical, PlanTierId } from "../../types/spmp.ts";
 import { formatMoney, tr } from "../../utils/formatters.ts";
 import { IdentityThemeSelector, getIdentityThemeMeta } from "../../utils/identityThemes.ts";
+import { ANDROID_APK, downloadAndroidApk, formatApkSize } from "../../utils/localDbSyncEngine.ts";
 
 interface AdminOnboardingAndWorkspacesHubProps {
   lang: Language;
@@ -58,6 +59,11 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
   const cfg = state.platformConfig;
 
   const handleDownloadInstallerManifest = (platform: "windows_exe" | "android_apk") => {
+    if (platform === "android_apk") {
+      downloadAndroidApk();
+      showToast("بدأ تنزيل تطبيق أندرويد الميداني (.apk)", "Android Field app (.apk) download started");
+      return;
+    }
     const isWin = platform === "windows_exe";
     const version = isWin ? cfg.winExeVersion || "2.4.0" : cfg.androidApkVersion || "2.4.0";
     const manifest = {
@@ -478,7 +484,7 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
                   </span>
                 </h3>
                 <span className="font-mono text-[11px] spmp-identity-text">
-                  v{cfg.androidApkVersion || "2.4.0"} · arm64
+                  v{cfg.androidApkVersion || "2.4.0"} · {ANDROID_APK.signing} build · {formatApkSize()}
                 </span>
               </div>
               <p className="text-slate-500 dark:text-slate-400">
@@ -489,7 +495,7 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
                 )}
               </p>
               <p className="font-mono text-[11px] text-slate-500 break-all" dir="ltr">
-                SHA-256: 4a72e9c0d1b83f65a20e7419b3c6d8e2...
+                SHA-256: {ANDROID_APK.sha256}
               </p>
             </div>
             <div className="flex justify-end">

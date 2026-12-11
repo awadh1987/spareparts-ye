@@ -1,0 +1,9 @@
+{
+  "appId": "online.sparepartsye.app",
+  "appName": "SPMP Spare Parts",
+  "webDir": "dist",
+  "server": {
+    "url": "https://spareparts-ye.online",
+    "cleartext": false
+  }
+}

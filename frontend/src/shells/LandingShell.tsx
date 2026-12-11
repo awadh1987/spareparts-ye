@@ -35,7 +35,12 @@ import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
 import { useSpmp, type InstantProvisionResult } from "../context/SpmpContext.tsx";
 import type { Currency, PaymentMethod, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
-import { downloadNativePackageBundle } from "../utils/localDbSyncEngine.ts";
+import {
+  ANDROID_APK,
+  downloadAndroidApk,
+  downloadNativePackageBundle,
+  formatApkSize,
+} from "../utils/localDbSyncEngine.ts";
 import {
   QrMatrixSvg,
   verifyDocumentInState,
@@ -1656,17 +1661,20 @@ export const LandingShell: React.FC = () => {
                       )}
                     </p>
                     <p className="text-[11px] font-mono text-slate-500 mt-1">
-                      {cfg.androidApkVersion} · SPMP-Mobile-spareparts-ye.apk
+                      {cfg.androidApkVersion} · {ANDROID_APK.filename} · {formatApkSize()}
+                    </p>
+                    <p className="text-[10px] font-mono text-slate-500 mt-0.5 break-all" dir="ltr">
+                      SHA-256: {ANDROID_APK.sha256}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    downloadNativePackageBundle("android_apk");
+                    downloadAndroidApk();
                     showToast(
-                      "تم تنزيل حزمة ومواصفات تطبيق أندرويد الميداني (.apk)",
-                      "Downloaded Android Field (.apk) architecture bundle"
+                      "بدأ تنزيل تطبيق أندرويد الميداني (.apk)",
+                      "Android Field app (.apk) download started"
                     );
                   }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"

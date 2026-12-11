@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SPMP Spare Parts</string>
+    <string name="title_activity_main">SPMP Spare Parts</string>
+    <string name="package_name">online.sparepartsye.app</string>
+    <string name="custom_url_scheme">online.sparepartsye.app</string>
+</resources>
