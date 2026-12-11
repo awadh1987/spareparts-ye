@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { getAuthToken, subscribeAuthToken } from "../utils/authSession.ts";
 import { createInitialSpmpState, type SpmpSeedState } from "../data/mockSpmpData.ts";
 import { loadLiveState } from "../api/liveState.ts";
 import { persistLiveAction } from "../api/liveState.ts";
@@ -411,11 +412,23 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const [workspaceLocked, setWorkspaceLocked] = useState<boolean>(
-    initialRoute.shell === "workspace" && !sessionStorage.getItem("spmp_api_key")
+    initialRoute.shell === "workspace" && !getAuthToken()
   );
   const [activeStaffRole, setActiveStaffRole] = useState<StaffRoleId>("store_admin");
   const [adminLocked, setAdminLocked] = useState<boolean>(
-    initialRoute.shell === "admin" && !sessionStorage.getItem("spmp_api_key")
+    initialRoute.shell === "admin" && !getAuthToken()
+  );
+
+  // Re-lock both shells when the auth token is cleared (logout here or in another tab).
+  useEffect(
+    () =>
+      subscribeAuthToken(() => {
+        if (!getAuthToken()) {
+          setWorkspaceLocked(true);
+          setAdminLocked(true);
+        }
+      }),
+    []
   );
 
   const [cart, setCart] = useState<CartItem[]>([
@@ -507,8 +520,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveStoreSlugState(storeSlug);
     }
     setActiveShell(shell);
-    if (shell === "workspace" && !sessionStorage.getItem("spmp_api_key")) setWorkspaceLocked(true);
-    if (shell === "admin" && !sessionStorage.getItem("spmp_api_key")) setAdminLocked(true);
+    if (shell === "workspace" && !getAuthToken()) setWorkspaceLocked(true);
+    if (shell === "admin" && !getAuthToken()) setAdminLocked(true);
     const targetHash = buildHashForRoute(shell, targetSlug);
     if (window.location.hash.startsWith("#/")) {
       if (window.location.hash !== targetHash) window.history.pushState(null, "", targetHash);

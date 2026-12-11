@@ -13,10 +13,11 @@ import type {
   WarehouseRecord,
   WarehouseStockBucket,
 } from "../types/spmp.ts";
+import { getAuthToken } from "../utils/authSession.ts";
 import { createInitialSpmpState, type SpmpSeedState } from "../data/mockSpmpData.ts";
 
 type Row = Record<string, unknown>;
-const token = () => sessionStorage.getItem("spmp_api_key") || sessionStorage.getItem("spye_api_key") || "";
+const token = () => getAuthToken();
 const num = (value: unknown, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const str = (value: unknown, fallback = "") => typeof value === "string" ? value : fallback;
 const list = (value: unknown): Row[] => Array.isArray(value) ? value.filter((row): row is Row => !!row && typeof row === "object") : [];
