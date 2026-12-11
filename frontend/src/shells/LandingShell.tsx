@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { StoreLogo } from "../components/BrandImages.tsx";
 import {
   ArrowLeft,
   ArrowRight,
@@ -462,9 +463,12 @@ export const LandingShell: React.FC = () => {
               >
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
-                      {tr(lang, st.nameAr, st.nameEn)}
-                    </h3>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <StoreLogo name={tr(lang, st.nameAr, st.nameEn)} imageUrl={st.logoUrl} className="w-10 h-10" />
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50 truncate">
+                        {tr(lang, st.nameAr, st.nameEn)}
+                      </h3>
+                    </div>
                     <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
                       {st.planTier}
                     </span>

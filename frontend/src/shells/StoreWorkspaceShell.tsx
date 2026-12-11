@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { evaluateActionLock } from "../components/workspace/RbacLockBadge.tsx";
 import type { StorePermission, StoreWorkspaceContext } from "../types/spmp.ts";
 import { useCallback } from "react";
+import { StoreLogo, UserAvatar } from "../components/BrandImages.tsx";
 import {
   ArrowLeftRight,
   Bell,
@@ -145,6 +146,7 @@ export const StoreWorkspaceShell: React.FC = () => {
     city: "",
     phone: "",
     whatsapp: "",
+    logo_url: "",
     support_email: "",
     working_hours: "",
     tax_or_cr_number: "",
@@ -153,6 +155,8 @@ export const StoreWorkspaceShell: React.FC = () => {
   });
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
+  const [logoUploadBusy, setLogoUploadBusy] = useState(false);
 
   const getBearerHeaders = (): Record<string, string> => {
     const token =
@@ -195,6 +199,10 @@ export const StoreWorkspaceShell: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (getBearerHeaders().Authorization) void loadWorkspaceAccount();
+  }, []);
+
   const loadWorkspaceStoreProfile = async () => {
     const profileSlug = activeStore?.slug || "sanaa-auto-parts";
     try {
@@ -210,6 +218,7 @@ export const StoreWorkspaceShell: React.FC = () => {
         city: String(data.city || ""),
         phone: String(data.phone || ""),
         whatsapp: String(data.whatsapp || ""),
+        logo_url: String(data.logo_url || ""),
         support_email: String(data.support_email || ""),
         working_hours: String(data.working_hours || ""),
         tax_or_cr_number: String(data.tax_or_cr_number || ""),
@@ -218,6 +227,54 @@ export const StoreWorkspaceShell: React.FC = () => {
       });
     } catch {
       setPanelError(tr(lang, "خطأ في الاتصال بالخادم.", "Could not connect to the server."));
+    }
+  };
+
+  const handleWorkspaceAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setAvatarUploadBusy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/v1/users/me/avatar", {
+        method: "POST",
+        headers: getBearerHeaders(),
+        body,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر رفع الصورة.", "Avatar upload failed."));
+      setMeData((current) => current ? { ...current, avatar_url: data.avatar_url } : current);
+    } catch (error) {
+      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر رفع الصورة الشخصية", "Avatar upload failed"), message: error instanceof Error ? error.message : undefined });
+    } finally {
+      setAvatarUploadBusy(false);
+    }
+  };
+
+  const handleWorkspaceLogoUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setLogoUploadBusy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/v1/stores/${encodeURIComponent(profileStoreSlug)}/logo`, {
+        method: "POST",
+        headers: getBearerHeaders(),
+        body,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : tr(lang, "تعذر رفع الشعار.", "Logo upload failed."));
+      const logoUrl = String(data.logo_url || "");
+      setStoreProfile((current) => ({ ...current, logo_url: logoUrl }));
+      updateStoreBranding(profileStoreSlug, { logoUrl });
+    } catch (error) {
+      setSwProcModal({ open: true, status: "error", title: tr(lang, "تعذر رفع شعار المتجر", "Store logo upload failed"), message: error instanceof Error ? error.message : undefined });
+    } finally {
+      setLogoUploadBusy(false);
     }
   };
 
@@ -970,6 +1027,11 @@ export const StoreWorkspaceShell: React.FC = () => {
         {/* Strict Dashboard Top Bar Contract: Breadcrumb on start, max 2 actions on end */}
         <header className="no-print border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-6 py-3.5 flex items-center justify-between gap-6">
           <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+            <StoreLogo
+              name={tr(lang, activeStore.nameAr, activeStore.nameEn)}
+              imageUrl={activeStore.logoUrl}
+              className="w-9 h-9"
+            />
             <span className="text-slate-500 dark:text-slate-400 truncate">
               {tr(lang, activeStore.nameAr, activeStore.nameEn)}
             </span>
@@ -980,6 +1042,20 @@ export const StoreWorkspaceShell: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {meData && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPanelTab("user_profile");
+                  openProfilesPanel();
+                }}
+                className="inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-semibold max-w-48"
+                title={String(meData.full_name || meData.email || "")}
+              >
+                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7" />
+                <span className="truncate">{String(meData.full_name || meData.email || "")}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={openProfilesPanel}
@@ -2470,6 +2546,14 @@ export const StoreWorkspaceShell: React.FC = () => {
                 <form onSubmit={handleSaveWorkspaceUserProfile} className="space-y-3 text-xs rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 bg-slate-50 dark:bg-[#0d211b]">
                   <p className="font-bold">{tr(lang, "ملفي الشخصي", "My Profile")}</p>
                   {meData ? <>
+                    <div className="flex items-center gap-3">
+                      <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
+                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
+                        {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
+                        <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleWorkspaceAvatarUpload(event)} />
+                      </label>
+                      <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
+                    </div>
                     <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder={tr(lang, "الاسم الكامل", "Full Name")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
                     <div className="grid grid-cols-2 gap-2">
                       <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder={tr(lang, "الهاتف", "Phone")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
@@ -2524,6 +2608,14 @@ export const StoreWorkspaceShell: React.FC = () => {
                 <div className="space-y-4">
                   <form onSubmit={handleSaveWorkspaceStoreProfile} className="space-y-2.5 text-xs rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 bg-slate-50 dark:bg-[#0d211b]">
                     <p className="font-bold">{tr(lang, "ملف المتجر والنطاق", "Store Profile & Domain")} · <span className="font-mono">{profileStoreSlug}</span></p>
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-[#1c382f] bg-white/70 dark:bg-[#091813] p-3">
+                      <StoreLogo name={String(storeProfile.brand_name_en || activeStore.nameEn)} imageUrl={storeProfile.logo_url || activeStore.logoUrl} className="w-12 h-12" />
+                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
+                        {logoUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع شعار المتجر", "Upload Store Logo")}
+                        <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" disabled={logoUploadBusy} onChange={(event) => void handleWorkspaceLogoUpload(event)} />
+                      </label>
+                      <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP, SVG · 2 MB</span>
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       <input type="text" value={storeProfile.brand_name_ar} onChange={(e) => setStoreProfile({ ...storeProfile, brand_name_ar: e.target.value })} placeholder={tr(lang, "اسم العلامة بالعربية", "Brand Name (AR)")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
                       <input type="text" value={storeProfile.brand_name_en} onChange={(e) => setStoreProfile({ ...storeProfile, brand_name_en: e.target.value })} placeholder={tr(lang, "اسم العلامة بالإنجليزية", "Brand Name (EN)")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />

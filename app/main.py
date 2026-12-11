@@ -875,7 +875,14 @@ from app.routers import (  # noqa: E402
     stock_and_fitment,
 )
 
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+APP_STATIC_DIR = Path(__file__).resolve().parent / "static"
+UPLOADS_DIR = APP_STATIC_DIR / "uploads"
+UPLOADS_DIR.mkdir(mode=0o750, parents=True, exist_ok=True)
+for _upload_category in ("logos", "avatars"):
+    (UPLOADS_DIR / _upload_category).mkdir(mode=0o750, parents=True, exist_ok=True)
+
+app.mount("/static", StaticFiles(directory=str(APP_STATIC_DIR)), name="static")
+app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="profile-uploads")
 
 for _logo_name, _media_type in [
     ("logo.svg", "image/svg+xml"),

@@ -3,17 +3,36 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
+import re
 import secrets
-from typing import Annotated, Any
 import uuid
+import warnings
+from io import BytesIO
+from pathlib import Path
+from typing import Annotated, Any
 from uuid import UUID
+from xml.etree import ElementTree as ET
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile, status
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 router = APIRouter(tags=["identity-and-profiles"])
+
+MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_PROFILE_IMAGE_PIXELS = 25_000_000
+UPLOADS_DIR = Path(__file__).resolve().parents[1] / "static" / "uploads"
+LOGOS_DIR = UPLOADS_DIR / "logos"
+AVATARS_DIR = UPLOADS_DIR / "avatars"
+_IMAGE_SIGNATURES = {
+    b"\x89PNG\r\n\x1a\n": ("png", "image/png", "PNG"),
+    b"\xff\xd8\xff": ("jpg", "image/jpeg", "JPEG"),
+}
+_SVG_NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", _SVG_NS)
 
 PBKDF2_ITERATIONS = 120_000
 
@@ -37,6 +56,111 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
         return hmac.compare_digest(dk.hex(), expected_hex)
     except Exception:
         return False
+
+
+async def _read_profile_image(file: UploadFile, *, allow_svg: bool) -> tuple[bytes, str, str]:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(min(64 * 1024, MAX_PROFILE_IMAGE_BYTES + 1 - total))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_PROFILE_IMAGE_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Image must be 2 MB or smaller")
+        chunks.append(chunk)
+    content = b"".join(chunks)
+    if not content:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Image file is empty")
+
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        ext, mime, expected_format = "png", "image/png", "PNG"
+    elif content.startswith(b"\xff\xd8\xff"):
+        ext, mime, expected_format = "jpg", "image/jpeg", "JPEG"
+    elif len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        ext, mime, expected_format = "webp", "image/webp", "WEBP"
+    elif allow_svg and _looks_like_svg(content):
+        return _sanitize_svg(content), "svg", "image/svg+xml"
+    else:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Upload a PNG, JPEG, WEBP" + (", or SVG logo" if allow_svg else "") )
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(content)) as image:
+                if image.format != expected_format:
+                    raise ValueError("Image signature and format do not match")
+                if image.width * image.height > MAX_PROFILE_IMAGE_PIXELS:
+                    raise ValueError("Image dimensions are too large")
+                image.verify()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Image file is invalid or unsupported") from exc
+    return content, ext, mime
+
+
+def _looks_like_svg(content: bytes) -> bool:
+    if re.search(rb"<!\s*(DOCTYPE|ENTITY)", content, flags=re.IGNORECASE):
+        return False
+    start = content.lstrip(b"\xef\xbb\xbf\x00\t\r\n ")[:512].lower()
+    return b"<svg" in start
+
+
+def _sanitize_svg(content: bytes) -> bytes:
+    safe_tags = {
+        "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+        "defs", "linearGradient", "radialGradient", "stop", "clipPath", "mask", "title", "desc",
+    }
+    safe_attrs = {
+        "viewBox", "width", "height", "x", "y", "cx", "cy", "r", "rx", "ry", "x1", "x2",
+        "y1", "y2", "points", "d", "fill", "fill-opacity", "fill-rule", "stroke",
+        "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity", "transform", "id",
+        "offset", "stop-color", "stop-opacity", "gradientUnits", "gradientTransform", "clip-path", "mask",
+    }
+    try:
+        source_root = ET.fromstring(content)
+    except ET.ParseError as exc:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "SVG file is invalid") from exc
+
+    def local_name(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    if local_name(source_root.tag).lower() != "svg":
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "SVG root element is required")
+    root = ET.Element(f"{{{_SVG_NS}}}svg")
+    node_count = 0
+
+    def copy_safe(source: ET.Element, target: ET.Element) -> None:
+        nonlocal node_count
+        node_count += 1
+        if node_count > 10000:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "SVG contains too many elements")
+        for key, value in source.attrib.items():
+            attr = local_name(key)
+            if attr not in safe_attrs or re.search(r"url\s*\(|javascript:|https?:|data:", value, re.IGNORECASE):
+                continue
+            target.set(attr, value)
+        if local_name(source.tag) in {"title", "desc"} and source.text:
+            target.text = source.text[:500]
+        for child in list(source):
+            tag = local_name(child.tag)
+            if tag not in safe_tags or tag == "svg":
+                continue
+            safe_child = ET.SubElement(target, f"{{{_SVG_NS}}}{tag}")
+            copy_safe(child, safe_child)
+
+    copy_safe(source_root, root)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _save_profile_image(directory: Path, content: bytes, extension: str, category: str) -> str:
+    directory.mkdir(mode=0o750, parents=True, exist_ok=True)
+    filename = f"{uuid.uuid4().hex}.{extension}"
+    path = directory / filename
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    descriptor = os.open(path, flags, 0o640)
+    with os.fdopen(descriptor, "wb") as target:
+        target.write(content)
+    return f"/uploads/{category}/{filename}"
 
 
 def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -255,6 +379,83 @@ async def get_me(
         for m in memberships
     ]
     return out
+
+
+@router.post("/api/v1/users/me/avatar")
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(_current_user_row),
+    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
+) -> dict[str, str]:
+    content, extension, _ = await _read_profile_image(file, allow_svg=False)
+    avatar_url = _save_profile_image(content=content, directory=AVATARS_DIR, extension=extension, category="avatars")
+    saved_path = AVATARS_DIR / Path(avatar_url).name
+    try:
+        async with factory() as db:
+            result = await db.execute(
+                text("UPDATE platform_users SET avatar_url = :url, updated_at = NOW() WHERE user_id = :uid"),
+                {"url": avatar_url, "uid": user["user_id"]},
+            )
+            if result.rowcount != 1:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+            await db.commit()
+    except Exception:
+        saved_path.unlink(missing_ok=True)
+        raise
+    return {"avatar_url": avatar_url}
+
+
+@router.post("/api/v1/stores/{slug}/logo")
+async def upload_store_logo(
+    slug: str,
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(_current_user_row),
+    factory: async_sessionmaker[AsyncSession] = Depends(_session_factory),
+) -> dict[str, str]:
+    content, extension, _ = await _read_profile_image(file, allow_svg=True)
+    async with factory() as db:
+        tenant = (
+            await db.execute(
+                text("SELECT id, slug, name FROM tenants WHERE lower(slug) = :slug"),
+                {"slug": slug.strip().lower()},
+            )
+        ).mappings().first()
+        if not tenant:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
+
+        is_platform_admin = user.get("platform_role") in {"PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"}
+        if not is_platform_admin:
+            membership = (
+                await db.execute(
+                    text("""
+                        SELECT role_code FROM store_memberships
+                        WHERE store_id = :store_id AND user_id = :user_id AND is_active = TRUE
+                          AND role_code IN ('STORE_OWNER', 'STORE_MANAGER')
+                    """),
+                    {"store_id": tenant["id"], "user_id": user["user_id"]},
+                )
+            ).mappings().first()
+            if not membership:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "Store owner or manager access required")
+
+    logo_url = _save_profile_image(content=content, directory=LOGOS_DIR, extension=extension, category="logos")
+    saved_path = LOGOS_DIR / Path(logo_url).name
+    try:
+        async with factory() as db:
+            await db.execute(
+                text("""
+                    INSERT INTO tenant_branding(tenant_id, brand_name_ar, brand_name_en, logo_url, updated_at)
+                    VALUES (:tid, :name, :name, :url, NOW())
+                    ON CONFLICT (tenant_id) DO UPDATE
+                      SET logo_url = EXCLUDED.logo_url, updated_at = NOW()
+                """),
+                {"tid": tenant["id"], "name": tenant["name"], "url": logo_url},
+            )
+            await db.commit()
+    except Exception:
+        saved_path.unlink(missing_ok=True)
+        raise
+    return {"logo_url": logo_url}
 
 
 @router.patch("/api/v1/auth/me")

@@ -12,6 +12,7 @@ import {
   Truck,
 } from "lucide-react";
 import { CartDrawer } from "../components/CartDrawerAndOrderCheck.tsx";
+import { StoreLogo } from "../components/BrandImages.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type { Currency, PaymentMethod, SchematicKind } from "../types/spmp.ts";
@@ -262,11 +263,14 @@ export const StoreClientPortalShell: React.FC = () => {
             rel="noopener noreferrer"
             className="text-lg font-bold tracking-tight text-slate-900 dark:text-emerald-50 whitespace-nowrap shrink-0"
           >
-            {tr(
-              lang,
-              `بوابة عملاء المتجر — ${activeStore.nameAr}`,
-              `Store Client Portal — ${activeStore.nameEn}`
-            )}
+            <span className="inline-flex items-center gap-2.5">
+              <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={activeStore.logoUrl} className="w-9 h-9" />
+              <span>{tr(
+                lang,
+                `بوابة عملاء المتجر — ${activeStore.nameAr}`,
+                `Store Client Portal — ${activeStore.nameEn}`
+              )}</span>
+            </span>
           </a>
 
           {/* Zone 2: 4 single-line links */}

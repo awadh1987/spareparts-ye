@@ -87,6 +87,7 @@ export interface StoreRecord {
   cityEn: string;
   phone: string;
   whatsapp: string;
+  logoUrl?: string;
   defaultCurrency: Currency;
   planTier: PlanTierId;
   billingCycle: "monthly" | "quarterly" | "yearly";
