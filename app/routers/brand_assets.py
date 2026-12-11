@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.branding import OG_MIN_SIDE, raster_dimensions
 from app.main import get_db
 
 router = APIRouter(prefix="/api/v1/brand", tags=["brand-assets"])
@@ -112,7 +113,11 @@ async def store_asset(slug: str, asset: str, db: Annotated[AsyncSession, Depends
                 continue
             suffix = path.suffix.lower()
             # og/png/ico requests need a raster image; svg requests accept svg or raster.
-            if kind == "og" or ext in {"png", "ico", "webp"}:
+            if kind == "og":
+                dims = raster_dimensions(path)
+                if dims and min(dims) >= OG_MIN_SIDE:
+                    return _file(path)
+            elif ext in {"png", "ico", "webp"}:
                 if suffix in RASTER:
                     return _file(path)
             else:

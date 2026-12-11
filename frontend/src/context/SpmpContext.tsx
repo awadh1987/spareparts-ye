@@ -3,6 +3,7 @@ import { getAuthToken, subscribeAuthToken } from "../utils/authSession.ts";
 import {
   DEFAULT_PLATFORM_STUDIO_CONFIG,
   createInitialSpmpState,
+  isDemoDataEnabled,
   type SpmpSeedState,
 } from "../data/mockSpmpData.ts";
 import { loadLiveState, persistLiveAction } from "../api/liveState.ts";
@@ -78,7 +79,8 @@ import {
   tr,
 } from "../utils/formatters.ts";
 
-const STORAGE_STATE_KEY = "spmp_prototype_state_v4";
+// v5: discards caches that may contain demo stores/parts from earlier builds.
+const STORAGE_STATE_KEY = "spmp_prototype_state_v5";
 const STORAGE_PREFS_KEY = "spmp_prototype_prefs_v4";
 
 interface ToastMessage {
@@ -683,6 +685,31 @@ function nowFormatted(): string {
   )}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * Neutral stand-in returned as `activeStore` while no live store exists, so store-scoped screens
+ * never dereference `undefined`. It is never added to `state.stores` and is inactive.
+ */
+const NO_STORE_PLACEHOLDER = {
+  id: "",
+  slug: "",
+  nameAr: "",
+  nameEn: "",
+  taglineAr: "",
+  taglineEn: "",
+  cityAr: "",
+  cityEn: "",
+  phone: "",
+  whatsapp: "",
+  defaultCurrency: "YER",
+  planTier: "starter",
+  billingCycle: "monthly",
+  billingStatus: "active",
+  marketplaceOptIn: false,
+  isActive: false,
+  verifiedYear: new Date().getFullYear(),
+  primaryVertical: "auto_vehicle",
+} as unknown as StoreRecord;
+
 export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<SpmpSeedState>(() => {
     try {
@@ -862,7 +889,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [activeShell, setActiveShell] = useState<ShellId>(initialRoute.shell);
   const [activeStoreSlug, setActiveStoreSlugState] = useState<string>(
-    initialRoute.slug || state.stores[0]?.slug || "sanaa-auto-parts"
+    initialRoute.slug || state.stores[0]?.slug || ""
   );
 
   const [workspaceLocked, setWorkspaceLocked] = useState<boolean>(
@@ -889,9 +916,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
-  const [cart, setCart] = useState<CartItem[]>([
-    { partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 },
-  ]);
+  const [cart, setCart] = useState<CartItem[]>(() =>
+    isDemoDataEnabled() ? [{ partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 }] : []
+  );
   const [cartDrawerOpen, setCartDrawerOpen] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [globalProcessing, setGlobalProcessing] = useState<SpmpContextValue["globalProcessing"]>({
@@ -930,7 +957,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     void listOfflineOutboxMutations().then((rows) => setOutboxList(rows));
     // If localStorage had nothing on cold boot, also check IndexedDB snapshot
-    if (!localStorage.getItem(STORAGE_STATE_KEY)) {
+    if (isDemoDataEnabled() && !localStorage.getItem(STORAGE_STATE_KEY)) {
       void loadSnapshotFromIndexedDb<SpmpSeedState>().then((snap) => {
         if (snap && Array.isArray(snap.stores) && Array.isArray(snap.parts)) {
           const fallback = createInitialSpmpState();
@@ -1225,7 +1252,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const activeStore = useMemo(() => {
-    return state.stores.find((s) => s.slug === activeStoreSlug) || state.stores[0];
+    return state.stores.find((s) => s.slug === activeStoreSlug) || state.stores[0] || NO_STORE_PLACEHOLDER;
   }, [state.stores, activeStoreSlug]);
 
   const getPartStockTotals = (partId: string) => {
@@ -5793,8 +5820,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const resetSampleData = () => {
     const fresh = createInitialSpmpState();
     setState(fresh);
-    setActiveStoreSlugState("sanaa-auto-parts");
-    setCart([{ partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 }]);
+    setActiveStoreSlugState(fresh.stores[0]?.slug || "");
+    setCart(isDemoDataEnabled() ? [{ partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 }] : []);
     showToast(
       "تمت استعادة البيانات النموذجية الافتراضية لمنصة SPMP",
       "Restored built-in SPMP sample dataset"

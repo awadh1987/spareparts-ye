@@ -225,7 +225,8 @@ function buildSeedWorkshopClients(): WorkshopClientAccount[] {
   ];
 }
 
-export function createInitialSpmpState(): SpmpSeedState {
+/** Full fake/demo dataset. Never use directly in production code paths: go through createInitialSpmpState(). */
+export function createDemoSpmpState(): SpmpSeedState {
   const rawState: Omit<
     SpmpSeedState,
     | "workshopClients"
@@ -2234,3 +2235,41 @@ export function createInitialSpmpState(): SpmpSeedState {
   };
 }
 
+/** Demo/mock data is opt-in only (`VITE_ENABLE_DEMO_DATA=true`); production builds never enable it. */
+export function isDemoDataEnabled(): boolean {
+  return import.meta.env.VITE_ENABLE_DEMO_DATA === "true";
+}
+
+/**
+ * Initial client state. Production: empty live collections (platform plans/config are kept);
+ * demo stores/parts/orders exist only when the explicit demo flag is set.
+ */
+export function createInitialSpmpState(): SpmpSeedState {
+  const demo = createDemoSpmpState();
+  if (isDemoDataEnabled()) return demo;
+  return {
+    ...demo,
+    stores: [],
+    warehouses: [],
+    parts: [],
+    stockBuckets: [],
+    stockMovements: [],
+    orders: [],
+    rfqs: [],
+    paymentProofs: [],
+    vendors: [],
+    purchaseOrders: [],
+    grns: [],
+    vendorBills: [],
+    dispatchTrips: [],
+    journals: [],
+    governanceItems: [],
+    auditLogs: [],
+    notifications: [],
+    workshopClients: [],
+    coa6Nodes: [],
+    backupSnapshots: [],
+    operationalDrafts: [],
+    operationalApprovals: [],
+  };
+}

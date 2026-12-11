@@ -57,7 +57,8 @@ export function buildStorePublicOrigin(
   surface: "store" | "portal" | "hub" = "store"
 ): string {
   const cleaned = slug.trim().toLowerCase();
-  const safeSlug = SLUG_SAFE_RE.test(cleaned) ? cleaned : "sanaa-auto-parts";
+  if (!cleaned || !SLUG_SAFE_RE.test(cleaned)) return buildPlatformPublicOrigin("/marketplace");
+  const safeSlug = cleaned;
   if (typeof window !== "undefined" && window.location.origin) {
     const host = window.location.hostname.toLowerCase();
     if (host === "spareparts-ye.online" || host.endsWith(".spareparts-ye.online")) {
