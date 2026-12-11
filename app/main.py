@@ -871,9 +871,11 @@ from app.routers import (  # noqa: E402
     notifications,
     orders_and_threads,
     parts_and_media,
+    portal_clients,
     saas_admin,
     session_config_verify,
     stock_and_fitment,
+    store_backups,
 )
 
 APP_STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -935,3 +937,5 @@ app.include_router(notifications.router)
 app.include_router(inventory_payments.router)
 app.include_router(accounting_and_rfq.router)
 app.include_router(session_config_verify.router)
+app.include_router(portal_clients.router)
+app.include_router(store_backups.router)
