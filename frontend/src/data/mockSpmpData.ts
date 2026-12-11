@@ -44,7 +44,7 @@ export function createInitialSpmpState(): SpmpSeedState {
   return {
     stores: [
       {
-        id: "st-sanaa-auto",
+        id: "01ca59bd-772a-460e-8762-3772dcfee1f1",
         slug: "sanaa-auto-parts",
         nameAr: "مؤسسة صنعاء لقطع الغيار الأصلية",
         nameEn: "Sanaa Auto & Genuine Parts",

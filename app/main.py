@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
+    FileResponse,
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
@@ -861,6 +862,7 @@ async def store_unavailable_handler(_, exc: StoreUnavailableError) -> JSONRespon
     )
 
 
+from app.routers import identity_and_profiles  # noqa: E402
 from app.routers import (  # noqa: E402
     accounting_and_rfq,
     erp_and_marketplace,
@@ -874,6 +876,22 @@ from app.routers import (  # noqa: E402
 )
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+for _logo_name, _media_type in [
+    ("logo.svg", "image/svg+xml"),
+    ("logo.png", "image/png"),
+    ("logo.webp", "image/webp"),
+]:
+    def _make_logo_handler(fname: str, mtype: str):
+        async def _serve_logo():
+            for candidate in (FRONTEND_DIST / fname, Path("app/static") / fname):
+                if candidate.is_file():
+                    return FileResponse(candidate, media_type=mtype)
+            raise HTTPException(status_code=404, detail="Logo not found")
+        return _serve_logo
+
+    app.add_api_route(f"/{_logo_name}", _make_logo_handler(_logo_name, _media_type), methods=["GET", "HEAD"])
+
 if (FRONTEND_DIST / "assets").is_dir():
     app.mount(
         "/assets",
@@ -882,6 +900,7 @@ if (FRONTEND_DIST / "assets").is_dir():
     )
 
 app.include_router(parts_and_media.router)
+app.include_router(identity_and_profiles.router)
 if settings.platform_database_url:
     from app.isolated.catalog_orders import router as isolated_orders_router
     from app.isolated.store_workflows import router as isolated_store_router

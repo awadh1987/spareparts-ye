@@ -749,7 +749,7 @@
         <select id="tenantSelect" aria-label="المتجر">
           <option value="">جارٍ تحميل المتاجر...</option>
         </select>
-        <a id="publicStoreLink" href="/store/" data-i18n="surface.workspace.storefront">عرض واجهة المتجر ↗</a>
+        <a id="publicStoreLink" href="/store/" target="_blank" rel="noopener noreferrer" data-i18n="surface.workspace.storefront">عرض واجهة المتجر ↗</a>
       </div>
       <button class="primary" id="headerCartBtn" type="button" onclick="openCartDrawer()"><span data-i18n="header.cart">🛒 السلة</span> (<span id="headerCartCount">0</span>)</button>
       <button id="openCreatePartBtn" type="button" data-i18n="header.addPart">+ إضافة قطعة</button>
@@ -760,19 +760,19 @@
       </div>
       <div id="storefrontNavLinks" class="surface-links">
         <a href="/marketplace" data-i18n="surface.marketplace.back">← جميع متاجر السوق</a>
-        <a id="storeClientPortalLink" href="/portal/" data-i18n="surface.portal.open">بوابة العملاء</a>
+        <a id="storeClientPortalLink" href="/portal/" target="_blank" rel="noopener noreferrer" data-i18n="surface.portal.open">بوابة العملاء</a>
         <a id="storeWhatsAppLink" class="hidden" href="#" target="_blank" rel="noopener noreferrer" data-i18n="surface.storefront.whatsapp">تواصل عبر واتساب</a>
         <a id="storeOwnerLoginLink" href="/app" data-i18n="surface.storefront.login">دخول صاحب المتجر</a>
       </div>
       <div id="portalNavLinks" class="surface-links">
-        <a id="portalStorefrontLink" href="/store/" data-i18n="surface.portal.store">واجهة المتجر</a>
+        <a id="portalStorefrontLink" href="/store/" target="_blank" rel="noopener noreferrer" data-i18n="surface.portal.store">واجهة المتجر</a>
         <a id="portalWhatsAppLink" class="hidden" href="#" target="_blank" rel="noopener noreferrer" data-i18n="surface.storefront.whatsapp">تواصل عبر واتساب</a>
         <a href="/marketplace" data-i18n="surface.marketplace.open">Marketplace</a>
         <a href="/app" data-i18n="surface.workspace.login">مساحة العمل</a>
       </div>
       <div id="workspaceNavLinks" class="surface-links">
         <a href="/marketplace" data-i18n="surface.marketplace.open">Marketplace</a>
-        <a id="workspacePortalLink" href="/portal/" data-i18n="surface.portal.open">Client Portal</a>
+        <a id="workspacePortalLink" href="/portal/" target="_blank" rel="noopener noreferrer" data-i18n="surface.portal.open">Client Portal</a>
         <a href="/admin" data-i18n="surface.admin.link">إدارة المنصة</a>
         <a href="/" data-i18n="surface.marketplace.home">العودة للمنصة</a>
       </div>
@@ -860,7 +860,7 @@
         <p class="meta" data-i18n="landing.spmp.description">منصة يمنية موحدة لكتالوج قطع الغيار، إدارة المستودعات، الفوترة، المتاجر المستقلة، ومتابعة العملاء.</p>
         <div class="row-actions">
           <a class="primary" href="/app" data-i18n="surface.workspace.link">مساحة عمل المتجر</a>
-          <a href="/portal/sanaa-auto-parts" data-i18n="surface.portal.open">بوابة عملاء المتجر</a>
+          <a href="/portal/sanaa-auto-parts" target="_blank" rel="noopener noreferrer" data-i18n="surface.portal.open">بوابة عملاء المتجر</a>
           <a href="/admin" data-i18n="surface.admin.link">Platform Admin</a>
         </div>
       </div>
@@ -2788,7 +2788,7 @@
       if (!directory) return;
       const stores = tenantsList.filter((store) => store.is_active !== false && store.marketplace_opt_in);
       directory.innerHTML = stores.map((store) => `
-        <a class="panel directory-store" href="/store/${encodeURIComponent(store.tenant_slug)}" data-directory-search="${escapeHtml(`${store.brand_name_ar || ""} ${store.brand_name_en || ""} ${store.city || ""} ${store.tagline_ar || ""} ${store.tagline_en || ""}`.toLowerCase())}">
+        <a class="panel directory-store" href="/store/${encodeURIComponent(store.tenant_slug)}" target="_blank" rel="noopener noreferrer" data-directory-search="${escapeHtml(`${store.brand_name_ar || ""} ${store.brand_name_en || ""} ${store.city || ""} ${store.tagline_ar || ""} ${store.tagline_en || ""}`.toLowerCase())}">
           <div class="row-actions" style="justify-content:space-between;"><strong>${escapeHtml(currentLang === "ar" ? store.brand_name_ar : store.brand_name_en)}</strong><span class="badge">${escapeHtml(store.city || (currentLang === "ar" ? "اليمن" : "Yemen"))}</span></div>
           <span class="meta">${escapeHtml((currentLang === "ar" ? store.tagline_ar : store.tagline_en) || (currentLang === "ar" ? "قطع غيار ومستلزمات" : "Parts and supplies"))}</span>
           <span class="meta"><bdi dir="ltr">${escapeHtml(store.tenant_slug)}</bdi></span>
@@ -2859,7 +2859,7 @@
               </button>
             </div>` : ""}
           <div class="row-actions" style="margin-top:4px;">
-            <a class="primary visit-store-link" href="/store/${encodeURIComponent(t.tenant_slug)}">${currentLang === "ar" ? "زيارة المتجر" : "Visit Store"}</a>
+            <a class="primary visit-store-link" href="/store/${encodeURIComponent(t.tenant_slug)}" target="_blank" rel="noopener noreferrer">${currentLang === "ar" ? "زيارة المتجر" : "Visit Store"}</a>
           </div>
         </div>
       `).join("");
@@ -3740,7 +3740,7 @@
               <div class="price">${escapeHtml(formatMoney(p.unit_price, p.currency))} <span class="meta">/ ${escapeHtml(p.unit_label || (currentLang === "ar" ? "قطعة" : "piece"))}</span></div>
               <div class="actions">
                 ${["storefront", "portal"].includes(currentSurface) ? `<button type="button" class="primary cart-action" onclick="addToCart('${escapeHtml(p.id)}', 1)">${currentLang === "ar" ? "+ أضف للسلة" : I18N_EN["catalog.addCart"]}</button>` : ""}
-                ${["landing", "marketplace"].includes(currentSurface) ? `<a class="visit-store-link" href="/store/${encodeURIComponent(p.tenant_slug)}">${currentLang === "ar" ? "زيارة المتجر" : "Visit Store"}</a><a href="/portal/${encodeURIComponent(p.tenant_slug)}">${currentLang === "ar" ? "بوابة العملاء" : "Client Portal"}</a>` : ""}
+                ${["landing", "marketplace"].includes(currentSurface) ? `<a class="visit-store-link" href="/store/${encodeURIComponent(p.tenant_slug)}" target="_blank" rel="noopener noreferrer">${currentLang === "ar" ? "زيارة المتجر" : "Visit Store"}</a><a href="/portal/${encodeURIComponent(p.tenant_slug)}" target="_blank" rel="noopener noreferrer">${currentLang === "ar" ? "بوابة العملاء" : "Client Portal"}</a>` : ""}
                 ${!isPublic && imgSrc ? `<button type="button" onclick="openLightbox('${escapeHtml(p.id)}')">${currentLang === "ar" ? "🔍 معاينة" : I18N_EN["catalog.preview"]}</button>` : ""}
                 ${!isPublic && imgSrc ? `<a href="${escapeHtml(imgSrc)}?download=1"><button type="button">${currentLang === "ar" ? "تحميل" : I18N_EN["catalog.download"]}</button></a>` : ""}
                 ${!isPublic ? `<button type="button" onclick="openEditPart('${escapeHtml(p.id)}')">${currentLang === "ar" ? "تعديل" : I18N_EN["catalog.edit"]}</button>

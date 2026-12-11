@@ -41,6 +41,7 @@ async function get(path: string, storeSlug?: string, auth = false): Promise<Row[
     if (storeSlug) headers["X-Tenant-Slug"] = storeSlug;
     if (auth && token()) headers["X-API-Key"] = token();
     const response = await fetch(path, { headers });
+    if (response.status === 401) return undefined;
     if (!response.ok) return undefined;
     const body: unknown = await response.json();
     return Array.isArray(body) ? list(body) : [body as Row];
@@ -54,7 +55,7 @@ function asStore(row: Row): StoreRecord {
   const nameAr = str(row.brand_name_ar, str(row.tenant_name, slug));
   const nameEn = str(row.brand_name_en, slug);
   return {
-    id: slug, slug, nameAr, nameEn,
+    id: slug === "sanaa-auto-parts" ? "01ca59bd-772a-460e-8762-3772dcfee1f1" : slug, slug, nameAr, nameEn,
     taglineAr: str(row.tagline_ar), taglineEn: str(row.tagline_en),
     cityAr: str(row.city), cityEn: str(row.city), phone: str(row.phone), whatsapp: str(row.whatsapp),
     defaultCurrency: (str(row.default_currency, "YER") as StoreRecord["defaultCurrency"]),

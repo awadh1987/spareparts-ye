@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useCallback } from "react";
 import {
   Building2,
@@ -13,6 +13,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
+import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type { Currency, PartVertical, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, labelPaymentMethod, labelVertical, tr } from "../utils/formatters.ts";
@@ -41,6 +42,242 @@ export const PlatformAdminShell: React.FC = () => {
   const [section, setSection] = useState<AdminSectionId>("platform_overview");
   const [adminToken, setAdminToken] = useState("");
   const [adminLoginError, setAdminLoginError] = useState("");
+  const [sidebarVisible, setSidebarVisible] = useState<boolean>(true);
+  const [panelOpen, setPanelOpen] = useState<boolean>(false);
+  const [panelTab, setPanelTab] = useState<"user_profile" | "store_profile" | "users_cp" | "session">("user_profile");
+  const [procModal, setProcModal] = useState<{
+    open: boolean;
+    status: ProcessingStatus;
+    title: string;
+    message?: string;
+  }>({ open: false, status: "idle", title: "" });
+
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [meData, setMeData] = useState<Record<string, unknown> | null>(null);
+  const [adminUsers, setAdminUsers] = useState<Array<Record<string, unknown>>>([]);
+  const [newUserEmail, setNewUserEmail] = useState("");
+  const [newUserName, setNewUserName] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
+  const [newUserRole, setNewUserRole] = useState("STORE_USER");
+  const [selectedStoreSlugForProfile, setSelectedStoreSlugForProfile] = useState<string>(
+    state.stores[0]?.slug || "sanaa-auto-parts"
+  );
+  const [storeProfileForm, setStoreProfileForm] = useState<Record<string, string>>({
+    brand_name_ar: "",
+    brand_name_en: "",
+    city: "",
+    phone: "",
+    whatsapp: "",
+    support_email: "",
+    working_hours: "",
+    tax_or_cr_number: "",
+    custom_domain: "",
+    subdomain_host: "",
+  });
+
+  const getBearerHeaders = (): Record<string, string> => {
+    const tok =
+      sessionStorage.getItem("spmp_bearer_token") ||
+      sessionStorage.getItem("spmp_api_key") ||
+      sessionStorage.getItem("spye_api_key") ||
+      "";
+    return tok ? { Authorization: `Bearer ${tok}`, "X-API-Key": tok } : {};
+  };
+
+  const loadAccountAndUsers = async () => {
+    const hdrs = getBearerHeaders();
+    if (!hdrs.Authorization) return;
+    try {
+      const meRes = await fetch("/api/v1/auth/me", { headers: hdrs });
+      if (meRes.ok) {
+        const meJson = await meRes.json();
+        setMeData(meJson);
+      }
+      const usersRes = await fetch("/api/v1/admin/users", { headers: hdrs });
+      if (usersRes.ok) {
+        const uJson = await usersRes.json();
+        if (Array.isArray(uJson)) setAdminUsers(uJson);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const loadSelectedStoreProfile = async (slug: string) => {
+    if (!slug) return;
+    try {
+      const res = await fetch(`/api/v1/stores/${encodeURIComponent(slug)}/profile`);
+      if (res.ok) {
+        const d = await res.json();
+        setStoreProfileForm({
+          brand_name_ar: String(d.brand_name_ar || ""),
+          brand_name_en: String(d.brand_name_en || ""),
+          city: String(d.city || ""),
+          phone: String(d.phone || ""),
+          whatsapp: String(d.whatsapp || ""),
+          support_email: String(d.support_email || ""),
+          working_hours: String(d.working_hours || ""),
+          tax_or_cr_number: String(d.tax_or_cr_number || ""),
+          custom_domain: String(d.custom_domain || ""),
+          subdomain_host: String(d.subdomain_host || `${slug}.spareparts-ye.online`),
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProcModal({ open: true, status: "loading", title: tr(lang, "جاري تسجيل الدخول...", "Signing in...") });
+    try {
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: authEmail.trim(), password: authPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.access_token) {
+        setProcModal({
+          open: true,
+          status: "error",
+          title: tr(lang, "فشل تسجيل الدخول", "Login failed"),
+          message: typeof data?.detail === "string" ? data.detail : tr(lang, "تحقق من البريد وكلمة المرور.", "Check email and password."),
+        });
+        return;
+      }
+      sessionStorage.setItem("spmp_bearer_token", String(data.access_token));
+      sessionStorage.setItem("spmp_api_key", String(data.access_token));
+      setMeData(data.user || null);
+      setAuthPassword("");
+      await loadAccountAndUsers();
+      setProcModal({
+        open: true,
+        status: "success",
+        title: tr(lang, "تم تسجيل الدخول بنجاح", "Signed in successfully"),
+        message: String(data.user?.email || authEmail),
+      });
+    } catch {
+      setProcModal({ open: true, status: "error", title: tr(lang, "خطأ في الاتصال", "Network error") });
+    }
+  };
+
+  const handlePasswordLogout = async () => {
+    setProcModal({ open: true, status: "loading", title: tr(lang, "جاري تسجيل الخروج...", "Signing out...") });
+    try {
+      await fetch("/api/v1/auth/logout", { method: "POST", headers: getBearerHeaders() });
+    } catch {
+      // ignore
+    }
+    sessionStorage.removeItem("spmp_bearer_token");
+    setMeData(null);
+    setProcModal({ open: true, status: "success", title: tr(lang, "تم تسجيل الخروج", "Signed out") });
+  };
+
+  const handleSaveUserProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!meData) return;
+    setProcModal({ open: true, status: "loading", title: tr(lang, "جاري حفظ الملف الشخصي...", "Saving profile...") });
+    try {
+      const res = await fetch("/api/v1/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...getBearerHeaders() },
+        body: JSON.stringify({
+          full_name: String(meData.full_name || ""),
+          phone: String(meData.phone || ""),
+          whatsapp: String(meData.whatsapp || ""),
+          city: String(meData.city || ""),
+          job_title: String(meData.job_title || ""),
+          bio: String(meData.bio || ""),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setProcModal({
+          open: true,
+          status: "error",
+          title: tr(lang, "تعذر حفظ الملف الشخصي", "Could not save profile"),
+          message: typeof data?.detail === "string" ? data.detail : undefined,
+        });
+        return;
+      }
+      setMeData(data);
+      setProcModal({ open: true, status: "success", title: tr(lang, "تم تحديث الملف الشخصي", "Profile updated") });
+    } catch {
+      setProcModal({ open: true, status: "error", title: tr(lang, "خطأ في الاتصال", "Network error") });
+    }
+  };
+
+  const handleCreateAdminUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProcModal({ open: true, status: "loading", title: tr(lang, "جاري إنشاء حساب المستخدم...", "Creating user account...") });
+    try {
+      const res = await fetch("/api/v1/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getBearerHeaders() },
+        body: JSON.stringify({
+          email: newUserEmail.trim(),
+          full_name: newUserName.trim(),
+          password: newUserPassword,
+          platform_role: newUserRole,
+          is_active: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setProcModal({
+          open: true,
+          status: "error",
+          title: tr(lang, "تعذر إنشاء المستخدم", "Failed to create user"),
+          message: typeof data?.detail === "string" ? data.detail : undefined,
+        });
+        return;
+      }
+      setNewUserEmail("");
+      setNewUserName("");
+      setNewUserPassword("");
+      await loadAccountAndUsers();
+      setProcModal({
+        open: true,
+        status: "success",
+        title: tr(lang, "تم إنشاء المستخدم بنجاح", "User created"),
+        message: String(data.email || ""),
+      });
+    } catch {
+      setProcModal({ open: true, status: "error", title: tr(lang, "خطأ في الاتصال", "Network error") });
+    }
+  };
+
+  const handleSaveStoreProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProcModal({ open: true, status: "loading", title: tr(lang, "جاري حفظ ملف المتجر...", "Saving store profile...") });
+    try {
+      const res = await fetch(`/api/v1/stores/${encodeURIComponent(selectedStoreSlugForProfile)}/profile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...getBearerHeaders() },
+        body: JSON.stringify(storeProfileForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setProcModal({
+          open: true,
+          status: "error",
+          title: tr(lang, "تعذر حفظ ملف المتجر", "Failed to save store profile"),
+          message: typeof data?.detail === "string" ? data.detail : undefined,
+        });
+        return;
+      }
+      setProcModal({
+        open: true,
+        status: "success",
+        title: tr(lang, "تم حفظ ملف المتجر والنطاق", "Store profile & domain saved"),
+        message: `${selectedStoreSlugForProfile} · ${String(data.subdomain_host || "")}`,
+      });
+    } catch {
+      setProcModal({ open: true, status: "error", title: tr(lang, "خطأ في الاتصال", "Network error") });
+    }
+  };
 
   const verifyAdminToken = async () => {
     setAdminLoginError("");
@@ -73,6 +310,130 @@ export const PlatformAdminShell: React.FC = () => {
 
   // Payment proof review notes
   const [adminReviewNotes, setAdminReviewNotes] = useState<Record<string, string>>({});
+
+  // Merchant registration requests state
+  interface MerchantRegistrationItem {
+    id: string;
+    slug: string;
+    name: string;
+    brand_name_ar?: string | null;
+    brand_name_en?: string | null;
+    contact_name: string;
+    contact_email?: string | null;
+    city?: string | null;
+    phone?: string | null;
+    whatsapp?: string | null;
+    default_currency: string;
+    plan_tier: string;
+    billing_cycle: string;
+    payment_method: string;
+    marketplace_opt_in: boolean;
+    notes?: string | null;
+    status: "pending" | "approved" | "rejected" | string;
+    review_notes?: string | null;
+    provisioned_tenant_id?: string | null;
+    created_at?: string;
+  }
+
+  const [regRequests, setRegRequests] = useState<MerchantRegistrationItem[]>([]);
+  const [regStatusFilter, setRegStatusFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
+  const [regLoading, setRegLoading] = useState(false);
+  const [regActionBusyId, setRegActionBusyId] = useState<string | null>(null);
+  const [regQueueError, setRegQueueError] = useState("");
+  const [regQueueNotice, setRegQueueNotice] = useState("");
+  const [regReviewNotes, setRegReviewNotes] = useState<Record<string, string>>({});
+
+  const loadMerchantRegistrations = useCallback(async () => {
+    const token =
+      typeof window !== "undefined"
+        ? sessionStorage.getItem("spmp_api_key") || sessionStorage.getItem("spye_api_key") || ""
+        : "";
+    if (!token) return;
+    setRegLoading(true);
+    setRegQueueError("");
+    try {
+      const qs =
+        regStatusFilter === "all" ? "" : `?status_filter=${encodeURIComponent(regStatusFilter)}`;
+      const res = await fetch(`/api/v1/admin/merchant-registrations${qs}`, {
+        headers: {
+          "X-API-Key": token,
+          "X-Admin-Token": token,
+        },
+      });
+      const data = await res.json().catch(() => []);
+      if (!res.ok) {
+        setRegQueueError(
+          typeof data?.detail === "string"
+            ? data.detail
+            : tr(lang, "تعذر تحميل طلبات تسجيل التجار.", "Failed to load merchant registration requests.")
+        );
+        return;
+      }
+      setRegRequests(Array.isArray(data) ? data : []);
+    } catch {
+      setRegQueueError(tr(lang, "خطأ في الاتصال أثناء جلب طلبات التسجيل.", "Network error loading registration requests."));
+    } finally {
+      setRegLoading(false);
+    }
+  }, [lang, regStatusFilter]);
+
+  useEffect(() => {
+    if (!adminLocked && section === "all_stores") {
+      void loadMerchantRegistrations();
+    }
+  }, [adminLocked, section, loadMerchantRegistrations]);
+
+  const handleReviewRegistration = async (id: string, decision: "approve" | "reject") => {
+    const token =
+      typeof window !== "undefined"
+        ? sessionStorage.getItem("spmp_api_key") || sessionStorage.getItem("spye_api_key") || ""
+        : "";
+    if (!token) return;
+    setRegActionBusyId(id);
+    setRegQueueError("");
+    setRegQueueNotice("");
+    try {
+      const res = await fetch(`/api/v1/admin/merchant-registrations/${encodeURIComponent(id)}/review`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": token,
+          "X-Admin-Token": token,
+        },
+        body: JSON.stringify({
+          decision,
+          review_notes:
+            (regReviewNotes[id] || "").trim() ||
+            (decision === "approve"
+              ? tr(lang, "تمت الموافقة وتفعيل المتجر", "Approved and provisioned store")
+              : tr(lang, "تم رفض الطلب", "Rejected registration request")),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRegQueueError(
+          typeof data?.detail === "string"
+            ? data.detail
+            : tr(lang, "تعذر مراجعة طلب التسجيل.", "Failed to review registration request.")
+        );
+        return;
+      }
+      setRegQueueNotice(
+        decision === "approve"
+          ? tr(
+              lang,
+              `تم اعتماد المتجر (${data.slug}) وتجهيز المستودع الرئيسي.`,
+              `Approved store (${data.slug}) and provisioned main warehouse.`
+            )
+          : tr(lang, `تم رفض طلب المتجر (${data.slug}).`, `Rejected registration request (${data.slug}).`)
+      );
+      await loadMerchantRegistrations();
+    } catch {
+      setRegQueueError(tr(lang, "خطأ في الاتصال أثناء مراجعة الطلب.", "Network error during review."));
+    } finally {
+      setRegActionBusyId(null);
+    }
+  };
 
   // Audit Log filter
   const [auditScopeFilter, setAuditScopeFilter] = useState<"all" | "platform" | "store">("all");
@@ -230,7 +591,8 @@ export const PlatformAdminShell: React.FC = () => {
         )}
       </section>
       {/* Isolated Platform Admin Sidebar */}
-      <aside className="w-64 border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex flex-col justify-between shrink-0 hidden md:flex">
+      {sidebarVisible && (
+      <aside className="w-64 border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex flex-col justify-between shrink-0 transition-all duration-200">
         <div className="space-y-4">
           <div className="pb-3 border-b border-slate-200 dark:border-[#18332a] space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
@@ -281,6 +643,7 @@ export const PlatformAdminShell: React.FC = () => {
           </button>
         </div>
       </aside>
+      )}
 
       {/* Main Operator Viewport */}
       <div className="flex-1 min-w-0 flex flex-col">
@@ -310,6 +673,24 @@ export const PlatformAdminShell: React.FC = () => {
               ))}
             </select>
 
+            <button
+              type="button"
+              onClick={() => setSidebarVisible((v) => !v)}
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 transition-all duration-200"
+            >
+              {sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPanelOpen(true);
+                void loadAccountAndUsers();
+                void loadSelectedStoreProfile(selectedStoreSlugForProfile);
+              }}
+              className="px-2.5 py-1.5 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-all duration-200"
+            >
+              {tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}
+            </button>
             <button
               type="button"
               onClick={() => setAdminLocked(true)}
@@ -484,6 +865,146 @@ export const PlatformAdminShell: React.FC = () => {
                 </button>
               </div>
 
+                            <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#081511] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
+                      {tr(lang, "طلبات تسجيل التجار والمتاجر الجديدة", "Merchant Registration Requests Queue")}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {tr(
+                        lang,
+                        "مراجعة طلبات المتاجر المقدمة من الواجهة العامة واعتمادها لتوليد المتجر والهوية والمستودع الرئيسي.",
+                        "Review incoming merchant applications and approve to provision tenant, branding, and WH-MAIN."
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {(["pending", "approved", "rejected", "all"] as const).map((stFilter) => (
+                      <button
+                        key={stFilter}
+                        type="button"
+                        onClick={() => setRegStatusFilter(stFilter)}
+                        className={`px-2.5 py-1 rounded-lg font-medium border ${
+                          regStatusFilter === stFilter
+                            ? "bg-emerald-600 text-white border-emerald-600"
+                            : "bg-white dark:bg-[#0e221c] border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200"
+                        }`}
+                      >
+                        {stFilter === "pending"
+                          ? tr(lang, "قيد المراجعة", "Pending")
+                          : stFilter === "approved"
+                          ? tr(lang, "معتمد", "Approved")
+                          : stFilter === "rejected"
+                          ? tr(lang, "مرفوض", "Rejected")
+                          : tr(lang, "الكل", "All")}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => void loadMerchantRegistrations()}
+                      disabled={regLoading}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0e221c] font-medium"
+                    >
+                      {regLoading ? tr(lang, "تحديث...", "Loading...") : tr(lang, "تحديث القائمة", "Refresh")}
+                    </button>
+                  </div>
+                </div>
+
+                {regQueueError && (
+                  <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {regQueueError}
+                  </p>
+                )}
+                {regQueueNotice && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-300 font-medium">
+                    {regQueueNotice}
+                  </p>
+                )}
+
+                {regRequests.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {regLoading
+                      ? tr(lang, "جاري تحميل الطلبات...", "Loading requests...")
+                      : tr(lang, "لا توجد طلبات تسجيل ضمن هذا التصنيف.", "No registration requests in this status.")}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-[#18332a] rounded-lg border border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0b1b16]">
+                    {regRequests.map((reqItem) => (
+                      <div
+                        key={reqItem.id}
+                        className="p-3.5 flex flex-wrap items-center justify-between gap-4 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-900 dark:text-emerald-50">
+                            <span className="font-mono">{reqItem.slug}</span> ·{" "}
+                            {reqItem.brand_name_ar || reqItem.name} ·{" "}
+                            <span className="uppercase text-emerald-700 dark:text-emerald-400">
+                              {reqItem.plan_tier} / {reqItem.billing_cycle}
+                            </span>{" "}
+                            · <span className="font-mono">{reqItem.default_currency}</span>
+                          </p>
+                          <p className="text-slate-600 dark:text-slate-300">
+                            {tr(lang, "المسؤول:", "Contact:")} {reqItem.contact_name}
+                            {reqItem.phone ? ` · ${reqItem.phone}` : ""}
+                            {reqItem.whatsapp ? ` · WA: ${reqItem.whatsapp}` : ""}
+                            {reqItem.city ? ` · ${reqItem.city}` : ""}
+                          </p>
+                          {reqItem.notes && (
+                            <p className="text-slate-500 dark:text-slate-400">{reqItem.notes}</p>
+                          )}
+                        </div>
+
+                        {reqItem.status === "pending" ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={regReviewNotes[reqItem.id] || ""}
+                              onChange={(e) =>
+                                setRegReviewNotes((prev) => ({
+                                  ...prev,
+                                  [reqItem.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={tr(lang, "ملاحظة المراجعة...", "Review note...")}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                            />
+                            <button
+                              type="button"
+                              disabled={regActionBusyId === reqItem.id}
+                              onClick={() => void handleReviewRegistration(reqItem.id, "approve")}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold"
+                            >
+                              {tr(lang, "اعتماد وتفعيل", "Approve")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={regActionBusyId === reqItem.id}
+                              onClick={() => void handleReviewRegistration(reqItem.id, "reject")}
+                              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] text-rose-600 dark:text-rose-400 font-semibold"
+                            >
+                              {tr(lang, "رفض", "Reject")}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="text-end">
+                            <span className="font-semibold uppercase">{reqItem.status}</span>
+                            {reqItem.provisioned_tenant_id && (
+                              <p className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                                {reqItem.provisioned_tenant_id}
+                              </p>
+                            )}
+                            {reqItem.review_notes && (
+                              <p className="text-[11px] text-slate-500">{reqItem.review_notes}</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="overflow-x-auto border border-slate-200 dark:border-[#1c382f] rounded-xl">
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f]">
@@ -545,13 +1066,14 @@ export const PlatformAdminShell: React.FC = () => {
                           </td>
                           <td className="py-3 px-4 text-end">
                             <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => navigateTo("storefront", st.slug)}
+                              <a
+                                href={`/store/${encodeURIComponent(st.slug)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
                                 className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#214237] hover:border-emerald-600 whitespace-nowrap"
                               >
                                 {tr(lang, "واجهة المتجر", "Storefront")}
-                              </button>
+                              </a>
                               <button
                                 type="button"
                                 onClick={() => toggleStoreActive(st.slug)}
@@ -1053,6 +1575,150 @@ export const PlatformAdminShell: React.FC = () => {
           </div>
         </div>
       )}
+      {panelOpen && (
+        <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/45 backdrop-blur-xs">
+          <div className="w-full max-w-xl bg-white dark:bg-[#0a1a15] border-s border-slate-200 dark:border-[#18332a] h-full overflow-y-auto p-6 space-y-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#18332a] pb-3">
+              <h2 className="text-base font-bold">{tr(lang, "لوحة الملفات الشخصية والتحكم بالمستخدمين والمتاجر", "Profiles, Users & Store Control Panel")}</h2>
+              <button type="button" onClick={() => setPanelOpen(false)} className="px-2.5 py-1 rounded-lg border text-xs">
+                {tr(lang, "إغلاق", "Close")}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2 text-xs font-semibold">
+              <button type="button" onClick={() => setPanelTab("session")} className={`px-3 py-1.5 rounded-lg ${panelTab === "session" ? "bg-emerald-600 text-white" : "border"}`}>
+                {tr(lang, "دخول / خروج", "Login / Logout")}
+              </button>
+              <button type="button" onClick={() => setPanelTab("user_profile")} className={`px-3 py-1.5 rounded-lg ${panelTab === "user_profile" ? "bg-emerald-600 text-white" : "border"}`}>
+                {tr(lang, "ملفي الشخصي", "My Profile")}
+              </button>
+              <button type="button" onClick={() => setPanelTab("users_cp")} className={`px-3 py-1.5 rounded-lg ${panelTab === "users_cp" ? "bg-emerald-600 text-white" : "border"}`}>
+                {tr(lang, "تحكم مستخدمي المنصة", "Platform Users")}
+              </button>
+              <button type="button" onClick={() => setPanelTab("store_profile")} className={`px-3 py-1.5 rounded-lg ${panelTab === "store_profile" ? "bg-emerald-600 text-white" : "border"}`}>
+                {tr(lang, "ملف ونطاق المتجر", "Store Profile & Domain")}
+              </button>
+            </div>
+
+            {panelTab === "session" && (
+              <form onSubmit={handlePasswordLogin} className="rounded-xl border p-4 space-y-3 text-xs bg-slate-50 dark:bg-[#0d211b]">
+                <p className="font-bold">{tr(lang, "تسجيل الدخول بالبريد وكلمة المرور", "Sign in with Email & Password")}</p>
+                <input type="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="email@spareparts-ye.online" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                <input type="password" required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Password" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                <div className="flex items-center gap-2">
+                  <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
+                    {tr(lang, "تسجيل الدخول", "Login")}
+                  </button>
+                  <button type="button" onClick={() => void handlePasswordLogout()} className="px-4 py-2 rounded-lg border font-semibold">
+                    {tr(lang, "تسجيل الخروج", "Logout")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {panelTab === "user_profile" && (
+              <form onSubmit={handleSaveUserProfile} className="space-y-3 text-xs rounded-xl border p-4 bg-slate-50 dark:bg-[#0d211b]">
+                <p className="font-bold">{tr(lang, "الملف الشخصي القياسي للمستخدم", "Standard User Profile")}</p>
+                {meData ? (
+                  <>
+                    <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder="Full Name" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder="Phone" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      <input type="text" value={String(meData.city || "")} onChange={(e) => setMeData({ ...meData, city: e.target.value })} placeholder="City" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                    </div>
+                    <input type="text" value={String(meData.job_title || "")} onChange={(e) => setMeData({ ...meData, job_title: e.target.value })} placeholder="Job Title" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                    <textarea value={String(meData.bio || "")} onChange={(e) => setMeData({ ...meData, bio: e.target.value })} placeholder="Bio / Notes" rows={2} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                    <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
+                      {tr(lang, "حفظ الملف الشخصي", "Save Profile")}
+                    </button>
+                  </>
+                ) : (
+                  <p className="text-slate-500">{tr(lang, "سجّل الدخول أولاً لعرض وتعديل الملف الشخصي.", "Sign in first to view and edit your profile.")}</p>
+                )}
+              </form>
+            )}
+
+            {panelTab === "users_cp" && (
+              <div className="space-y-4 text-xs">
+                <form onSubmit={handleCreateAdminUser} className="rounded-xl border p-4 space-y-2.5 bg-slate-50 dark:bg-[#0d211b]">
+                  <p className="font-bold">{tr(lang, "إضافة مستخدم جديد للمنصة", "Create Platform User")}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input type="email" required value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} placeholder="Email" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                    <input type="text" required value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Full Name" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input type="password" required value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} placeholder="Password (min 6)" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                    <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]">
+                      <option value="STORE_USER">STORE_USER</option>
+                      <option value="PLATFORM_ADMIN">PLATFORM_ADMIN</option>
+                      <option value="OPS_SUPPORT">OPS_SUPPORT</option>
+                    </select>
+                  </div>
+                  <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
+                    {tr(lang, "إضافة المستخدم", "Create User")}
+                  </button>
+                </form>
+
+                <div className="rounded-xl border divide-y dark:divide-[#18332a]">
+                  {adminUsers.map((u) => (
+                    <div key={String(u.user_id)} className="p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold">{String(u.full_name || "")}</p>
+                        <p className="text-slate-500 font-mono">{String(u.email || "")}</p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono">
+                        {String(u.platform_role || "")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {panelTab === "store_profile" && (
+              <form onSubmit={handleSaveStoreProfile} className="space-y-2.5 text-xs rounded-xl border p-4 bg-slate-50 dark:bg-[#0d211b]">
+                <label className="block font-bold">{tr(lang, "اختر المتجر", "Select Store")}</label>
+                <select
+                  value={selectedStoreSlugForProfile}
+                  onChange={(e) => {
+                    setSelectedStoreSlugForProfile(e.target.value);
+                    void loadSelectedStoreProfile(e.target.value);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]"
+                >
+                  {state.stores.map((s) => (
+                    <option key={s.id} value={s.slug}>{s.slug} — {s.nameEn}</option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="text" value={storeProfileForm.brand_name_ar} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, brand_name_ar: e.target.value })} placeholder="Brand Name (AR)" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                  <input type="text" value={storeProfileForm.brand_name_en} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, brand_name_en: e.target.value })} placeholder="Brand Name (EN)" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="text" value={storeProfileForm.city} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, city: e.target.value })} placeholder="City" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                  <input type="text" value={storeProfileForm.phone} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, phone: e.target.value })} placeholder="Phone" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="text" value={storeProfileForm.subdomain_host} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, subdomain_host: e.target.value })} placeholder="<slug>.spareparts-ye.online" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813] font-mono" />
+                  <input type="text" value={storeProfileForm.custom_domain} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, custom_domain: e.target.value })} placeholder="Custom Domain (optional)" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813] font-mono" />
+                </div>
+                <input type="text" value={storeProfileForm.tax_or_cr_number} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, tax_or_cr_number: e.target.value })} placeholder="CR / Tax Number" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
+                  {tr(lang, "حفظ ملف المتجر", "Save Store Profile")}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ProcessingModal
+        open={procModal.open}
+        status={procModal.status}
+        title={procModal.title}
+        message={procModal.message}
+        onClose={() => setProcModal((m) => ({ ...m, open: false }))}
+      />
     </div>
   );
 };
