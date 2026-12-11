@@ -10,14 +10,26 @@ import {
   Lock,
   Plus,
   ShieldCheck,
+  Menu,
   Sliders,
-  Unlock,
+  UserRoundCog,
   X,
 } from "lucide-react";
 import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
+import { AuthSignInCard, ChangePasswordForm, type LoginSuccessPayload } from "../components/AuthSignInCard.tsx";
+import {
+  authHeaders,
+  clearAuthToken,
+  getAuthToken,
+  getAuthTokenKind,
+  setAuthToken,
+  useAuthToken,
+} from "../utils/authSession.ts";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type { Currency, PartVertical, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, labelPaymentMethod, labelVertical, tr } from "../utils/formatters.ts";
+
+const ADMIN_ROLES = ["PLATFORM_ADMIN", "SUPER_ADMIN", "OPS_SUPPORT"];
 
 type AdminSectionId =
   | "platform_overview"
@@ -42,8 +54,8 @@ export const PlatformAdminShell: React.FC = () => {
   } = useSpmp();
 
   const [section, setSection] = useState<AdminSectionId>("platform_overview");
-  const [adminToken, setAdminToken] = useState("");
-  const [adminLoginError, setAdminLoginError] = useState("");
+  const authToken = useAuthToken();
+  const [adminGateNotice, setAdminGateNotice] = useState("");
   const [sidebarVisible, setSidebarVisible] = useState<boolean>(true);
   const [panelOpen, setPanelOpen] = useState<boolean>(false);
   const [panelTab, setPanelTab] = useState<"user_profile" | "store_profile" | "users_cp" | "session">("user_profile");
@@ -81,23 +93,29 @@ export const PlatformAdminShell: React.FC = () => {
   const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
   const [logoUploadBusy, setLogoUploadBusy] = useState(false);
 
-  const getBearerHeaders = (): Record<string, string> => {
-    const tok =
-      sessionStorage.getItem("spmp_bearer_token") ||
-      sessionStorage.getItem("spmp_api_key") ||
-      sessionStorage.getItem("spye_api_key") ||
-      "";
-    return tok ? { Authorization: `Bearer ${tok}`, "X-API-Key": tok } : {};
-  };
+  const getBearerHeaders = (): Record<string, string> => authHeaders();
 
   const loadAccountAndUsers = async () => {
     const hdrs = getBearerHeaders();
-    if (!hdrs.Authorization) return;
+    if (!hdrs.Authorization) {
+      setMeData(null);
+      return;
+    }
     try {
       const meRes = await fetch("/api/v1/auth/me", { headers: hdrs });
-      if (meRes.ok) {
-        const meJson = await meRes.json();
+      const meJson = await meRes.json().catch(() => ({}));
+      if (!meRes.ok || meJson.authenticated === false) {
+        setMeData(null);
+        // Expired password sessions are cleared (re-locks the console); static admin tokens are kept.
+        if (meJson.authenticated === false && getAuthTokenKind() === "session") clearAuthToken();
+        if (getAuthTokenKind() === "session") return;
+      } else {
         setMeData(meJson);
+        if (!ADMIN_ROLES.includes(String(meJson.platform_role || ""))) {
+          setAdminGateNotice(tr(lang, "هذا الحساب لا يملك صلاحية إدارة المنصة.", "This account does not have platform administrator access."));
+          setAdminLocked(true);
+          return;
+        }
       }
       const usersRes = await fetch("/api/v1/admin/users", { headers: hdrs });
       if (usersRes.ok) {
@@ -110,8 +128,9 @@ export const PlatformAdminShell: React.FC = () => {
   };
 
   useEffect(() => {
-    if (getBearerHeaders().Authorization) void loadAccountAndUsers();
-  }, []);
+    void loadAccountAndUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken]);
 
   const loadSelectedStoreProfile = async (slug: string) => {
     if (!slug) return;
@@ -189,7 +208,7 @@ export const PlatformAdminShell: React.FC = () => {
       const res = await fetch("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: authEmail.trim(), password: authPassword }),
+        body: JSON.stringify({ identifier: authEmail.trim(), password: authPassword }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.access_token) {
@@ -201,8 +220,7 @@ export const PlatformAdminShell: React.FC = () => {
         });
         return;
       }
-      sessionStorage.setItem("spmp_bearer_token", String(data.access_token));
-      sessionStorage.setItem("spmp_api_key", String(data.access_token));
+      setAuthToken(String(data.access_token), "session");
       setMeData(data.user || null);
       setAuthPassword("");
       await loadAccountAndUsers();
@@ -224,8 +242,9 @@ export const PlatformAdminShell: React.FC = () => {
     } catch {
       // ignore
     }
-    sessionStorage.removeItem("spmp_bearer_token");
+    clearAuthToken();
     setMeData(null);
+    setPanelOpen(false);
     setProcModal({ open: true, status: "success", title: tr(lang, "تم تسجيل الخروج", "Signed out") });
   };
 
@@ -333,18 +352,28 @@ export const PlatformAdminShell: React.FC = () => {
     }
   };
 
-  const verifyAdminToken = async () => {
-    setAdminLoginError("");
+  const verifyAdminToken = async (token: string): Promise<string | void> => {
     try {
       const response = await fetch("/api/v1/auth/verify?require_admin=true", {
-        headers: { "X-Admin-Token": adminToken.trim() },
+        headers: { "X-Admin-Token": token },
       });
       if (!response.ok) throw new Error("invalid");
-      sessionStorage.setItem("spmp_api_key", adminToken.trim());
+      setAuthToken(token, "api");
       window.location.reload();
     } catch {
-      setAdminLoginError(tr(lang, "تعذر التحقق من رمز مدير المنصة.", "The Platform Admin token could not be verified."));
+      return tr(lang, "تعذر التحقق من رمز مدير المنصة.", "The Platform Admin token could not be verified.");
     }
+  };
+
+  const handleAdminCardSignedIn = async (data: LoginSuccessPayload): Promise<string | void> => {
+    const user = (data.user || {}) as Record<string, unknown>;
+    setMeData(user);
+    if (!ADMIN_ROLES.includes(String(user.platform_role || ""))) {
+      return tr(lang, "تم تسجيل الدخول، لكن هذا الحساب لا يملك صلاحية إدارة المنصة.", "Signed in, but this account does not have platform administrator access.");
+    }
+    setAdminGateNotice("");
+    setAdminLocked(false);
+    await loadAccountAndUsers();
   };
 
   // Create Store Modal state
@@ -398,10 +427,7 @@ export const PlatformAdminShell: React.FC = () => {
   const [regReviewNotes, setRegReviewNotes] = useState<Record<string, string>>({});
 
   const loadMerchantRegistrations = useCallback(async () => {
-    const token =
-      typeof window !== "undefined"
-        ? sessionStorage.getItem("spmp_api_key") || sessionStorage.getItem("spye_api_key") || ""
-        : "";
+    const token = getAuthToken();
     if (!token) return;
     setRegLoading(true);
     setRegQueueError("");
@@ -438,10 +464,7 @@ export const PlatformAdminShell: React.FC = () => {
   }, [adminLocked, section, loadMerchantRegistrations]);
 
   const handleReviewRegistration = async (id: string, decision: "approve" | "reject") => {
-    const token =
-      typeof window !== "undefined"
-        ? sessionStorage.getItem("spmp_api_key") || sessionStorage.getItem("spye_api_key") || ""
-        : "";
+    const token = getAuthToken();
     if (!token) return;
     setRegActionBusyId(id);
     setRegQueueError("");
@@ -475,10 +498,10 @@ export const PlatformAdminShell: React.FC = () => {
       setRegQueueNotice(
         decision === "approve"
           ? tr(
-              lang,
-              `تم اعتماد المتجر (${data.slug}) وتجهيز المستودع الرئيسي.`,
-              `Approved store (${data.slug}) and provisioned main warehouse.`
-            )
+            lang,
+            `تم اعتماد المتجر (${data.slug}) وتجهيز المستودع الرئيسي.`,
+            `Approved store (${data.slug}) and provisioned main warehouse.`
+          )
           : tr(lang, `تم رفض طلب المتجر (${data.slug}).`, `Rejected registration request (${data.slug}).`)
       );
       await loadMerchantRegistrations();
@@ -518,44 +541,32 @@ export const PlatformAdminShell: React.FC = () => {
     });
   }, [state.auditLogs, auditScopeFilter, auditQuery]);
 
-  // Sample Super-Admin Login / Lock View
-  if (adminLocked) {
+  // Auth gate: no token or a manual lock shows the bilingual sign-in card.
+  if (adminLocked || !authToken) {
+    const canContinue = !!authToken && (getAuthTokenKind() === "api" || ADMIN_ROLES.includes(String(meData?.platform_role || "")));
     return (
-      <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-7 space-y-6">
-          <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-              {tr(lang, "بوابة مشغلي المنصة — SPMP Super-Admin", "SPMP Platform Operator Console")}
-            </p>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-emerald-50">
-              {tr(lang, "تسجيل دخول إدارة المنصة (/admin)", "Platform Super-Admin Login Preview")}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {tr(
-                lang,
-                "وحدة مستقلة لإدارة جميع المتاجر، باقات SaaS والحصص، اعتمادات سداد الاشتراكات، وسجل حوكمة المنصة.",
-                "Isolated operator console for managing All Stores, SaaS Plans & Quotas, subscription payment proofs, and platform governance."
-              )}
-            </p>
-          </div>
-
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300" htmlFor="platformAdminToken">
-            {tr(lang, "رمز مدير المنصة", "Platform Admin API Token")}
-            <input id="platformAdminToken" type="password" autoComplete="current-password" value={adminToken}
-              onChange={(event) => setAdminToken(event.target.value)} className="mt-2 w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]" />
-          </label>
-          {adminLoginError && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{adminLoginError}</p>}
-
-          <button
-            type="button"
-            onClick={() => void verifyAdminToken()}
-            className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            <Unlock className="w-4 h-4" />
-            <span>{tr(lang, "دخول لوحة إدارة المنصة", "Unlock Platform Admin Console")}</span>
-          </button>
-        </div>
-      </div>
+      <AuthSignInCard
+        lang={lang}
+        eyebrow={tr(lang, "بوابة مشغلي المنصة — SPMP Super-Admin", "SPMP Platform Operator Console")}
+        title={tr(lang, "تسجيل دخول إدارة المنصة", "Platform Admin Sign In")}
+        subtitle={tr(
+          lang,
+          "وحدة مستقلة لإدارة جميع المتاجر، باقات SaaS والحصص، اعتمادات سداد الاشتراكات، وسجل حوكمة المنصة.",
+          "Isolated operator console for managing All Stores, SaaS Plans & Quotas, subscription payment proofs, and platform governance."
+        )}
+        notice={adminGateNotice || undefined}
+        onSignedIn={handleAdminCardSignedIn}
+        onApiToken={verifyAdminToken}
+        existingSession={
+          canContinue
+            ? {
+              label: String(meData?.full_name || meData?.email || tr(lang, "رمز API", "API token")),
+              onContinue: () => setAdminLocked(false),
+              onSignOut: () => void handlePasswordLogout(),
+            }
+            : undefined
+        }
+      />
     );
   }
 
@@ -592,129 +603,116 @@ export const PlatformAdminShell: React.FC = () => {
     count?: number;
     icon: React.ReactNode;
   }> = [
-    {
-      id: "platform_overview",
-      labelAr: "نظرة عامة على المنصة",
-      labelEn: "Platform Overview",
-      icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "all_stores",
-      labelAr: "جميع المتاجر",
-      labelEn: "All Stores",
-      count: state.stores.length,
-      icon: <Building2 className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "plans_quotas",
-      labelAr: "باقات SaaS والحصص",
-      labelEn: "SaaS Plans & Quotas",
-      count: state.plans.length,
-      icon: <Sliders className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "payment_approvals",
-      labelAr: "اعتمادات إشعارات السداد",
-      labelEn: "Payment Proof Approvals",
-      count: pendingSaasProofs.length || undefined,
-      icon: <CreditCard className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "audit_log",
-      labelAr: "سجل تدقيق الحوكمة",
-      labelEn: "Governance Audit Log",
-      count: state.auditLogs.length,
-      icon: <FileText className="w-4 h-4 shrink-0" />,
-    },
-  ];
+      {
+        id: "platform_overview",
+        labelAr: "نظرة عامة على المنصة",
+        labelEn: "Platform Overview",
+        icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "all_stores",
+        labelAr: "جميع المتاجر",
+        labelEn: "All Stores",
+        count: state.stores.length,
+        icon: <Building2 className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "plans_quotas",
+        labelAr: "باقات SaaS والحصص",
+        labelEn: "SaaS Plans & Quotas",
+        count: state.plans.length,
+        icon: <Sliders className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "payment_approvals",
+        labelAr: "اعتمادات إشعارات السداد",
+        labelEn: "Payment Proof Approvals",
+        count: pendingSaasProofs.length || undefined,
+        icon: <CreditCard className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "audit_log",
+        labelAr: "سجل تدقيق الحوكمة",
+        labelEn: "Governance Audit Log",
+        count: state.auditLogs.length,
+        icon: <FileText className="w-4 h-4 shrink-0" />,
+      },
+    ];
 
   const activeNav = navItems.find((n) => n.id === section) || navItems[0];
 
   return (
     <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex">
-      <section data-testid="spmp-platform-admin-live-panel" className="mb-3 rounded border p-3 space-y-2">
-        <div className="text-xs font-medium">Async Admin Jobs &amp; Restore Telemetry</div>
-        {adminJobs.activeJob && (
-          <div className="text-xs tabular-nums">
-            Job <bdi dir="ltr">{adminJobs.activeJob.jobId}</bdi>:{" "}
-            <strong>{adminJobs.activeJob.status}</strong> ({adminJobs.activeJob.progressPct ?? 0}%)
-          </div>
-        )}
-        {adminJobs.jobError && (
-          <div className="text-xs text-red-600">{adminJobs.jobError}</div>
-        )}
-      </section>
       {/* Isolated Platform Admin Sidebar */}
       {sidebarVisible && (
-      <aside className="w-64 border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex flex-col justify-between shrink-0 transition-all duration-200">
-        <div className="space-y-4">
-          <div className="pb-3 border-b border-slate-200 dark:border-[#18332a] space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>{tr(lang, "إدارة المنصة المركزية", "Platform Super-Admin")}</span>
+        <aside className="w-64 border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] p-4 flex flex-col justify-between shrink-0 transition-all duration-200">
+          <div className="space-y-4">
+            <div className="pb-3 border-b border-slate-200 dark:border-[#18332a] space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>{tr(lang, "إدارة المنصة المركزية", "Platform Super-Admin")}</span>
+              </div>
+              <p className="text-sm font-bold text-slate-900 dark:text-emerald-50">
+                {tr(lang, "منصة قطع الغيار — SPMP", "SPMP Control Plane")}
+              </p>
             </div>
-            <p className="text-sm font-bold text-slate-900 dark:text-emerald-50">
-              {tr(lang, "منصة قطع الغيار — SPMP", "SPMP Control Plane")}
-            </p>
-          </div>
 
-          <nav className="space-y-1">
-            {navItems.map((item) => {
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors ${
-                    active
+            <nav className="space-y-1">
+              {navItems.map((item) => {
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors ${active
                       ? "bg-slate-900 text-white dark:bg-emerald-600"
                       : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#112820]"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5 truncate">
-                    {item.icon}
-                    <span className="truncate">{tr(lang, item.labelAr, item.labelEn)}</span>
-                  </span>
-                  {item.count !== undefined && (
-                    <span className="font-mono text-[11px] tabular-nums opacity-80">
-                      {item.count}
+                      }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      {item.icon}
+                      <span className="truncate">{tr(lang, item.labelAr, item.labelEn)}</span>
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+                    {item.count !== undefined && (
+                      <span className="font-mono text-[11px] tabular-nums opacity-80">
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
-        <div className="pt-3 border-t border-slate-200 dark:border-[#18332a] text-xs text-slate-500 space-y-2">
-          <button
-            type="button"
-            onClick={() => navigateTo("landing")}
-            className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start transition-colors"
-          >
-            {tr(lang, "العودة لواجهة المنصة (/)", "Return to Platform Landing (/)")}
-          </button>
-        </div>
-      </aside>
+          <div className="pt-3 border-t border-slate-200 dark:border-[#18332a] text-xs text-slate-500 space-y-2">
+            <button
+              type="button"
+              onClick={() => navigateTo("landing")}
+              className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start transition-colors"
+            >
+              {tr(lang, "العودة لواجهة المنصة (/)", "Return to Platform Landing (/)")}
+            </button>
+          </div>
+        </aside>
       )}
 
       {/* Main Operator Viewport */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Operator Top Bar */}
-        <header className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-xs sm:text-sm">
-            <span className="text-slate-500 dark:text-slate-400">
+        <header className="border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0 flex-1 basis-40">
+            <span className="hidden sm:inline text-slate-500 dark:text-slate-400 truncate">
               {tr(lang, "إدارة المنصة", "Platform Admin")}
             </span>
-            <span className="text-slate-400">/</span>
-            <span className="font-bold text-slate-900 dark:text-emerald-50">
+            <span className="hidden sm:inline text-slate-400">/</span>
+            <span className="font-bold text-slate-900 dark:text-emerald-50 truncate">
               {tr(lang, activeNav.labelAr, activeNav.labelEn)}
             </span>
           </div>
 
           {/* Mobile section switcher + Lock button */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
             {meData && (
               <button
                 type="button"
@@ -723,17 +721,18 @@ export const PlatformAdminShell: React.FC = () => {
                   setPanelOpen(true);
                   void loadAccountAndUsers();
                 }}
-                className="inline-flex items-center gap-2 max-w-48 rounded-lg border border-slate-300 dark:border-[#214237] px-2 py-1 text-xs font-semibold hover:border-emerald-600"
+                className="inline-flex items-center gap-2 max-w-44 shrink-0 rounded-lg border border-slate-300 dark:border-[#214237] p-0.5 lg:px-2 lg:py-1 text-xs font-semibold hover:border-emerald-600"
                 title={String(meData.full_name || meData.email || "")}
+                aria-label={tr(lang, "ملفي الشخصي", "My Profile")}
               >
-                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7" />
-                <span className="truncate">{String(meData.full_name || meData.email || "")}</span>
+                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7 shrink-0" />
+                <span className="hidden lg:inline truncate">{String(meData.full_name || meData.email || "")}</span>
               </button>
             )}
             <select
               value={section}
               onChange={(e) => setSection(e.target.value as AdminSectionId)}
-              className="md:hidden px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+              className="md:hidden max-w-36 px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
             >
               {navItems.map((n) => (
                 <option key={n.id} value={n.id}>
@@ -745,9 +744,12 @@ export const PlatformAdminShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setSidebarVisible((v) => !v)}
-              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 transition-all duration-200"
+              title={sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
+              aria-label={sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
+              className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 transition-all duration-200"
             >
-              {sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
+              <Menu className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">{sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}</span>
             </button>
             <button
               type="button"
@@ -756,22 +758,39 @@ export const PlatformAdminShell: React.FC = () => {
                 void loadAccountAndUsers();
                 void loadSelectedStoreProfile(selectedStoreSlugForProfile);
               }}
-              className="px-2.5 py-1.5 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-all duration-200"
+              title={tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}
+              className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap px-2.5 py-1.5 text-xs rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition-all duration-200"
             >
-              {tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}
+              <UserRoundCog className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}</span>
             </button>
             <button
               type="button"
               onClick={() => setAdminLocked(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+              title={tr(lang, "قفل اللوحة / تسجيل الدخول", "Lock console / Login")}
+              className="inline-flex items-center gap-1.5 shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{tr(lang, "معاينة دخول المشغل", "Lock / Admin Login")}</span>
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{tr(lang, "قفل / دخول", "Lock / Login")}</span>
             </button>
           </div>
         </header>
+        {(adminJobs.activeJob || adminJobs.jobError) && (
+          <section data-testid="spmp-platform-admin-live-panel" className="mx-3 sm:mx-6 mt-3 rounded border p-3 space-y-2">
+            <div className="text-xs font-medium">Async Admin Jobs &amp; Restore Telemetry</div>
+            {adminJobs.activeJob && (
+              <div className="text-xs tabular-nums">
+                Job <bdi dir="ltr">{adminJobs.activeJob.jobId}</bdi>:{" "}
+                <strong>{adminJobs.activeJob.status}</strong> ({adminJobs.activeJob.progressPct ?? 0}%)
+              </div>
+            )}
+            {adminJobs.jobError && (
+              <div className="text-xs text-red-600">{adminJobs.jobError}</div>
+            )}
+          </section>
+        )}
 
-        <main className="flex-1 p-6 space-y-6 max-w-[1360px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 space-y-6 max-w-[1360px] w-full mx-auto min-w-0">
           {/* 1. PLATFORM OVERVIEW */}
           {section === "platform_overview" && (
             <div className="space-y-6">
@@ -934,7 +953,7 @@ export const PlatformAdminShell: React.FC = () => {
                 </button>
               </div>
 
-                            <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#081511] p-4 space-y-4">
+              <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#081511] p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
@@ -954,19 +973,18 @@ export const PlatformAdminShell: React.FC = () => {
                         key={stFilter}
                         type="button"
                         onClick={() => setRegStatusFilter(stFilter)}
-                        className={`px-2.5 py-1 rounded-lg font-medium border ${
-                          regStatusFilter === stFilter
-                            ? "bg-emerald-600 text-white border-emerald-600"
-                            : "bg-white dark:bg-[#0e221c] border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200"
-                        }`}
+                        className={`px-2.5 py-1 rounded-lg font-medium border ${regStatusFilter === stFilter
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-white dark:bg-[#0e221c] border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200"
+                          }`}
                       >
                         {stFilter === "pending"
                           ? tr(lang, "قيد المراجعة", "Pending")
                           : stFilter === "approved"
-                          ? tr(lang, "معتمد", "Approved")
-                          : stFilter === "rejected"
-                          ? tr(lang, "مرفوض", "Rejected")
-                          : tr(lang, "الكل", "All")}
+                            ? tr(lang, "معتمد", "Approved")
+                            : stFilter === "rejected"
+                              ? tr(lang, "مرفوض", "Rejected")
+                              : tr(lang, "الكل", "All")}
                       </button>
                     ))}
                     <button
@@ -1146,11 +1164,10 @@ export const PlatformAdminShell: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => toggleStoreActive(st.slug)}
-                                className={`px-2.5 py-1 rounded font-semibold whitespace-nowrap ${
-                                  st.isActive
-                                    ? "border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400"
-                                    : "bg-emerald-600 text-white"
-                                }`}
+                                className={`px-2.5 py-1 rounded font-semibold whitespace-nowrap ${st.isActive
+                                  ? "border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400"
+                                  : "bg-emerald-600 text-white"
+                                  }`}
                               >
                                 {st.isActive
                                   ? tr(lang, "تعليق المتجر", "Suspend")
@@ -1403,15 +1420,14 @@ export const PlatformAdminShell: React.FC = () => {
                         key={sc}
                         type="button"
                         onClick={() => setAuditScopeFilter(sc)}
-                        className={`px-3 py-1 rounded-md font-semibold ${
-                          auditScopeFilter === sc ? "bg-emerald-600 text-white" : ""
-                        }`}
+                        className={`px-3 py-1 rounded-md font-semibold ${auditScopeFilter === sc ? "bg-emerald-600 text-white" : ""
+                          }`}
                       >
                         {sc === "all"
                           ? tr(lang, "الكل", "All")
                           : sc === "platform"
-                          ? tr(lang, "إدارة المنصة", "Platform")
-                          : tr(lang, "المتاجر", "Stores")}
+                            ? tr(lang, "إدارة المنصة", "Platform")
+                            : tr(lang, "المتاجر", "Stores")}
                       </button>
                     ))}
                   </div>
@@ -1671,9 +1687,9 @@ export const PlatformAdminShell: React.FC = () => {
 
             {panelTab === "session" && (
               <form onSubmit={handlePasswordLogin} className="rounded-xl border p-4 space-y-3 text-xs bg-slate-50 dark:bg-[#0d211b]">
-                <p className="font-bold">{tr(lang, "تسجيل الدخول بالبريد وكلمة المرور", "Sign in with Email & Password")}</p>
-                <input type="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="email@spareparts-ye.online" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                <input type="password" required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Password" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                <p className="font-bold">{tr(lang, "تسجيل الدخول باسم المستخدم أو البريد", "Sign in with Username or Email")}</p>
+                <input type="text" required autoComplete="username" dir="ltr" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder={tr(lang, "اسم المستخدم أو البريد الإلكتروني", "Username or Email")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                <input type="password" required autoComplete="current-password" value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder={tr(lang, "كلمة المرور", "Password")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
                 <div className="flex items-center gap-2">
                   <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
                     {tr(lang, "تسجيل الدخول", "Login")}
@@ -1686,33 +1702,42 @@ export const PlatformAdminShell: React.FC = () => {
             )}
 
             {panelTab === "user_profile" && (
-              <form onSubmit={handleSaveUserProfile} className="space-y-3 text-xs rounded-xl border p-4 bg-slate-50 dark:bg-[#0d211b]">
-                <p className="font-bold">{tr(lang, "الملف الشخصي القياسي للمستخدم", "Standard User Profile")}</p>
-                {meData ? (
-                  <>
-                    <div className="flex items-center gap-3">
-                      <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
-                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
-                        {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
-                        <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleUserAvatarUpload(event)} />
-                      </label>
-                      <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
-                    </div>
-                    <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder="Full Name" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    <div className="grid grid-cols-2 gap-2">
-                      <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder="Phone" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={String(meData.city || "")} onChange={(e) => setMeData({ ...meData, city: e.target.value })} placeholder="City" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    </div>
-                    <input type="text" value={String(meData.job_title || "")} onChange={(e) => setMeData({ ...meData, job_title: e.target.value })} placeholder="Job Title" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    <textarea value={String(meData.bio || "")} onChange={(e) => setMeData({ ...meData, bio: e.target.value })} placeholder="Bio / Notes" rows={2} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
-                      {tr(lang, "حفظ الملف الشخصي", "Save Profile")}
-                    </button>
-                  </>
-                ) : (
-                  <p className="text-slate-500">{tr(lang, "سجّل الدخول أولاً لعرض وتعديل الملف الشخصي.", "Sign in first to view and edit your profile.")}</p>
+              <div className="space-y-4">
+                <form onSubmit={handleSaveUserProfile} className="space-y-3 text-xs rounded-xl border p-4 bg-slate-50 dark:bg-[#0d211b]">
+                  <p className="font-bold">{tr(lang, "الملف الشخصي القياسي للمستخدم", "Standard User Profile")}</p>
+                  {meData ? (
+                    <>
+                      <div className="flex items-center gap-3">
+                        <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
+                        <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
+                          {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
+                          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleUserAvatarUpload(event)} />
+                        </label>
+                        <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
+                      </div>
+                      <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder="Full Name" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder="Phone" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                        <input type="text" value={String(meData.city || "")} onChange={(e) => setMeData({ ...meData, city: e.target.value })} placeholder="City" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      </div>
+                      <input type="text" value={String(meData.job_title || "")} onChange={(e) => setMeData({ ...meData, job_title: e.target.value })} placeholder="Job Title" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      <textarea value={String(meData.bio || "")} onChange={(e) => setMeData({ ...meData, bio: e.target.value })} placeholder="Bio / Notes" rows={2} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">
+                        {tr(lang, "حفظ الملف الشخصي", "Save Profile")}
+                      </button>
+                    </>
+                  ) : (
+                    <p className="text-slate-500">{tr(lang, "سجّل الدخول أولاً لعرض وتعديل الملف الشخصي.", "Sign in first to view and edit your profile.")}</p>
+                  )}
+                </form>
+                {meData && (
+                  <ChangePasswordForm
+                    lang={lang}
+                    getHeaders={getBearerHeaders}
+                    onDone={(message) => setProcModal({ open: true, status: "success", title: tr(lang, "تم تغيير كلمة المرور", "Password changed"), message })}
+                  />
                 )}
-              </form>
+              </div>
             )}
 
             {panelTab === "users_cp" && (

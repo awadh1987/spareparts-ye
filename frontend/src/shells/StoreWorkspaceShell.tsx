@@ -14,6 +14,7 @@ import {
   CreditCard,
   LayoutDashboard,
   Lock,
+  Menu,
   PackagePlus,
   Printer,
   Send,
@@ -21,7 +22,6 @@ import {
   ShieldAlert,
   ShoppingCart,
   Truck,
-  Unlock,
   UserRoundCog,
   Wallet,
   Wrench,
@@ -34,6 +34,14 @@ import { RbacAndBackupView } from "../components/workspace/RbacAndBackupView.tsx
 import { RbacReadOnlyBanner } from "../components/workspace/RbacLockBadge.tsx";
 import { TreasuryAndStatementsView } from "../components/workspace/TreasuryAndStatementsView.tsx";
 import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
+import { AuthSignInCard, ChangePasswordForm, type LoginSuccessPayload } from "../components/AuthSignInCard.tsx";
+import {
+  authHeaders,
+  clearAuthToken,
+  getAuthTokenKind,
+  setAuthToken,
+  useAuthToken,
+} from "../utils/authSession.ts";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type {
   ConditionGrade,
@@ -107,14 +115,8 @@ export const StoreWorkspaceShell: React.FC = () => {
     updateStoreBranding,
     markStoreNotificationsRead,
   } = useSpmp();
-  const workspaceSessionToken =
-    typeof window !== "undefined"
-      ? window.sessionStorage.getItem("spmp_workspace_token") ||
-        window.sessionStorage.getItem("spmp_api_key") ||
-        window.sessionStorage.getItem("spye_api_key") ||
-        ""
-      : "";
-  const workspaceSession = useStoreWorkspaceSession(activeStore?.id, workspaceSessionToken);
+  const authToken = useAuthToken();
+  const workspaceSession = useStoreWorkspaceSession(activeStore?.id, authToken);
 
   const [section, setSection] = useState<WorkspaceSectionId>("overview");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -128,8 +130,6 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [notifDrawerOpen, setNotifDrawerOpen] = useState<boolean>(false);
   const [panelOpen, setPanelOpen] = useState<boolean>(false);
   const [panelTab, setPanelTab] = useState<"session" | "user_profile" | "users_cp" | "store_profile">("user_profile");
-  const [loginToken, setLoginToken] = useState("");
-  const [loginError, setLoginError] = useState("");
   const [panelError, setPanelError] = useState("");
   const [meData, setMeData] = useState<Record<string, unknown> | null>(null);
   const [panelUsers, setPanelUsers] = useState<Array<Record<string, unknown>>>([]);
@@ -158,15 +158,7 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
   const [logoUploadBusy, setLogoUploadBusy] = useState(false);
 
-  const getBearerHeaders = (): Record<string, string> => {
-    const token =
-      sessionStorage.getItem("spmp_bearer_token") ||
-      sessionStorage.getItem("spmp_workspace_token") ||
-      sessionStorage.getItem("spmp_api_key") ||
-      sessionStorage.getItem("spye_api_key") ||
-      "";
-    return token ? { Authorization: `Bearer ${token}`, "X-API-Key": token } : {};
-  };
+  const getBearerHeaders = (): Record<string, string> => authHeaders();
 
   const loadWorkspaceAccount = async () => {
     setPanelError("");
@@ -179,10 +171,11 @@ export const StoreWorkspaceShell: React.FC = () => {
     try {
       const meResponse = await fetch("/api/v1/auth/me", { headers });
       const meJson = await meResponse.json().catch(() => ({}));
-      if (!meResponse.ok) {
+      if (!meResponse.ok || meJson.authenticated === false) {
         setMeData(null);
         setPanelUsers([]);
-        setPanelError(typeof meJson.detail === "string" ? meJson.detail : tr(lang, "سجّل الدخول لعرض بيانات الحساب.", "Sign in to load account details."));
+        // A dead password session is cleared so the sign-in card appears; static API tokens are kept.
+        if (meJson.authenticated === false && getAuthTokenKind() === "session") clearAuthToken();
         return;
       }
       setMeData(meJson);
@@ -200,8 +193,13 @@ export const StoreWorkspaceShell: React.FC = () => {
   };
 
   useEffect(() => {
-    if (getBearerHeaders().Authorization) void loadWorkspaceAccount();
-  }, []);
+    if (authToken) void loadWorkspaceAccount();
+    else {
+      setMeData(null);
+      setPanelUsers([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken]);
 
   const loadWorkspaceStoreProfile = async () => {
     const profileSlug = activeStore?.slug || "sanaa-auto-parts";
@@ -292,15 +290,14 @@ export const StoreWorkspaceShell: React.FC = () => {
       const response = await fetch("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: authEmail.trim(), password: authPassword }),
+        body: JSON.stringify({ identifier: authEmail.trim(), password: authPassword }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.access_token) {
         setSwProcModal({ open: true, status: "error", title: tr(lang, "فشل تسجيل الدخول", "Login failed"), message: typeof data.detail === "string" ? data.detail : undefined });
         return;
       }
-      sessionStorage.setItem("spmp_bearer_token", String(data.access_token));
-      sessionStorage.setItem("spmp_api_key", String(data.access_token));
+      setAuthToken(String(data.access_token), "session");
       setMeData(data.user || null);
       setAuthPassword("");
       await loadWorkspaceAccount();
@@ -311,21 +308,15 @@ export const StoreWorkspaceShell: React.FC = () => {
   };
 
   const handleProfileLogout = async () => {
-    const activeToken = sessionStorage.getItem("spmp_bearer_token") || "";
     try {
       await fetch("/api/v1/auth/logout", { method: "POST", headers: getBearerHeaders() });
     } catch {
       // Clear the local session even when the network is unavailable.
     }
-    sessionStorage.removeItem("spmp_bearer_token");
-    if (activeToken && sessionStorage.getItem("spmp_api_key") === activeToken) {
-      sessionStorage.removeItem("spmp_api_key");
-    }
-    if (activeToken && sessionStorage.getItem("spmp_workspace_token") === activeToken) {
-      sessionStorage.removeItem("spmp_workspace_token");
-    }
+    clearAuthToken();
     setMeData(null);
     setPanelUsers([]);
+    setPanelOpen(false);
     setSwProcModal({ open: true, status: "success", title: tr(lang, "تم تسجيل الخروج", "Signed out") });
   };
 
@@ -400,18 +391,31 @@ export const StoreWorkspaceShell: React.FC = () => {
     }
   };
 
-  const verifyWorkspaceToken = async () => {
-    setLoginError("");
+  const verifyWorkspaceToken = async (token: string): Promise<string | void> => {
     try {
       const response = await fetch("/api/v1/auth/verify", {
-        headers: { "X-API-Key": loginToken.trim() },
+        headers: { "X-API-Key": token },
       });
       if (!response.ok) throw new Error("invalid");
-      sessionStorage.setItem("spmp_api_key", loginToken.trim());
+      setAuthToken(token, "api");
+      // Static API tokens unlock server-side data loaded at boot, so reload once.
       window.location.reload();
     } catch {
-      setLoginError(tr(lang, "تعذر التحقق من رمز دخول المتجر.", "The Store access token could not be verified."));
+      return tr(lang, "تعذر التحقق من رمز دخول المتجر.", "The Store access token could not be verified.");
     }
+  };
+
+  const handleCardSignedIn = async (data: LoginSuccessPayload) => {
+    setMeData((data.user as Record<string, unknown>) || null);
+    const memberships = Array.isArray(data.memberships) ? data.memberships : [];
+    const memberSlugs = memberships.map((m) => String(m.slug || "")).filter(Boolean);
+    if (memberSlugs.length && !memberSlugs.includes(activeStore.slug)) {
+      const target = memberSlugs.find((slug) => state.stores.some((s) => s.slug === slug));
+      if (target) setActiveStoreSlug(target);
+    }
+    setWorkspaceLocked(false);
+    await loadWorkspaceAccount();
+    // Workspace context reloads automatically because the auth token changed.
   };
 
   // Catalog & Add Part Modal state
@@ -617,86 +621,78 @@ export const StoreWorkspaceShell: React.FC = () => {
   const profileStorefrontUrl = `https://${profileStoreHost}/`;
   const profilePortalUrl = `https://${profileStoreHost}/portal/${encodeURIComponent(profileStoreSlug)}`;
 
-  // Sample Login / Lock View with 6 Staff Roles
-  if (workspaceLocked) {
+  // Auth gate: no token, a 401 from workspace context, or a manual lock shows the sign-in card.
+  const authKind = getAuthTokenKind();
+  const sessionRejected = authKind === "session" && workspaceSession.unauthorized;
+  const needsSignIn = !authToken || sessionRejected;
+  if (workspaceLocked || needsSignIn) {
     return (
-      <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] flex items-center justify-center p-6">
-        <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-7 space-y-6">
-          <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-              {tr(lang, "معاينة تسجيل دخول المتجر — SPMP", "SPMP Store Workspace Login Preview")}
-            </p>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-emerald-50">
-              {tr(lang, "دخول مساحة عمل المتجر (/app)", "Sign In to Store ERP Workspace")}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {tr(
-                lang,
-                "اختر المتجر وأحد الأدوار التشغيلية الستة لمعاينة الكتالوج، المشتريات، المستودعات، التوصيل POD، الخزائن، والحوكمة.",
-                "Select a sample Store and any of the 6 RBAC staff roles to inspect ERP operations and read-only enforcement."
-              )}
-            </p>
+      <AuthSignInCard
+        lang={lang}
+        eyebrow={tr(lang, "مساحة عمل المتجر — SPMP", "SPMP Store Workspace")}
+        title={tr(lang, "تسجيل الدخول إلى مساحة عمل المتجر", "Sign In to Store Workspace")}
+        subtitle={tr(
+          lang,
+          "سجّل الدخول باسم المستخدم أو البريد الإلكتروني وكلمة المرور للوصول إلى الكتالوج والمشتريات والمستودعات والخزينة.",
+          "Sign in with your username or email and password to access catalog, procurement, warehouses and treasury."
+        )}
+        notice={
+          sessionRejected && authToken
+            ? tr(lang, "انتهت صلاحية الجلسة أو لا تملك صلاحية لهذا المتجر. يرجى تسجيل الدخول مجدداً.", "Your session expired or has no access to this store. Please sign in again.")
+            : undefined
+        }
+        onSignedIn={handleCardSignedIn}
+        onApiToken={verifyWorkspaceToken}
+        existingSession={
+          !needsSignIn
+            ? {
+              label: String(meData?.full_name || meData?.email || tr(lang, "رمز API", "API token")),
+              onContinue: () => setWorkspaceLocked(false),
+              onSignOut: () => void handleProfileLogout(),
+            }
+            : undefined
+        }
+      >
+        <div className="space-y-3 text-xs border-t border-slate-200 dark:border-[#1c382f] pt-4">
+          <div>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5" htmlFor="workspaceTargetStore">
+              {tr(lang, "المتجر", "Target Store")}
+            </label>
+            <select
+              id="workspaceTargetStore"
+              value={activeStore.slug}
+              onChange={(e) => setActiveStoreSlug(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] font-medium"
+            >
+              {state.stores.map((s) => (
+                <option key={s.id} value={s.slug}>
+                  {tr(lang, s.nameAr, s.nameEn)} ({s.defaultCurrency})
+                </option>
+              ))}
+            </select>
           </div>
-
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5" htmlFor="workspaceApiToken">
-                {tr(lang, "رمز دخول موظفي المتجر", "Store Staff API Token")}
-              </label>
-              <input id="workspaceApiToken" type="password" autoComplete="current-password" value={loginToken}
-                onChange={(event) => setLoginToken(event.target.value)} className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]" />
-              {loginError && <p role="alert" className="text-rose-700 dark:text-rose-300 mt-2">{loginError}</p>}
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {tr(lang, "المتجر", "Target Store")}
-              </label>
-              <select
-                value={activeStore.slug}
-                onChange={(e) => setActiveStoreSlug(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] font-medium"
-              >
-                {state.stores.map((s) => (
-                  <option key={s.id} value={s.slug}>
-                    {tr(lang, s.nameAr, s.nameEn)} ({s.defaultCurrency})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {tr(lang, "الدور الوظيفي للمعاينة (6 أدوار RBAC)", "Staff Role Persona (6 RBAC Roles)")}
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {STAFF_ROLES.map((role) => (
-                  <button
-                    key={role.id}
-                    type="button"
-                    onClick={() => setActiveStaffRole(role.id)}
-                    className={`py-2 px-3 rounded-lg border font-semibold text-start transition-colors ${
-                      activeStaffRole === role.id
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+          <details className="rounded-lg border border-slate-200 dark:border-[#1c382f] px-3 py-2">
+            <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+              {tr(lang, "الدور الوظيفي للمعاينة (6 أدوار RBAC)", "Staff Role Persona (6 RBAC Roles)")}
+            </summary>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+              {STAFF_ROLES.map((role) => (
+                <button
+                  key={role.id}
+                  type="button"
+                  onClick={() => setActiveStaffRole(role.id)}
+                  className={`py-2 px-3 rounded-lg border font-semibold text-start transition-colors ${activeStaffRole === role.id
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
                     }`}
-                  >
-                    {tr(lang, role.nameAr, role.nameEn)}
-                  </button>
-                ))}
-              </div>
+                >
+                  {tr(lang, role.nameAr, role.nameEn)}
+                </button>
+              ))}
             </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void verifyWorkspaceToken()}
-            className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            <Unlock className="w-4 h-4" />
-            <span>{tr(lang, "فتح لوحة مساحة عمل المتجر", "Unlock & Enter Store Workspace")}</span>
-          </button>
+          </details>
         </div>
-      </div>
+      </AuthSignInCard>
     );
   }
 
@@ -843,7 +839,7 @@ export const StoreWorkspaceShell: React.FC = () => {
           labelEn: "Sales, Orders & RFQs",
           badge:
             storeOrders.filter((o) => o.status === "submitted").length +
-              storeRfqs.filter((r) => r.status === "open").length || undefined,
+            storeRfqs.filter((r) => r.status === "open").length || undefined,
           icon: <ShoppingCart className="w-4 h-4 shrink-0" />,
         },
       ],
@@ -858,7 +854,7 @@ export const StoreWorkspaceShell: React.FC = () => {
           labelEn: "Procurement (PO / GRN / Bills)",
           badge:
             storePurchaseOrders.filter((p) => p.status !== "grn_posted").length +
-              storeVendorBills.filter((b) => b.status !== "paid").length || undefined,
+            storeVendorBills.filter((b) => b.status !== "paid").length || undefined,
           icon: <ClipboardList className="w-4 h-4 shrink-0" />,
         },
         {
@@ -873,8 +869,8 @@ export const StoreWorkspaceShell: React.FC = () => {
           labelEn: "Pick/Pack & Dispatch (POD)",
           badge:
             storeOrders.filter((o) => o.status === "confirmed").length +
-              storeTrips.filter((t) => t.status === "trip_planned" || t.status === "in_transit")
-                .length || undefined,
+            storeTrips.filter((t) => t.status === "trip_planned" || t.status === "in_transit")
+              .length || undefined,
           icon: <Truck className="w-4 h-4 shrink-0" />,
         },
       ],
@@ -917,131 +913,125 @@ export const StoreWorkspaceShell: React.FC = () => {
 
   return (
     <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex">
-      <div data-testid="spmp-workspace-live-panel" className="mb-3 space-y-2">
-        <RbacReadOnlyBanner lockState={workspaceSession.getActionGate()} />
-      </div>
       {/* Collapsible Grouped trading-ye ERP Sidebar */}
-{sidebarVisible && (
-      <aside
-        className={`no-print border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] flex flex-col justify-between shrink-0 transition-all duration-150 ${
-          sidebarCollapsed ? "w-18" : "w-68"
-        }`}
-      >
-        <div className="p-3 space-y-4">
-          {/* Store Title & Collapse Button */}
-          <div className="flex items-center justify-between gap-2 px-1.5 py-1 border-b border-slate-200 dark:border-[#18332a] pb-3">
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-                  {tr(lang, "مساحة عمل المتجر", "Store ERP Workspace")}
-                </p>
-                <p className="text-sm font-bold text-slate-900 dark:text-emerald-50 truncate">
-                  {tr(lang, activeStore.nameAr, activeStore.nameEn)}
-                </p>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              title={tr(lang, "طي / توسيع القائمة الجانبية", "Collapse / Expand Sidebar")}
-              className="p-2 rounded-lg border border-slate-200 dark:border-[#214237] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#112820] mx-auto"
-            >
-              <CollapseIcon className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Grouped Navigation Sections */}
-          <nav className="space-y-4">
-            {navGroups.map((group, gIdx) => (
-              <div key={gIdx} className="space-y-1">
-                {!sidebarCollapsed && (
-                  <p className="px-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                    {tr(lang, group.groupLabelAr, group.groupLabelEn)}
+      {sidebarVisible && (
+        <aside
+          className={`no-print border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] flex flex-col justify-between shrink-0 transition-all duration-150 ${sidebarCollapsed ? "w-18" : "w-68"
+            }`}
+        >
+          <div className="p-3 space-y-4">
+            {/* Store Title & Collapse Button */}
+            <div className="flex items-center justify-between gap-2 px-1.5 py-1 border-b border-slate-200 dark:border-[#18332a] pb-3">
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
+                    {tr(lang, "مساحة عمل المتجر", "Store ERP Workspace")}
                   </p>
-                )}
-                {group.items.map((item) => {
-                  const isCurrent = section === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      title={tr(lang, item.labelAr, item.labelEn)}
-                      onClick={() => setSection(item.id)}
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                        isCurrent
-                          ? "bg-emerald-600 text-white"
-                          : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#112820]"
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2.5 min-w-0">
-                        {item.icon}
-                        {!sidebarCollapsed && (
-                          <span className="truncate">{tr(lang, item.labelAr, item.labelEn)}</span>
-                        )}
-                      </span>
-                      {!sidebarCollapsed && item.badge !== undefined && (
-                        <span
-                          className={`font-mono text-[11px] tabular-nums ${
-                            isCurrent
-                              ? "text-emerald-100"
-                              : "text-emerald-700 dark:text-emerald-400"
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
-        </div>
+                  <p className="text-sm font-bold text-slate-900 dark:text-emerald-50 truncate">
+                    {tr(lang, activeStore.nameAr, activeStore.nameEn)}
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                title={tr(lang, "طي / توسيع القائمة الجانبية", "Collapse / Expand Sidebar")}
+                className="p-2 rounded-lg border border-slate-200 dark:border-[#214237] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#112820] mx-auto"
+              >
+                <CollapseIcon className="w-4 h-4" />
+              </button>
+            </div>
 
-        {/* Bottom Storefront & Portal Quick Links */}
-        {!sidebarCollapsed && (
-          <div className="p-3 border-t border-slate-200 dark:border-[#18332a] space-y-1.5 text-xs">
-            <a
-              href={`/portal/${encodeURIComponent(activeStore.slug)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start truncate transition-colors"
-            >
-              {tr(lang, "معاينة بوابة عملاء المتجر (POD)", "Open Store Client Portal")}
-            </a>
-            <a
-              href={`/store/${encodeURIComponent(activeStore.slug)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start truncate transition-colors"
-            >
-              {tr(lang, "معاينة واجهة المتجر العامة", "View Public Storefront")}
-            </a>
+            {/* Grouped Navigation Sections */}
+            <nav className="space-y-4">
+              {navGroups.map((group, gIdx) => (
+                <div key={gIdx} className="space-y-1">
+                  {!sidebarCollapsed && (
+                    <p className="px-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                      {tr(lang, group.groupLabelAr, group.groupLabelEn)}
+                    </p>
+                  )}
+                  {group.items.map((item) => {
+                    const isCurrent = section === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={tr(lang, item.labelAr, item.labelEn)}
+                        onClick={() => setSection(item.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${isCurrent
+                            ? "bg-emerald-600 text-white"
+                            : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#112820]"
+                          }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          {item.icon}
+                          {!sidebarCollapsed && (
+                            <span className="truncate">{tr(lang, item.labelAr, item.labelEn)}</span>
+                          )}
+                        </span>
+                        {!sidebarCollapsed && item.badge !== undefined && (
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${isCurrent
+                                ? "text-emerald-100"
+                                : "text-emerald-700 dark:text-emerald-400"
+                              }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
           </div>
-        )}
-      </aside>
+
+          {/* Bottom Storefront & Portal Quick Links */}
+          {!sidebarCollapsed && (
+            <div className="p-3 border-t border-slate-200 dark:border-[#18332a] space-y-1.5 text-xs">
+              <a
+                href={`/portal/${encodeURIComponent(activeStore.slug)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start truncate transition-colors"
+              >
+                {tr(lang, "معاينة بوابة عملاء المتجر (POD)", "Open Store Client Portal")}
+              </a>
+              <a
+                href={`/store/${encodeURIComponent(activeStore.slug)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start truncate transition-colors"
+              >
+                {tr(lang, "معاينة واجهة المتجر العامة", "View Public Storefront")}
+              </a>
+            </div>
+          )}
+        </aside>
       )}
 
       {/* Main Workspace Canvas */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Strict Dashboard Top Bar Contract: Breadcrumb on start, max 2 actions on end */}
-        <header className="no-print border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-6 py-3.5 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+        {/* Strict Dashboard Top Bar Contract: breadcrumb on start, actions wrap on narrow viewports */}
+        <header className="no-print border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0 flex-1 basis-40">
             <StoreLogo
               name={tr(lang, activeStore.nameAr, activeStore.nameEn)}
               imageUrl={activeStore.logoUrl}
-              className="w-9 h-9"
+              className="w-8 h-8 sm:w-9 sm:h-9 shrink-0"
             />
-            <span className="text-slate-500 dark:text-slate-400 truncate">
+            <span className="hidden sm:inline text-slate-500 dark:text-slate-400 truncate">
               {tr(lang, activeStore.nameAr, activeStore.nameEn)}
             </span>
-            <span className="text-slate-400">/</span>
+            <span className="hidden sm:inline text-slate-400">/</span>
             <span className="font-bold text-slate-900 dark:text-emerald-50 truncate">
               {tr(lang, activeNavObj.labelAr, activeNavObj.labelEn)}
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
             {meData && (
               <button
                 type="button"
@@ -1049,51 +1039,61 @@ export const StoreWorkspaceShell: React.FC = () => {
                   setPanelTab("user_profile");
                   openProfilesPanel();
                 }}
-                className="inline-flex items-center gap-2 px-2 py-1 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-semibold max-w-48"
+                className="inline-flex items-center gap-2 p-0.5 lg:px-2 lg:py-1 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-semibold max-w-44 shrink-0"
                 title={String(meData.full_name || meData.email || "")}
+                aria-label={tr(lang, "ملفي الشخصي", "My Profile")}
               >
-                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7" />
-                <span className="truncate">{String(meData.full_name || meData.email || "")}</span>
+                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7 shrink-0" />
+                <span className="hidden lg:inline truncate">{String(meData.full_name || meData.email || "")}</span>
               </button>
             )}
             <button
               type="button"
               onClick={openProfilesPanel}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              title={tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
             >
-              <UserRoundCog className="w-3.5 h-3.5" />
-              <span>{tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}</span>
+              <UserRoundCog className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}</span>
             </button>
             <button
               type="button"
               onClick={() => setSidebarVisible((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-xs font-medium transition-all duration-200 whitespace-nowrap shrink-0"
+              title={sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
+              aria-label={sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-xs font-medium transition-all duration-200 whitespace-nowrap shrink-0"
             >
-              <span>{sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}</span>
+              <Menu className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">{sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}</span>
             </button>
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-xs font-semibold text-slate-800 dark:text-emerald-50 transition-colors whitespace-nowrap shrink-0"
+              title={tr(lang, "التنبيهات", "Alerts")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-xs font-semibold text-slate-800 dark:text-emerald-50 transition-colors whitespace-nowrap shrink-0"
             >
-              <Bell className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>{tr(lang, "التنبيهات", "Alerts")}</span>
+              <Bell className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden lg:inline">{tr(lang, "التنبيهات", "Alerts")}</span>
               <span className="font-mono tabular-nums">({unreadNotifCount})</span>
             </button>
 
             <button
               type="button"
               onClick={() => setWorkspaceLocked(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+              title={tr(lang, "قفل مساحة العمل / تسجيل الدخول", "Lock workspace / Login")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{tr(lang, "معاينة شاشة الدخول", "Login Preview")}</span>
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{tr(lang, "قفل / دخول", "Lock / Login")}</span>
             </button>
           </div>
         </header>
+        <div data-testid="spmp-workspace-live-panel" className="no-print px-3 sm:px-6 pt-3 empty:hidden">
+          <RbacReadOnlyBanner lockState={workspaceSession.getActionGate()} />
+        </div>
 
         {/* Section Content */}
-        <main className="flex-1 p-6 space-y-6 max-w-[1380px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 space-y-6 max-w-[1380px] w-full mx-auto min-w-0">
           {/* Workspace Operational Context & Active Staff Role (RBAC) Bar */}
           <div className="no-print px-4 py-3 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
@@ -1239,9 +1239,8 @@ export const StoreWorkspaceShell: React.FC = () => {
                       storeNotifications.slice(0, 6).map((ntf) => (
                         <div
                           key={ntf.id}
-                          className={`p-3.5 text-xs space-y-1 ${
-                            !ntf.isRead ? "bg-emerald-50/40 dark:bg-emerald-950/20" : ""
-                          }`}
+                          className={`p-3.5 text-xs space-y-1 ${!ntf.isRead ? "bg-emerald-50/40 dark:bg-emerald-950/20" : ""
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold text-slate-900 dark:text-emerald-50">
@@ -1658,8 +1657,8 @@ export const StoreWorkspaceShell: React.FC = () => {
 
                         <div className="flex items-center gap-3">
                           {rfq.status === "quoted" &&
-                          rfq.quotedPrice !== undefined &&
-                          rfq.quotedCurrency ? (
+                            rfq.quotedPrice !== undefined &&
+                            rfq.quotedCurrency ? (
                             <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
                               {tr(lang, "تم التسعير:", "Quoted:")}{" "}
                               {formatMoney(rfq.quotedPrice, rfq.quotedCurrency)}
@@ -1796,18 +1795,16 @@ export const StoreWorkspaceShell: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSimMode("adjust")}
-                      className={`px-3 py-1.5 rounded-md font-semibold ${
-                        simMode === "adjust" ? "bg-emerald-600 text-white" : ""
-                      }`}
+                      className={`px-3 py-1.5 rounded-md font-semibold ${simMode === "adjust" ? "bg-emerald-600 text-white" : ""
+                        }`}
                     >
                       {tr(lang, "تسوية جردية (+/-)", "Stock Adjustment")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setSimMode("transfer")}
-                      className={`px-3 py-1.5 rounded-md font-semibold ${
-                        simMode === "transfer" ? "bg-emerald-600 text-white" : ""
-                      }`}
+                      className={`px-3 py-1.5 rounded-md font-semibold ${simMode === "transfer" ? "bg-emerald-600 text-white" : ""
+                        }`}
                     >
                       {tr(lang, "تحويل بين مستودعين", "Warehouse Transfer")}
                     </button>
@@ -2471,9 +2468,8 @@ export const StoreWorkspaceShell: React.FC = () => {
               {storeNotifications.map((n) => (
                 <div
                   key={n.id}
-                  className={`p-4 text-xs space-y-1 ${
-                    !n.isRead ? "bg-emerald-50/40 dark:bg-emerald-950/25" : ""
-                  }`}
+                  className={`p-4 text-xs space-y-1 ${!n.isRead ? "bg-emerald-50/40 dark:bg-emerald-950/25" : ""
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-bold">{tr(lang, n.titleAr, n.titleEn)}</span>
@@ -2531,10 +2527,10 @@ export const StoreWorkspaceShell: React.FC = () => {
 
               {panelTab === "session" && (
                 <form onSubmit={handleProfileLogin} className="rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 space-y-3 text-xs bg-slate-50 dark:bg-[#0d211b]">
-                  <p className="font-bold">{tr(lang, "تسجيل الدخول بالبريد وكلمة المرور", "Sign in with Email & Password")}</p>
-                  {meData && <p className="text-emerald-700 dark:text-emerald-300">{String(meData.email || "")}</p>}
-                  <input type="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="email@spareparts-ye.online" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                  <input type="password" required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder={tr(lang, "كلمة المرور", "Password")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                  <p className="font-bold">{tr(lang, "تسجيل الدخول باسم المستخدم أو البريد", "Sign in with Username or Email")}</p>
+                  {meData && <p className="text-emerald-700 dark:text-emerald-300">{String(meData.email || "")}{meData.username ? ` · @${String(meData.username)}` : ""}</p>}
+                  <input type="text" required autoComplete="username" dir="ltr" value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder={tr(lang, "اسم المستخدم أو البريد الإلكتروني", "Username or Email")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                  <input type="password" required autoComplete="current-password" value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder={tr(lang, "كلمة المرور", "Password")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
                   <div className="flex items-center gap-2">
                     <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{tr(lang, "تسجيل الدخول", "Login")}</button>
                     <button type="button" onClick={() => void handleProfileLogout()} className="px-4 py-2 rounded-lg border font-semibold">{tr(lang, "تسجيل الخروج", "Logout")}</button>
@@ -2543,28 +2539,37 @@ export const StoreWorkspaceShell: React.FC = () => {
               )}
 
               {panelTab === "user_profile" && (
-                <form onSubmit={handleSaveWorkspaceUserProfile} className="space-y-3 text-xs rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 bg-slate-50 dark:bg-[#0d211b]">
-                  <p className="font-bold">{tr(lang, "ملفي الشخصي", "My Profile")}</p>
-                  {meData ? <>
-                    <div className="flex items-center gap-3">
-                      <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
-                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
-                        {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
-                        <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleWorkspaceAvatarUpload(event)} />
-                      </label>
-                      <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
-                    </div>
-                    <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder={tr(lang, "الاسم الكامل", "Full Name")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    <div className="grid grid-cols-2 gap-2">
-                      <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder={tr(lang, "الهاتف", "Phone")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={String(meData.whatsapp || "")} onChange={(e) => setMeData({ ...meData, whatsapp: e.target.value })} placeholder="WhatsApp" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={String(meData.city || "")} onChange={(e) => setMeData({ ...meData, city: e.target.value })} placeholder={tr(lang, "المدينة", "City")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                      <input type="text" value={String(meData.job_title || "")} onChange={(e) => setMeData({ ...meData, job_title: e.target.value })} placeholder={tr(lang, "المسمى الوظيفي", "Job Title")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    </div>
-                    <textarea value={String(meData.bio || "")} onChange={(e) => setMeData({ ...meData, bio: e.target.value })} placeholder={tr(lang, "نبذة", "Bio")} rows={3} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
-                    <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{tr(lang, "حفظ الملف الشخصي", "Save Profile")}</button>
-                  </> : <p className="text-slate-500">{tr(lang, "سجّل الدخول أولاً لعرض وتعديل الملف الشخصي.", "Sign in first to view and edit your profile.")}</p>}
-                </form>
+                <div className="space-y-4">
+                  <form onSubmit={handleSaveWorkspaceUserProfile} className="space-y-3 text-xs rounded-xl border border-slate-200 dark:border-[#1c382f] p-4 bg-slate-50 dark:bg-[#0d211b]">
+                    <p className="font-bold">{tr(lang, "ملفي الشخصي", "My Profile")}</p>
+                    {meData ? <>
+                      <div className="flex items-center gap-3">
+                        <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
+                        <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
+                          {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
+                          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleWorkspaceAvatarUpload(event)} />
+                        </label>
+                        <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
+                      </div>
+                      <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder={tr(lang, "الاسم الكامل", "Full Name")} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder={tr(lang, "الهاتف", "Phone")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                        <input type="text" value={String(meData.whatsapp || "")} onChange={(e) => setMeData({ ...meData, whatsapp: e.target.value })} placeholder="WhatsApp" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                        <input type="text" value={String(meData.city || "")} onChange={(e) => setMeData({ ...meData, city: e.target.value })} placeholder={tr(lang, "المدينة", "City")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                        <input type="text" value={String(meData.job_title || "")} onChange={(e) => setMeData({ ...meData, job_title: e.target.value })} placeholder={tr(lang, "المسمى الوظيفي", "Job Title")} className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      </div>
+                      <textarea value={String(meData.bio || "")} onChange={(e) => setMeData({ ...meData, bio: e.target.value })} placeholder={tr(lang, "نبذة", "Bio")} rows={3} className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
+                      <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold">{tr(lang, "حفظ الملف الشخصي", "Save Profile")}</button>
+                    </> : <p className="text-slate-500">{tr(lang, "سجّل الدخول أولاً لعرض وتعديل الملف الشخصي.", "Sign in first to view and edit your profile.")}</p>}
+                  </form>
+                  {meData && (
+                    <ChangePasswordForm
+                      lang={lang}
+                      getHeaders={getBearerHeaders}
+                      onDone={(message) => setSwProcModal({ open: true, status: "success", title: tr(lang, "تم تغيير كلمة المرور", "Password changed"), message })}
+                    />
+                  )}
+                </div>
               )}
 
               {panelTab === "users_cp" && (
@@ -3201,27 +3206,47 @@ export async function fetchStoreWorkspaceContext(
   storeId: string,
   token?: string | null,
 ): Promise<import("../types/spmp.ts").StoreWorkspaceContext | null> {
+  return (await fetchStoreWorkspaceContextResult(storeId, token)).context;
+}
+
+export async function fetchStoreWorkspaceContextResult(
+  storeId: string,
+  token?: string | null,
+): Promise<{ context: StoreWorkspaceContext | null; status: number }> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return null;
+    return { context: null, status: 0 };
   }
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1/stores/${encodeURIComponent(storeId)}/workspace/context`, { headers });
-  if (!res.ok) return null;
-  return (await res.json()) as import("../types/spmp.ts").StoreWorkspaceContext;
+  // Skip the request entirely when signed out: the auth gate handles that state without a noisy 401.
+  if (!token) return { context: null, status: 401 };
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  try {
+    const res = await fetch(`/api/v1/stores/${encodeURIComponent(storeId)}/workspace/context`, { headers });
+    if (!res.ok) return { context: null, status: res.status };
+    return { context: (await res.json()) as StoreWorkspaceContext, status: res.status };
+  } catch {
+    return { context: null, status: 0 };
+  }
 }
 
 
 export function useStoreWorkspaceSession(storeId: string | null | undefined, token?: string | null) {
   const [context, setContext] = useState<StoreWorkspaceContext | null>(null);
   const [loadingContext, setLoadingContext] = useState(false);
+  // Remember which token was rejected so a fresh login clears the gate without flicker.
+  const [rejectedToken, setRejectedToken] = useState<string | null>(null);
 
   const refreshContext = useCallback(async () => {
     if (!storeId) return;
     setLoadingContext(true);
     try {
-      const next = await fetchStoreWorkspaceContext(storeId, token);
-      if (next) setContext(next);
+      const { context: next, status } = await fetchStoreWorkspaceContextResult(storeId, token);
+      if (status === 401) {
+        setRejectedToken(token || "");
+        setContext(null);
+      } else {
+        setRejectedToken(null);
+        if (next) setContext(next);
+      }
     } finally {
       setLoadingContext(false);
     }
@@ -3230,6 +3255,8 @@ export function useStoreWorkspaceSession(storeId: string | null | undefined, tok
   useEffect(() => {
     void refreshContext();
   }, [refreshContext]);
+
+  const unauthorized = rejectedToken !== null && rejectedToken === (token || "");
 
   const isOfflineReadOnly =
     (typeof navigator !== "undefined" && !navigator.onLine) ||
@@ -3263,6 +3290,7 @@ export function useStoreWorkspaceSession(storeId: string | null | undefined, tok
   return {
     context,
     loadingContext,
+    unauthorized,
     isOfflineReadOnly,
     refreshContext,
     getActionGate,
