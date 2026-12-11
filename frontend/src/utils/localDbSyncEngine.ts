@@ -327,6 +327,30 @@ export function getStandaloneDeviceId(): string {
   return getOrCreateDeviceId();
 }
 
+/** The real, published Android build (kept in sync with app/static/downloads/). */
+export const ANDROID_APK = {
+  url: "/static/downloads/SPMP-Mobile-spareparts-ye.apk",
+  filename: "SPMP-Mobile-spareparts-ye.apk",
+  sha256: "adf3734449adf932f7ac12c75f3d69fec7696a696507eb92138656ec671e82af",
+  sizeBytes: 10_273_808,
+  signing: "debug",
+} as const;
+
+export function formatApkSize(bytes: number = ANDROID_APK.sizeBytes): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB (${bytes.toLocaleString("en-US")} bytes)`;
+}
+
+/** Downloads the real APK directly from the server (no generated manifest). */
+export function downloadAndroidApk(): void {
+  const a = document.createElement("a");
+  a.href = ANDROID_APK.url;
+  a.download = ANDROID_APK.filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export function downloadNativePackageBundle(
   target: "windows_exe" | "android_apk" | "local_db_dump",
   context: {
@@ -335,6 +359,10 @@ export function downloadNativePackageBundle(
     stateSnapshot?: unknown;
   } = {}
 ): void {
+  if (target === "android_apk") {
+    downloadAndroidApk();
+    return;
+  }
   const ts = new Date().toISOString();
   const slug = context.storeSlug || "spareparts-ye";
 
@@ -379,37 +407,6 @@ export function downloadNativePackageBundle(
                 resizable: true,
               },
             ],
-          },
-        },
-      },
-      null,
-      2
-    );
-  } else if (target === "android_apk") {
-    filename = `SPMP-Field-POD-Android-${slug}-APK-Manifest.json`;
-    content = JSON.stringify(
-      {
-        package: "SPMP Enterprise Android Field, Warehouse & POD App (.apk)",
-        version: "2.5.0-android",
-        generatedAt: ts,
-        targetTenant: slug,
-        mobileArchitecture: {
-          wrapper: "Capacitor 6 + Android Trusted Web Activity (TWA) Hybrid APK",
-          localDatabase: "Capacitor SQLite + IndexedDB Sync Outbox",
-          offlineWorkflows: [
-            "Warehouse Barcode / OEM Cycle-Count & Bin Verification Offline",
-            "Driver Outbound Dispatch & Proof-of-Delivery (POD) QR Capture Offline",
-            "Workshop Buyer Portal Price-List & Offline Draft Order Preparation",
-          ],
-          backgroundSync: "Workbox BackgroundSync + /api/v1/sync/batch Auto-Flush on Cellular/Wi-Fi Reconnect",
-        },
-        capacitorConfig: {
-          appId: `ye.spareparts.${slug.replace(/[^a-z0-9]/g, "")}`,
-          appName: "SPMP ERP",
-          webDir: "dist",
-          server: {
-            androidScheme: "https",
-            cleartext: true,
           },
         },
       },
