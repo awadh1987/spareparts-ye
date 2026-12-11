@@ -293,6 +293,7 @@ export interface InstantProvisionStoreInput {
   ownerName: string;
   phone: string;
   email: string;
+  username: string;
   cityAr?: string;
   planTier: PlanTierId;
   billingCycle: "monthly" | "yearly";
@@ -3911,11 +3912,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         errorEn: "Please enter a valid admin email address",
       };
     }
-    if (input.passwordMode === "custom" && (input.customPassword || "").trim().length < 8) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}$/.test(input.username.trim())) {
       return {
         ok: false,
-        errorAr: "كلمة المرور المخصصة يجب أن تتكون من 8 أحرف على الأقل",
-        errorEn: "Custom admin password must be at least 8 characters",
+        errorAr: "اسم المستخدم يجب أن يتكون من 3 إلى 32 حرفاً (أحرف إنجليزية وأرقام و . _ -)",
+        errorEn: "Username must be 3-32 characters (letters, digits, . _ -)",
+      };
+    }
+    const chosenPassword = input.customPassword || "";
+    if (chosenPassword.length < 8 || !/[A-Za-z]/.test(chosenPassword) || !/\d/.test(chosenPassword)) {
+      return {
+        ok: false,
+        errorAr: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حروف وأرقام",
+        errorEn: "Password must be at least 8 characters with letters and digits",
       };
     }
 
@@ -3938,11 +3947,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    let adminPassword =
-      input.passwordMode === "custom"
-        ? (input.customPassword || "").trim()
-        : `Spmp-${Math.random().toString(36).slice(2, 7).toUpperCase()}#${Math.floor(10 + Math.random() * 89)}`;
-    let adminUsername = cleanSlug.replace(/-/g, "_");
+    let adminUsername = input.username.trim().toLowerCase();
     let licenseSignature = `Ed25519-SPMP-${cleanSlug.slice(0, 6).toUpperCase()}-${Date.now()
       .toString(16)
       .slice(-4)
@@ -3964,32 +3969,43 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           billing_cycle: input.billingCycle,
           default_currency: input.currency,
           amount: input.amount,
-          password_mode: input.passwordMode,
-          custom_password: input.passwordMode === "custom" ? adminPassword : undefined,
+          username: input.username.trim().toLowerCase(),
+          password: chosenPassword,
           payment_method: input.paymentMethod,
           transfer_reference: input.transferReference.trim(),
         }),
       });
       if (resp.ok) {
         const body = (await resp.json()) as Record<string, unknown>;
-        if (typeof body.generated_password === "string" && body.generated_password) {
-          adminPassword = body.generated_password;
-        }
         if (typeof body.admin_username === "string" && body.admin_username) {
           adminUsername = body.admin_username;
         }
         if (typeof body.license_signature === "string" && body.license_signature) {
           licenseSignature = body.license_signature;
         }
-      } else if (resp.status === 409) {
+      } else {
+        let detail = "";
+        try {
+          const err = (await resp.json()) as { detail?: unknown };
+          detail = typeof err.detail === "string" ? err.detail : "";
+        } catch {
+          // non-JSON error body
+        }
         return {
           ok: false,
-          errorAr: "عنوان المتجر أو البريد الإلكتروني مستخدم مسبقاً",
-          errorEn: "Store slug or admin email is already registered",
+          errorAr:
+            resp.status === 409
+              ? "اسم المستخدم أو عنوان المتجر أو البريد الإلكتروني مستخدم مسبقاً"
+              : `تعذر تسجيل المتجر${detail ? ` — ${detail}` : ""}`,
+          errorEn: detail || "Unable to register the store",
         };
       }
     } catch {
-      // Offline / local fallback keeps instant provisioning responsive
+      return {
+        ok: false,
+        errorAr: "تعذر الاتصال بالخادم — حاول مرة أخرى",
+        errorEn: "Could not reach the server — please try again",
+      };
     }
 
     const ts = nowFormatted();
@@ -4112,7 +4128,6 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       subdomainUrl: `https://${cleanSlug}.spareparts-ye.online`,
       adminEmail: input.email.trim(),
       adminUsername,
-      adminPassword,
       licenseSignature,
       receiptCode,
     };

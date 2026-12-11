@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  Eye,
+  EyeOff,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -101,7 +103,9 @@ export const LandingShell: React.FC = () => {
   const [provOwnerName, setProvOwnerName] = useState("");
   const [provPhone, setProvPhone] = useState("");
   const [provEmail, setProvEmail] = useState("");
-  const [provPasswordMode, setProvPasswordMode] = useState<"auto" | "custom">("auto");
+  const [provUsername, setProvUsername] = useState("");
+  const [provConfirmPassword, setProvConfirmPassword] = useState("");
+  const [provShowPassword, setProvShowPassword] = useState(false);
   const [provCustomPassword, setProvCustomPassword] = useState("");
   const [provPaymentChannel, setProvPaymentChannel] = useState<"bank_transfer" | "ewallet">(
     "bank_transfer"
@@ -233,7 +237,6 @@ export const LandingShell: React.FC = () => {
       `Store Hub: ${activatedStore.subdomainUrl}`,
       `Admin Email: ${activatedStore.adminEmail}`,
       `Username: ${activatedStore.adminUsername}`,
-      `Password: ${activatedStore.adminPassword}`,
       `License: ${activatedStore.licenseSignature}`,
     ].join("\n");
     try {
@@ -248,6 +251,10 @@ export const LandingShell: React.FC = () => {
   const handleInstantProvisionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setProvError("");
+    if (provCustomPassword !== provConfirmPassword) {
+      setProvError(tr(lang, "كلمتا المرور غير متطابقتين", "Passwords do not match"));
+      return;
+    }
     setProvSubmitting(true);
     try {
       const effectiveMethod: PaymentMethod =
@@ -259,12 +266,13 @@ export const LandingShell: React.FC = () => {
         ownerName: provOwnerName,
         phone: provPhone,
         email: provEmail,
+        username: provUsername.trim(),
         planTier: selectedPlanTier,
         billingCycle: billingCycleUi,
         currency: planCurrency,
         amount: computedAmount,
-        passwordMode: provPasswordMode,
-        customPassword: provPasswordMode === "custom" ? provCustomPassword : undefined,
+        passwordMode: "custom",
+        customPassword: provCustomPassword,
         paymentChannel: provPaymentChannel,
         paymentMethod: effectiveMethod,
         transferReference: provTransferRef,
@@ -280,6 +288,9 @@ export const LandingShell: React.FC = () => {
         return;
       }
       setActivatedStore(result);
+      setProvCustomPassword("");
+      setProvConfirmPassword("");
+      setProvShowPassword(false);
     } finally {
       setProvSubmitting(false);
     }
@@ -1120,22 +1131,26 @@ export const LandingShell: React.FC = () => {
                       </div>
                       <div>
                         <span className="text-slate-500 dark:text-slate-400 block">
-                          {tr(lang, "البريد الإلكتروني / اسم المستخدم:", "Admin Email / Username:")}
+                          {tr(lang, "اسم المستخدم:", "Username:")}
                         </span>
                         <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
-                          {activatedStore.adminEmail} ({activatedStore.adminUsername})
+                          {activatedStore.adminUsername}
                         </span>
                       </div>
                       <div>
                         <span className="text-slate-500 dark:text-slate-400 block">
-                          {tr(lang, "كلمة مرور المدير:", "Admin Password:")}
+                          {tr(lang, "البريد الإلكتروني:", "Email:")}
                         </span>
-                        <span
-                          className="font-mono font-bold text-amber-600 dark:text-amber-400"
-                          dir="ltr"
-                        >
-                          {activatedStore.adminPassword}
+                        <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
+                          {activatedStore.adminEmail}
                         </span>
+                      </div>
+                      <div className="sm:col-span-2 text-slate-500 dark:text-slate-400">
+                        {tr(
+                          lang,
+                          "سجّل الدخول بكلمة المرور التي اخترتها أثناء التسجيل.",
+                          "Sign in with the password you chose during registration."
+                        )}
                       </div>
                     </div>
 
@@ -1167,7 +1182,7 @@ export const LandingShell: React.FC = () => {
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
                       >
                         <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
-                        <span>{tr(lang, "تسجيل دخول ERP", "Store ERP Login")}</span>
+                        <span>{tr(lang, "تسجيل الدخول الآن", "Sign in now")}</span>
                       </button>
 
                       <button
@@ -1274,45 +1289,64 @@ export const LandingShell: React.FC = () => {
                       />
                     </div>
 
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "اسم المستخدم", "Username")}
+                      </label>
+                      <input
+                        type="text"
+                        name="admin_username"
+                        required
+                        minLength={3}
+                        maxLength={32}
+                        pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
+                        autoComplete="username"
+                        value={provUsername}
+                        onChange={(e) => setProvUsername(e.target.value)}
+                        placeholder={tr(lang, "مثال: ahmed.parts", "e.g. ahmed.parts")}
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
                     <div className="space-y-2">
-                      <span className="block font-semibold text-slate-700 dark:text-slate-200">
-                        {tr(lang, "كلمة مرور المدير", "Admin Password")}
-                      </span>
-                      <div className="flex flex-wrap items-center gap-5">
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="pwMode"
-                            checked={provPasswordMode === "auto"}
-                            onChange={() => setProvPasswordMode("auto")}
-                            className="accent-emerald-600"
-                          />
-                          <span>
-                            {tr(lang, "توليد تلقائي آمن", "Auto-generate secure password")}
-                          </span>
+                      <div className="flex items-center justify-between">
+                        <label className="block font-semibold text-slate-700 dark:text-slate-200">
+                          {tr(lang, "كلمة المرور", "Password")}
                         </label>
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="pwMode"
-                            checked={provPasswordMode === "custom"}
-                            onChange={() => setProvPasswordMode("custom")}
-                            className="accent-emerald-600"
-                          />
-                          <span>{tr(lang, "اختيار كلمة مرور", "Choose custom password")}</span>
-                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setProvShowPassword((v) => !v)}
+                          className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                        >
+                          {provShowPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          <span>{provShowPassword ? tr(lang, "إخفاء", "Hide") : tr(lang, "إظهار", "Show")}</span>
+                        </button>
                       </div>
-                      {provPasswordMode === "custom" && (
-                        <input
-                          type="password"
-                          required
-                          minLength={8}
-                          value={provCustomPassword}
-                          onChange={(e) => setProvCustomPassword(e.target.value)}
-                          placeholder={tr(lang, "8 أحرف على الأقل...", "Minimum 8 characters...")}
-                          className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono"
-                        />
-                      )}
+                      <input
+                        type={provShowPassword ? "text" : "password"}
+                        name="admin_password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={provCustomPassword}
+                        onChange={(e) => setProvCustomPassword(e.target.value)}
+                        placeholder={tr(lang, "8 أحرف على الأقل مع حروف وأرقام", "8+ characters with letters and digits")}
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                      <input
+                        type={provShowPassword ? "text" : "password"}
+                        name="admin_password_confirm"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={provConfirmPassword}
+                        onChange={(e) => setProvConfirmPassword(e.target.value)}
+                        placeholder={tr(lang, "تأكيد كلمة المرور", "Confirm password")}
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
                     </div>
 
                     <div className="space-y-2">

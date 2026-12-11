@@ -38,3 +38,4 @@ data/uploads/
 logs/
 *.log
 data/item-images/
+data/backups/

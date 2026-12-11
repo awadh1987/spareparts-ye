@@ -876,6 +876,7 @@ from app.routers import (  # noqa: E402
     session_config_verify,
     stock_and_fitment,
     store_backups,
+    store_self_registration,
 )
 
 APP_STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -939,3 +940,4 @@ app.include_router(accounting_and_rfq.router)
 app.include_router(session_config_verify.router)
 app.include_router(portal_clients.router)
 app.include_router(store_backups.router)
+app.include_router(store_self_registration.router)
