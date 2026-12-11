@@ -622,3 +622,13 @@ html[data-contrast="high"].dark *:focus-visible {
     padding: 12mm !important;
   }
 }
+
+/* ---- Catalog skins (scoped to [data-catalog-skin] wrapper; independent of page accent) ---- */
+[data-catalog-skin] { --cat-card:#0b1b16; --cat-bar:#0e221c; --cat-fg:#ecfdf5; --cat-border:#1c382f; }
+[data-catalog-skin="emerald"] { --cat-card:#0b1b16; --cat-bar:#0e221c; --cat-fg:#ecfdf5; --cat-border:#1c382f; }
+[data-catalog-skin="slate"] { --cat-card:#0f172a; --cat-bar:#111c33; --cat-fg:#e2e8f0; --cat-border:#27344d; }
+[data-catalog-skin="pure"] { --cat-card:#ffffff; --cat-bar:#f8fafc; --cat-fg:#0f172a; --cat-border:#e2e8f0; }
+[data-catalog-skin="sand"] { --cat-card:#fbf5e9; --cat-bar:#f3e8d0; --cat-fg:#3b2f1a; --cat-border:#dcc9a3; }
+html[data-contrast="high"] [data-catalog-skin] { --cat-border:currentColor; }
+html[data-contrast="high"] [data-catalog-skin="pure"], html[data-contrast="high"] [data-catalog-skin="sand"] { --cat-fg:#000; }
+html[data-contrast="high"] [data-catalog-skin="slate"], html[data-contrast="high"] [data-catalog-skin="emerald"] { --cat-fg:#fff; }
