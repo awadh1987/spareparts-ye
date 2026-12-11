@@ -8,33 +8,60 @@ import {
   Bell,
   Boxes,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Contrast,
   CreditCard,
+  Download,
+  FolderTree,
+  Globe,
+  Home,
   LayoutDashboard,
   Lock,
+  LogOut,
   Menu,
+  MessageCircle,
+  MessageSquare,
+  Moon,
   PackagePlus,
+  Palette,
   Printer,
+  Search,
   Send,
   Settings,
   ShieldAlert,
   ShoppingCart,
+  Sun,
   Truck,
+  Upload,
   UserRoundCog,
+  Users,
   Wallet,
   Wrench,
   X,
 } from "lucide-react";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
+import { Coa6TreeView } from "../components/workspace/Coa6TreeView.tsx";
+import { CustomersAndPortalDeskView } from "../components/workspace/CustomersAndPortalDeskView.tsx";
 import { InboundProcurementView } from "../components/workspace/InboundProcurementView.tsx";
 import { OutboundDispatchPodView } from "../components/workspace/OutboundDispatchPodView.tsx";
 import { RbacAndBackupView } from "../components/workspace/RbacAndBackupView.tsx";
 import { RbacReadOnlyBanner } from "../components/workspace/RbacLockBadge.tsx";
+import { StoreTeamChatHub } from "../components/workspace/StoreTeamChatHub.tsx";
 import { TreasuryAndStatementsView } from "../components/workspace/TreasuryAndStatementsView.tsx";
+import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
+import {
+  WarehouseInventoryControlView,
+  isPartInClientPortal,
+  isPartInPlatformMarketplace,
+  isPartInStoreMarketplace,
+} from "../components/workspace/WarehouseInventoryControlView.tsx";
 import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
 import { AuthSignInCard, type LoginSuccessPayload } from "../components/AuthSignInCard.tsx";
+import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
+import { partMatchesWorldBrand } from "../data/worldBrandsCatalog.ts";
 import {
   authHeaders,
   clearAuthToken,
@@ -42,13 +69,32 @@ import {
   setAuthToken,
   useAuthToken,
 } from "../utils/authSession.ts";
+import {
+  BrandedPrintModal,
+  type BrandedPrintDocument,
+} from "../components/BrandedPrintModal.tsx";
 import { RichProfilePanel, StoreBrandingStudio, StoreTeamPanel, roleLabel } from "../components/StoreControlPanel.tsx";
+import {
+  HeaderStandaloneAndThemeControls,
+  StandaloneOfflineAndNativeAppsHub,
+  UnifiedApprovalsAndDraftsCenter,
+  UniversalFormOpsBar,
+} from "../components/UniversalOperationsKit.tsx";
+import { HoverRevealSidebar } from "../components/HoverRevealSidebar.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
-import { refreshStoreBranding, useStoreBranding } from "../utils/storeBranding.tsx";
+import type { OperationalModuleId } from "../types/spmp.ts";
+import { refreshStoreBranding, resolveStoreLogo, useStoreBranding } from "../utils/storeBranding.tsx";
+import {
+  buildOrderWhatsAppUrl,
+  buildQuoteWhatsAppUrl,
+  buildWhatsAppHref,
+} from "../utils/whatsappShare.ts";
 import type {
+  AccentThemeId,
   ConditionGrade,
   Currency,
   OrderRecord,
+  PackagingUnitCode,
   PartVertical,
   PaymentMethod,
   PlanTierId,
@@ -56,6 +102,11 @@ import type {
   SchematicKind,
   StaffRoleId,
 } from "../types/spmp.ts";
+import {
+  IdentityThemeSelector,
+  getIdentityThemeMeta,
+  normalizeIdentityTheme,
+} from "../utils/identityThemes.ts";
 import {
   STAFF_ROLES,
   computeAvailableBucket,
@@ -72,16 +123,20 @@ import {
 
 type WorkspaceSectionId =
   | "overview"
+  | "team_chat"
   | "catalog"
   | "sales_rfqs"
+  | "customers_portal"
   | "procurement"
   | "warehouses"
   | "dispatch_pod"
+  | "coa6_ledger"
   | "treasury_accounting"
   | "governance"
   | "rbac_settings";
 
 interface NavGroup {
+  id: string;
   groupLabelAr: string;
   groupLabelEn: string;
   items: Array<{
@@ -97,6 +152,11 @@ export const StoreWorkspaceShell: React.FC = () => {
   const {
     state,
     lang,
+    setLang,
+    theme,
+    setTheme,
+    highContrast,
+    setHighContrast,
     activeStore,
     setActiveStoreSlug,
     navigateTo,
@@ -107,6 +167,9 @@ export const StoreWorkspaceShell: React.FC = () => {
     canCurrentRole,
     getPartStockTotals,
     addPart,
+    updatePartInline,
+    bulkImportPartsCsv,
+    postDirectGrnReceipt,
     respondToRfq,
     sendOrderMessage,
     transitionOrderStatus,
@@ -115,14 +178,21 @@ export const StoreWorkspaceShell: React.FC = () => {
     submitGovernanceDraft,
     reviewGovernanceItem,
     updateStoreBranding,
+    setStoreAccentTheme,
+    showToast,
     markStoreNotificationsRead,
   } = useSpmp();
   const authToken = useAuthToken();
   const workspaceSession = useStoreWorkspaceSession(activeStore?.id, authToken);
 
   const [section, setSection] = useState<WorkspaceSectionId>("overview");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
-  const [sidebarVisible, setSidebarVisible] = useState<boolean>(true);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [activeWarehouseFilter, setActiveWarehouseFilter] = useState<string>("all");
+  const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState<string>("");
+  const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
   const [swProcModal, setSwProcModal] = useState<{
     open: boolean;
     status: ProcessingStatus;
@@ -239,6 +309,19 @@ export const StoreWorkspaceShell: React.FC = () => {
     if (typeof profile.tagline_ar === "string") patch.taglineAr = profile.tagline_ar;
     if (typeof profile.tagline_en === "string") patch.taglineEn = profile.tagline_en;
     if (typeof profile.phone === "string") patch.phone = profile.phone;
+    if (typeof profile.primary_color === "string" && /^#[0-9a-f]{6}$/i.test(profile.primary_color)) {
+      patch.primaryColor = profile.primary_color;
+    }
+    if (typeof profile.secondary_color === "string" && /^#[0-9a-f]{6}$/i.test(profile.secondary_color)) {
+      patch.secondaryColor = profile.secondary_color;
+    }
+    if (typeof profile.accent_theme === "string" || typeof profile.primary_color === "string") {
+      patch.accentTheme = normalizeIdentityTheme(
+        typeof profile.accent_theme === "string" ? profile.accent_theme : undefined,
+        activeStore.accentTheme || "emerald",
+        typeof profile.primary_color === "string" ? profile.primary_color : activeStore.primaryColor
+      );
+    }
     refreshStoreBranding(activeStore.slug);
     if (Object.keys(patch).length) updateStoreBranding(activeStore.slug, patch as Parameters<typeof updateStoreBranding>[1]);
   };
@@ -250,8 +333,8 @@ export const StoreWorkspaceShell: React.FC = () => {
       });
       if (!response.ok) throw new Error("invalid");
       setAuthToken(token, "api");
-      // Static API tokens unlock server-side data loaded at boot, so reload once.
-      window.location.reload();
+      setWorkspaceLocked(false);
+      await loadWorkspaceAccount();
     } catch {
       return tr(lang, "تعذر التحقق من رمز دخول المتجر.", "The Store access token could not be verified.");
     }
@@ -272,6 +355,7 @@ export const StoreWorkspaceShell: React.FC = () => {
 
   // Catalog & Add Part Modal state
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogBrandFilter, setCatalogBrandFilter] = useState<string>("all");
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newSku, setNewSku] = useState("SAN-FLT-905");
   const [newOem, setNewOem] = useState("90915-YZZD4");
@@ -292,10 +376,19 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [newKva, setNewKva] = useState<string>("");
   const [newInitStock, setNewInitStock] = useState<number>(20);
   const [newWhId, setNewWhId] = useState<string>("");
+  const [newPublishInClientPortal, setNewPublishInClientPortal] = useState<boolean>(true);
+  const [newPublishInStoreMkt, setNewPublishInStoreMkt] = useState<boolean>(true);
+  const [newPublishInPlatformMkt, setNewPublishInPlatformMkt] = useState<boolean>(false);
+  const [warehouseInitialTab, setWarehouseInitialTab] = useState<"inventory_grid" | "bulk_import">(
+    "inventory_grid"
+  );
 
-  // Sales, Orders & RFQ modal state
-  const [selectedOrderForChat, setSelectedOrderForChat] = useState<OrderRecord | null>(null);
-  const [sellerReplyText, setSellerReplyText] = useState("");
+  // Sales, Orders & RFQ request chat modal state
+  const [selectedRequestForChat, setSelectedRequestForChat] = useState<{
+    refCode: string;
+    customerName: string;
+    subtitle: string;
+  } | null>(null);
   const [quotingRfq, setQuotingRfq] = useState<RfqRecord | null>(null);
   const [quoteAmount, setQuoteAmount] = useState<string>("");
   const [quoteCurrency, setQuoteCurrency] = useState<Currency>(activeStore.defaultCurrency);
@@ -310,8 +403,43 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [simReason, setSimReason] = useState("تسوية جرد دوري للمستودع");
   const [simRequireApproval, setSimRequireApproval] = useState<boolean>(false);
 
-  // Printable Invoice Modal state
+  // Printable Invoice, Quote & Statement Modal state
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
+  const [printableRfq, setPrintableRfq] = useState<RfqRecord | null>(null);
+  const [customPrintDoc, setCustomPrintDoc] = useState<BrandedPrintDocument | null>(null);
+
+  // Inline Catalog Control Grid Editor state
+  const [inlineEditId, setInlineEditId] = useState<string | null>(null);
+  const [inlineRetail, setInlineRetail] = useState<string>("");
+  const [inlineWholesale, setInlineWholesale] = useState<string>("");
+  const [inlineMinReorder, setInlineMinReorder] = useState<string>("");
+  const [inlinePublishStatus, setInlinePublishStatus] = useState<"published" | "draft" | "hidden">("published");
+  const [inlineStoreMkt, setInlineStoreMkt] = useState<boolean>(true);
+  const [inlinePlatformMkt, setInlinePlatformMkt] = useState<boolean>(false);
+
+  // Quick Direct GRN & Bulk CSV Import Modals state
+  const [directGrnOpen, setDirectGrnOpen] = useState<boolean>(false);
+  const [grnWhId, setGrnWhId] = useState<string>("");
+  const [grnVendorId, setGrnVendorId] = useState<string>("");
+  const [grnPartId, setGrnPartId] = useState<string>("");
+  const [grnUnitCode, setGrnUnitCode] = useState<PackagingUnitCode>("piece");
+  const [grnQty, setGrnQty] = useState<number>(10);
+  const [grnUnitCost, setGrnUnitCost] = useState<string>("9500");
+  const [grnInvoiceRef, setGrnInvoiceRef] = useState<string>("GRN-DIRECT-2026");
+
+  const [csvImportOpen, setCsvImportOpen] = useState<boolean>(false);
+  const [csvRawText, setCsvRawText] = useState<string>("");
+
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        setGlobalSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Governance Reviewer Notes state
   const [govNotesMap, setGovNotesMap] = useState<Record<string, string>>({});
@@ -326,6 +454,15 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [brandPhone, setBrandPhone] = useState(activeStore.phone);
   const [brandCurrency, setBrandCurrency] = useState<Currency>(activeStore.defaultCurrency);
   const [brandMktOptIn, setBrandMktOptIn] = useState<boolean>(activeStore.marketplaceOptIn);
+  const [brandAccentTheme, setBrandAccentTheme] = useState<AccentThemeId>(() =>
+    normalizeIdentityTheme(activeStore.accentTheme, "emerald", activeStore.primaryColor)
+  );
+  const [brandPrimaryColor, setBrandPrimaryColor] = useState<string>(
+    activeStore.primaryColor || "#059669"
+  );
+  const [brandSecondaryColor, setBrandSecondaryColor] = useState<string>(
+    activeStore.secondaryColor || "#0f172a"
+  );
 
   // SaaS Subscription Proof form inside Billing
   const [subPlanTier, setSubPlanTier] = useState<PlanTierId>(activeStore.planTier);
@@ -342,6 +479,15 @@ export const StoreWorkspaceShell: React.FC = () => {
     setBrandPhone(activeStore.phone);
     setBrandCurrency(activeStore.defaultCurrency);
     setBrandMktOptIn(activeStore.marketplaceOptIn);
+    const resolvedAccent = normalizeIdentityTheme(
+      activeStore.accentTheme,
+      "emerald",
+      activeStore.primaryColor
+    );
+    const meta = getIdentityThemeMeta(resolvedAccent);
+    setBrandAccentTheme(resolvedAccent);
+    setBrandPrimaryColor(activeStore.primaryColor || meta.primaryHex);
+    setBrandSecondaryColor(activeStore.secondaryColor || meta.secondaryHex);
     setNewCurrency(activeStore.defaultCurrency);
     setQuoteCurrency(activeStore.defaultCurrency);
     setSubPlanTier(activeStore.planTier);
@@ -349,6 +495,7 @@ export const StoreWorkspaceShell: React.FC = () => {
 
   const canCatalog = canCurrentRole("manage_catalog");
   const canSales = canCurrentRole("manage_sales_rfqs");
+  const canProcurement = canCurrentRole("manage_procurement");
   const canWarehouse = canCurrentRole("manage_warehouse_stock");
   const canGovernance = canCurrentRole("manage_governance");
   const canSettings = canCurrentRole("manage_settings_backup");
@@ -366,9 +513,12 @@ export const StoreWorkspaceShell: React.FC = () => {
   const filteredStoreParts = useMemo(() => {
     const raw = catalogSearch.trim().toLowerCase();
     const norm = normalizePartCode(catalogSearch);
-    if (!raw) return storeParts;
-    return storeParts.filter(
-      (p) =>
+    return storeParts.filter((p) => {
+      if (catalogBrandFilter !== "all" && !partMatchesWorldBrand(p, catalogBrandFilter)) {
+        return false;
+      }
+      if (!raw) return true;
+      return (
         p.nameAr.toLowerCase().includes(raw) ||
         p.nameEn.toLowerCase().includes(raw) ||
         p.brand.toLowerCase().includes(raw) ||
@@ -376,8 +526,9 @@ export const StoreWorkspaceShell: React.FC = () => {
           (normalizePartCode(p.sku).includes(norm) ||
             normalizePartCode(p.oemNumber).includes(norm) ||
             p.interchangeNumbers.some((ic) => normalizePartCode(ic).includes(norm))))
-    );
-  }, [storeParts, catalogSearch]);
+      );
+    });
+  }, [storeParts, catalogSearch, catalogBrandFilter]);
 
   const storeBuckets = useMemo(
     () => state.stockBuckets.filter((b) => b.storeSlug === activeStore.slug),
@@ -468,11 +619,67 @@ export const StoreWorkspaceShell: React.FC = () => {
   );
   const profileStoreSlug = activeStore?.slug || "sanaa-auto-parts";
 
-  // Auth gate: no token, a 401 from workspace context, or a manual lock shows the sign-in card.
+  const storeVendors = useMemo(
+    () => state.vendors.filter((v) => v.storeSlug === activeStore.slug),
+    [state.vendors, activeStore.slug]
+  );
+
+  const storeWorkshopClients = useMemo(
+    () => (state.workshopClients || []).filter((c) => c.storeSlug === activeStore.slug),
+    [state.workshopClients, activeStore.slug]
+  );
+
+  const storeCoa6Nodes = useMemo(
+    () => (state.coa6Nodes || []).filter((n) => n.storeSlug === activeStore.slug),
+    [state.coa6Nodes, activeStore.slug]
+  );
+
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearchQuery.trim().toLowerCase();
+    const norm = normalizePartCode(globalSearchQuery);
+    if (!q) {
+      return {
+        parts: storeParts.slice(0, 5),
+        orders: storeOrders.slice(0, 4),
+        coa: storeCoa6Nodes.filter((n) => n.isPostable).slice(0, 5),
+      };
+    }
+    return {
+      parts: storeParts
+        .filter(
+          (p) =>
+            p.nameAr.toLowerCase().includes(q) ||
+            p.nameEn.toLowerCase().includes(q) ||
+            (norm.length > 0 &&
+              (normalizePartCode(p.sku).includes(norm) ||
+                normalizePartCode(p.oemNumber).includes(norm) ||
+                p.interchangeNumbers.some((ic) => normalizePartCode(ic).includes(norm))))
+        )
+        .slice(0, 8),
+      orders: storeOrders
+        .filter(
+          (o) =>
+            o.orderNumber.toLowerCase().includes(q) ||
+            o.customerName.toLowerCase().includes(q) ||
+            (o.qrVerifyCode && o.qrVerifyCode.toLowerCase().includes(q))
+        )
+        .slice(0, 6),
+      coa: storeCoa6Nodes
+        .filter(
+          (n) =>
+            n.code.includes(q) ||
+            n.nameAr.toLowerCase().includes(q) ||
+            n.nameEn.toLowerCase().includes(q)
+        )
+        .slice(0, 6),
+    };
+  }, [globalSearchQuery, storeParts, storeOrders, storeCoa6Nodes]);
+
+  // Auth gate: manual lock or rejected server session opens the sign-in gate (while allowing 7-role preview unlock from StoreErpLoginShell).
   const authKind = getAuthTokenKind();
   const sessionRejected = authKind === "session" && workspaceSession.unauthorized;
-  const needsSignIn = !authToken || sessionRejected;
-  if (workspaceLocked || needsSignIn) {
+  const needsSignIn = workspaceLocked || sessionRejected;
+  if (needsSignIn) {
     return (
       <AuthSignInCard
         lang={lang}
@@ -491,7 +698,7 @@ export const StoreWorkspaceShell: React.FC = () => {
         onSignedIn={handleCardSignedIn}
         onApiToken={verifyWorkspaceToken}
         existingSession={
-          !needsSignIn
+          Boolean(authToken) && !sessionRejected
             ? {
               label: String(meData?.full_name || meData?.email || tr(lang, "رمز API", "API token")),
               onContinue: () => setWorkspaceLocked(false),
@@ -520,14 +727,17 @@ export const StoreWorkspaceShell: React.FC = () => {
           </div>
           <details className="rounded-lg border border-slate-200 dark:border-[#1c382f] px-3 py-2">
             <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
-              {tr(lang, "الدور الوظيفي للمعاينة (6 أدوار RBAC)", "Staff Role Persona (6 RBAC Roles)")}
+              {tr(lang, "معاينة سريعة للأدوار الـ7 (RBAC Preview)", "7-Role Enterprise RBAC Preview")}
             </summary>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
               {STAFF_ROLES.map((role) => (
                 <button
                   key={role.id}
                   type="button"
-                  onClick={() => setActiveStaffRole(role.id)}
+                  onClick={() => {
+                    setActiveStaffRole(role.id);
+                    setWorkspaceLocked(false);
+                  }}
                   className={`py-2 px-3 rounded-lg border font-semibold text-start transition-colors ${activeStaffRole === role.id
                       ? "border-emerald-600 bg-emerald-600 text-white"
                       : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
@@ -538,6 +748,13 @@ export const StoreWorkspaceShell: React.FC = () => {
               ))}
             </div>
           </details>
+          <button
+            type="button"
+            onClick={() => navigateTo("store_login", activeStore.slug)}
+            className="w-full py-2 px-3 rounded-lg border border-emerald-600/60 text-emerald-700 dark:text-emerald-400 font-semibold hover:bg-emerald-50 dark:hover:bg-[#0e221c] transition-colors"
+          >
+            {tr(lang, "فتح بوابة الدخول المؤسسية المستقلة (Ed25519)", "Open Dedicated Store ERP Login")}
+          </button>
         </div>
       </AuthSignInCard>
     );
@@ -586,12 +803,18 @@ export const StoreWorkspaceShell: React.FC = () => {
       kvaRating: Number.isFinite(parsedKva) ? parsedKva : undefined,
       initialOnHand: newInitStock,
       warehouseId: targetWh,
+      publishInClientPortal: newPublishInClientPortal,
+      publishInStoreMarketplace: newPublishInStoreMkt,
+      publishInPlatformMarketplace: newPublishInPlatformMkt,
     });
 
     setAddModalOpen(false);
     setNewNameAr("");
     setNewNameEn("");
     setNewCustomImg(undefined);
+    setNewPublishInClientPortal(true);
+    setNewPublishInStoreMkt(true);
+    setNewPublishInPlatformMkt(false);
   };
 
   const handleStockSimSubmit = (e: React.FormEvent) => {
@@ -626,6 +849,54 @@ export const StoreWorkspaceShell: React.FC = () => {
     setQuoteNote("");
   };
 
+  const syncStoreIdentityThemeToServer = (
+    themeId: AccentThemeId,
+    primaryHex: string,
+    secondaryHex: string
+  ) => {
+    const slug = activeStore.slug;
+    const headers = { "Content-Type": "application/json", ...getBearerHeaders() };
+    void fetch(`/api/v1/stores/${encodeURIComponent(slug)}/profile`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({
+        accent_theme: themeId,
+        primary_color: primaryHex,
+        secondary_color: secondaryHex,
+      }),
+    })
+      .then((res) => {
+        if (res.ok) refreshStoreBranding(slug);
+      })
+      .catch(() => undefined);
+  };
+
+  const handleSelectStoreIdentityTheme = (
+    themeId: AccentThemeId,
+    primaryHex: string,
+    secondaryHex: string,
+    announce = false
+  ) => {
+    if (!canSettings) return;
+    setBrandAccentTheme(themeId);
+    setBrandPrimaryColor(primaryHex);
+    setBrandSecondaryColor(secondaryHex);
+    setStoreAccentTheme(activeStore.slug, themeId);
+    updateStoreBranding(activeStore.slug, {
+      accentTheme: themeId,
+      primaryColor: primaryHex,
+      secondaryColor: secondaryHex,
+    });
+    syncStoreIdentityThemeToServer(themeId, primaryHex, secondaryHex);
+    if (announce) {
+      const meta = getIdentityThemeMeta(themeId);
+      showToast(
+        `تم تفعيل هوية المتجر اللونية: ${meta.labelAr}`,
+        `Store identity theme applied: ${meta.labelEn}`
+      );
+    }
+  };
+
   const handleSaveBranding = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSettings) return;
@@ -639,7 +910,11 @@ export const StoreWorkspaceShell: React.FC = () => {
       phone: brandPhone.trim(),
       defaultCurrency: brandCurrency,
       marketplaceOptIn: brandMktOptIn,
+      accentTheme: brandAccentTheme,
+      primaryColor: brandPrimaryColor,
+      secondaryColor: brandSecondaryColor,
     });
+    syncStoreIdentityThemeToServer(brandAccentTheme, brandPrimaryColor, brandSecondaryColor);
   };
 
   const handleSubmitSaasSubscriptionProof = (e: React.FormEvent) => {
@@ -661,49 +936,165 @@ export const StoreWorkspaceShell: React.FC = () => {
     setSubTransferRef("");
   };
 
+  const handleStartInlineEdit = (part: (typeof storeParts)[number]) => {
+    if (!canCatalog) return;
+    setInlineEditId(part.id);
+    setInlineRetail(String(part.unitPrice));
+    setInlineWholesale(String(part.wholesalePrice ?? Math.round(part.unitPrice * 0.92)));
+    setInlineMinReorder(String(part.minReorderQty ?? 5));
+    setInlinePublishStatus(
+      isPartInClientPortal(part)
+        ? "published"
+        : part.portalPublishStatus === "draft"
+          ? "draft"
+          : "hidden"
+    );
+    setInlineStoreMkt(isPartInStoreMarketplace(part));
+    setInlinePlatformMkt(isPartInPlatformMarketplace(part));
+  };
+
+  const handleCommitInlineEdit = (partId: string) => {
+    if (!canCatalog) return;
+    const retail = Math.max(1, Number(inlineRetail) || 1);
+    const wholesale = Math.max(1, Number(inlineWholesale) || retail);
+    const minReorder = Math.max(0, Number(inlineMinReorder) || 0);
+    updatePartInline(partId, {
+      unitPrice: retail,
+      wholesalePrice: wholesale,
+      minReorderQty: minReorder,
+      portalPublishStatus: inlinePublishStatus,
+      publishInClientPortal: inlinePublishStatus === "published",
+      publishInStoreMarketplace: inlineStoreMkt,
+      publishInPlatformMarketplace: inlinePlatformMkt,
+    });
+    setInlineEditId(null);
+  };
+
+  const handleDownloadCsvTemplate = () => {
+    const csvContent = [
+      "sku,oemNumber,nameAr,nameEn,brand,unitPrice,wholesalePrice,initialOnHand",
+      "SAN-TOY-771,04465-0K380,تيل فرامل أمامي هايلكس أصلي,Toyota Hilux Front Brake Pad Set,Toyota Genuine,28500,26000,24",
+      "SAN-GEN-410,FG-AVR-R450,منظم جهد مولد ديزل 150kVA,Leroy Somer AVR R450 Module,Perkins / FG Wilson,95000,88000,8",
+    ].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `spmp-${activeStore.slug}-catalog-template.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBulkCsvSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canCatalog || !csvRawText.trim()) return;
+    const targetWh =
+      activeWarehouseFilter !== "all"
+        ? activeWarehouseFilter
+        : storeWarehouses[0]?.id || "wh-san-01";
+    const imported = bulkImportPartsCsv(activeStore.slug, targetWh, csvRawText);
+    if (imported > 0) {
+      setCsvRawText("");
+      setCsvImportOpen(false);
+    }
+  };
+
+  const handleDirectGrnSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canProcurement && !canWarehouse) return;
+    const whId = grnWhId || storeWarehouses[0]?.id;
+    const vendorId = grnVendorId || storeVendors[0]?.id;
+    const partId = grnPartId || storeParts[0]?.id;
+    if (!whId || !vendorId || !partId || grnQty <= 0) return;
+
+    postDirectGrnReceipt({
+      storeSlug: activeStore.slug,
+      warehouseId: whId,
+      vendorId,
+      partId,
+      unitCode: grnUnitCode,
+      quantity: grnQty,
+      unitCost: Math.max(1, Number(grnUnitCost) || 100),
+      invoiceRef: grnInvoiceRef.trim() || "GRN-DIRECT",
+    });
+    setDirectGrnOpen(false);
+  };
+
   const navGroups: NavGroup[] = [
     {
-      groupLabelAr: "التجارة والمبيعات",
-      groupLabelEn: "Commercial & Sales",
+      id: "grp_overview_catalog",
+      groupLabelAr: "1. نظرة عامة وقطاع قطع الغيار",
+      groupLabelEn: "1. Overview & Spare Parts",
       items: [
         {
           id: "overview",
-          labelAr: "نظرة عامة والتنبيهات",
-          labelEn: "Overview & Alerts",
+          labelAr: "لوحة القيادة والتنبيهات",
+          labelEn: "Dashboard & Alerts",
           badge: unreadNotifCount || undefined,
           icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
         },
         {
-          id: "catalog",
-          labelAr: "الكتالوج والتوافق",
-          labelEn: "Catalog & Fitment",
-          badge: storeParts.length,
-          icon: <Wrench className="w-4 h-4 shrink-0" />,
+          id: "team_chat",
+          labelAr: "محادثات فريق المتجر الداخلية",
+          labelEn: "Internal Team Chat",
+          badge: 5,
+          icon: <MessageSquare className="w-4 h-4 shrink-0" />,
         },
         {
-          id: "sales_rfqs",
-          labelAr: "المبيعات والطلبات وRFQ",
-          labelEn: "Sales, Orders & RFQs",
-          badge:
-            storeOrders.filter((o) => o.status === "submitted").length +
-            storeRfqs.filter((r) => r.status === "open").length || undefined,
-          icon: <ShoppingCart className="w-4 h-4 shrink-0" />,
+          id: "catalog",
+          labelAr: "جدول الأصناف متعدد الوحدات",
+          labelEn: "Multi-Unit Catalog Grid",
+          badge: storeParts.length,
+          icon: <Wrench className="w-4 h-4 shrink-0" />,
         },
       ],
     },
     {
-      groupLabelAr: "التوريد والمستودعات والتوصيل",
-      groupLabelEn: "Supply Chain & Dispatch",
+      id: "grp_sales_portal",
+      groupLabelAr: "2. المبيعات وبوابة العملاء",
+      groupLabelEn: "2. Sales & Client Portal",
+      items: [
+        {
+          id: "sales_rfqs",
+          labelAr: "فواتير المبيعات وعروض RFQ",
+          labelEn: "Sales Orders & RFQs",
+          badge:
+            storeOrders.filter((o) => o.status === "submitted").length +
+              storeRfqs.filter((r) => r.status === "open").length || undefined,
+          icon: <ShoppingCart className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: "customers_portal",
+          labelAr: "العملاء والورش ومجلدات البوابة",
+          labelEn: "Customers & Portal Folders",
+          badge: storeWorkshopClients.length || undefined,
+          icon: <Users className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+    {
+      id: "grp_procurement",
+      groupLabelAr: "3. المشتريات والموردون",
+      groupLabelEn: "3. Procurement & Vendors",
       items: [
         {
           id: "procurement",
-          labelAr: "المشتريات (PO / GRN / الفواتير)",
-          labelEn: "Procurement (PO / GRN / Bills)",
+          labelAr: "الموردون وأوامر الشراء وGRN",
+          labelEn: "Vendors, POs & GRN Bills",
           badge:
             storePurchaseOrders.filter((p) => p.status !== "grn_posted").length +
-            storeVendorBills.filter((b) => b.status !== "paid").length || undefined,
+              storeVendorBills.filter((b) => b.status !== "paid").length || undefined,
           icon: <ClipboardList className="w-4 h-4 shrink-0" />,
         },
+      ],
+    },
+    {
+      id: "grp_inventory_ops",
+      groupLabelAr: "4. المخزون والعمليات التشغيلية",
+      groupLabelEn: "4. Inventory & Operations",
+      items: [
         {
           id: "warehouses",
           labelAr: "المستودعات والأرصدة الأربعة",
@@ -712,39 +1103,54 @@ export const StoreWorkspaceShell: React.FC = () => {
         },
         {
           id: "dispatch_pod",
-          labelAr: "التحضير والتوصيل (POD)",
-          labelEn: "Pick/Pack & Dispatch (POD)",
+          labelAr: "التحضير وتجزئة الوحدات وPOD",
+          labelEn: "Pick/Pack, Split & POD",
           badge:
             storeOrders.filter((o) => o.status === "confirmed").length +
-            storeTrips.filter((t) => t.status === "trip_planned" || t.status === "in_transit")
-              .length || undefined,
+              storeTrips.filter((t) => t.status === "trip_planned" || t.status === "in_transit")
+                .length || undefined,
           icon: <Truck className="w-4 h-4 shrink-0" />,
         },
       ],
     },
     {
-      groupLabelAr: "الخزينة والحوكمة والصلاحيات",
-      groupLabelEn: "Treasury, Governance & RBAC",
+      id: "grp_finance_gl",
+      groupLabelAr: "5. المالية والمحاسبة والخزينة",
+      groupLabelEn: "5. Finance, COA-6 & Treasury",
       items: [
         {
+          id: "coa6_ledger",
+          labelAr: "شجرة الحسابات (6 أجيال COA-6)",
+          labelEn: "6-Tier Chart of Accounts",
+          badge: storeCoa6Nodes.length || undefined,
+          icon: <FolderTree className="w-4 h-4 shrink-0" />,
+        },
+        {
           id: "treasury_accounting",
-          labelAr: "الخزائن والقوائم المالية",
+          labelAr: "الخزائن الـ6 والقوائم المالية",
           labelEn: "Treasury & GL Statements",
           badge: storeBuyerProofs.filter((p) => p.status === "pending").length || undefined,
           icon: <Wallet className="w-4 h-4 shrink-0" />,
         },
+      ],
+    },
+    {
+      id: "grp_system_admin",
+      groupLabelAr: "6. التقارير والنظام والإدارة",
+      groupLabelEn: "6. Governance, CMS & Backups",
+      items: [
         {
           id: "governance",
-          labelAr: "الحوكمة والاعتمادات",
-          labelEn: "Governance & Approvals",
+          labelAr: "الحوكمة وسجل التدقيق",
+          labelEn: "Governance & Audit Log",
           badge:
             storeGovernance.filter((g) => g.status === "pending_approval").length || undefined,
           icon: <ShieldAlert className="w-4 h-4 shrink-0" />,
         },
         {
           id: "rbac_settings",
-          labelAr: "الصلاحيات والإعدادات والنسخ",
-          labelEn: "RBAC, Settings & Backup",
+          labelAr: "نشر البوابة والصلاحيات و.spmpbak",
+          labelEn: "Portal CMS, 7-RBAC & Backups",
           icon: <Settings className="w-4 h-4 shrink-0" />,
         },
       ],
@@ -753,186 +1159,421 @@ export const StoreWorkspaceShell: React.FC = () => {
 
   const allNavItems = navGroups.flatMap((g) => g.items);
   const activeNavObj = allNavItems.find((n) => n.id === section) || allNavItems[0];
-  const CollapseIcon =
-    (lang === "ar" && !sidebarCollapsed) || (lang === "en" && sidebarCollapsed)
-      ? ChevronRight
-      : ChevronLeft;
+  const activeGroupObj =
+    navGroups.find((g) => g.items.some((i) => i.id === section)) || navGroups[0];
+  const resolvedLogoUrl = resolveStoreLogo(activeStore, workspaceBranding);
+
+  const handleStoreSignOut = () => {
+    setUserMenuOpen(false);
+    setMobileSidebarOpen(false);
+    clearAuthToken();
+    setWorkspaceLocked(true);
+    navigateTo("store_login", activeStore.slug);
+  };
+
+  const handleHeaderMenuToggle = () => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setMobileSidebarOpen((v) => !v);
+    } else {
+      setSidebarPinned((v) => !v);
+    }
+  };
 
   return (
-    <div className="min-h-[calc(100vh-44px)] bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex">
-      {/* Collapsible Grouped trading-ye ERP Sidebar */}
-      {sidebarVisible && (
-        <aside
-          className={`no-print border-e border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] flex flex-col justify-between shrink-0 transition-all duration-150 ${sidebarCollapsed ? "w-18" : "w-68"
-            }`}
-        >
-          <div className="p-3 space-y-4">
-            {/* Store Title & Collapse Button */}
-            <div className="flex items-center justify-between gap-2 px-1.5 py-1 border-b border-slate-200 dark:border-[#18332a] pb-3">
-              {!sidebarCollapsed && (
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-                    {tr(lang, "مساحة عمل المتجر", "Store ERP Workspace")}
-                  </p>
-                  <p className="text-sm font-bold text-slate-900 dark:text-emerald-50 truncate">
-                    {tr(lang, activeStore.nameAr, activeStore.nameEn)}
-                  </p>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-                title={tr(lang, "طي / توسيع القائمة الجانبية", "Collapse / Expand Sidebar")}
-                className="p-2 rounded-lg border border-slate-200 dark:border-[#214237] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#112820] mx-auto"
-              >
-                <CollapseIcon className="w-4 h-4" />
-              </button>
+    <div className="min-h-screen bg-slate-50 dark:bg-[#071410] text-slate-900 dark:text-emerald-50 flex">
+      {/* Hover-Reveal & Mobile Off-Canvas 6-Group Enterprise ERP Sidebar */}
+      <HoverRevealSidebar
+        lang={lang}
+        variant="emerald"
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        pinned={sidebarPinned}
+        onTogglePin={() => setSidebarPinned((v) => !v)}
+        railContent={
+          <div className="flex flex-col items-center justify-between h-full w-full gap-2">
+            <div className="flex flex-col items-center gap-1.5 w-full">
+              <StoreLogo
+                name={tr(lang, activeStore.nameAr, activeStore.nameEn)}
+                imageUrl={resolvedLogoUrl}
+                className="w-9 h-9 mb-1"
+              />
+              {allNavItems.map((item) => {
+                const isCurrent = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={tr(lang, item.labelAr, item.labelEn)}
+                    onClick={() => setSection(item.id)}
+                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
+                      isCurrent
+                        ? "bg-emerald-600 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#112820]"
+                    }`}
+                  >
+                    {item.icon}
+                    {item.badge !== undefined && (
+                      <span className="absolute -top-0.5 -end-0.5 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-slate-950 font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-
-            {/* Grouped Navigation Sections */}
-            <nav className="space-y-4">
-              {navGroups.map((group, gIdx) => (
-                <div key={gIdx} className="space-y-1">
-                  {!sidebarCollapsed && (
-                    <p className="px-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                      {tr(lang, group.groupLabelAr, group.groupLabelEn)}
-                    </p>
-                  )}
-                  {group.items.map((item) => {
-                    const isCurrent = section === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        title={tr(lang, item.labelAr, item.labelEn)}
-                        onClick={() => setSection(item.id)}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${isCurrent
-                            ? "bg-emerald-600 text-white"
-                            : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#112820]"
-                          }`}
-                      >
-                        <span className="inline-flex items-center gap-2.5 min-w-0">
-                          {item.icon}
-                          {!sidebarCollapsed && (
-                            <span className="truncate">{tr(lang, item.labelAr, item.labelEn)}</span>
-                          )}
-                        </span>
-                        {!sidebarCollapsed && item.badge !== undefined && (
-                          <span
-                            className={`font-mono text-[11px] tabular-nums ${isCurrent
-                                ? "text-emerald-100"
-                                : "text-emerald-700 dark:text-emerald-400"
-                              }`}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </nav>
+            <button
+              type="button"
+              onClick={handleStoreSignOut}
+              title={tr(lang, "تسجيل الخروج", "Sign Out")}
+              className="w-10 h-10 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300 flex items-center justify-center shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        }
+      >
+        <div className="p-3 space-y-3 overflow-y-auto flex-1">
+          {/* Store Identity Header */}
+          <div className="flex items-center justify-between gap-2 px-1.5 py-1 border-b border-slate-200 dark:border-[#18332a] pb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <StoreLogo
+                name={tr(lang, activeStore.nameAr, activeStore.nameEn)}
+                imageUrl={resolvedLogoUrl}
+                className="w-9 h-9 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-emerald-50 truncate">
+                  {tr(lang, activeStore.nameAr, activeStore.nameEn)}
+                </p>
+                <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 truncate">
+                  {activeStore.slug}
+                </p>
+              </div>
+            </div>
           </div>
 
-          {/* Bottom Storefront & Portal Quick Links */}
-          {!sidebarCollapsed && (
-            <div className="p-3 border-t border-slate-200 dark:border-[#18332a] space-y-1.5 text-xs">
-              <a
-                href={`/portal/${encodeURIComponent(activeStore.slug)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start truncate transition-colors"
-              >
-                {tr(lang, "معاينة بوابة عملاء المتجر (POD)", "Open Store Client Portal")}
-              </a>
-              <a
-                href={`/store/${encodeURIComponent(activeStore.slug)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 font-medium text-start truncate transition-colors"
-              >
-                {tr(lang, "معاينة واجهة المتجر العامة", "View Public Storefront")}
-              </a>
-            </div>
-          )}
-        </aside>
-      )}
+          {/* 6 Collapsible Accordion Navigation Groups */}
+          <nav className="space-y-2.5">
+            {navGroups.map((group) => {
+              const isGroupCollapsed = Boolean(collapsedGroups[group.id]);
+              return (
+                <div key={group.id} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({
+                        ...prev,
+                        [group.id]: !prev[group.id],
+                      }))
+                    }
+                    className="w-full px-2.5 py-1 flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-emerald-200 transition-colors"
+                  >
+                    <span className="truncate">
+                      {tr(lang, group.groupLabelAr, group.groupLabelEn)}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                        isGroupCollapsed ? "-rotate-90" : ""
+                      }`}
+                    />
+                  </button>
+                  {!isGroupCollapsed &&
+                    group.items.map((item) => {
+                      const isCurrent = section === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          title={tr(lang, item.labelAr, item.labelEn)}
+                          onClick={() => {
+                            setSection(item.id);
+                            setMobileSidebarOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                            isCurrent
+                              ? "bg-emerald-600 text-white"
+                              : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#112820]"
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            {item.icon}
+                            <span className="truncate">{tr(lang, item.labelAr, item.labelEn)}</span>
+                          </span>
+                          {item.badge !== undefined && (
+                            <span
+                              className={`font-mono text-[11px] tabular-nums ${
+                                isCurrent
+                                  ? "text-emerald-100"
+                                  : "text-emerald-700 dark:text-emerald-400"
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Sidebar Bottom Identity & Sign-Out Card */}
+        <div className="p-3 border-t border-slate-200 dark:border-[#18332a] space-y-2 text-xs shrink-0">
+          <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-[#0d201a] border border-slate-200/80 dark:border-[#1c382f] space-y-0.5">
+            <p className="font-bold text-slate-900 dark:text-emerald-50 truncate">
+              {tr(lang, activeStore.nameAr, activeStore.nameEn)}
+            </p>
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold truncate">
+              {labelStaffRole(lang, activeStaffRole)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleStoreSignOut}
+            title={tr(lang, "تسجيل الخروج", "Sign Out")}
+            className="w-full py-2.5 px-3 rounded-lg border border-rose-500/50 bg-rose-500/10 hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span>{tr(lang, "تسجيل الخروج", "Sign Out")}</span>
+          </button>
+        </div>
+      </HoverRevealSidebar>
 
       {/* Main Workspace Canvas */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Strict Dashboard Top Bar Contract: breadcrumb on start, actions wrap on narrow viewports */}
-        <header className="no-print border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0 flex-1 basis-40">
+        {/* Single Isolated Store ERP Header */}
+        <header className="no-print border-b border-slate-200 dark:border-[#18332a] bg-white dark:bg-[#0a1a15] px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Start: Sidebar Toggle + Brand Logo + Group / Section Breadcrumb */}
+          <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+            <button
+              type="button"
+              onClick={handleHeaderMenuToggle}
+              title={tr(lang, "فتح القائمة / تثبيت القائمة الجانبية", "Open Menu / Pin Sidebar")}
+              aria-label={tr(lang, "فتح القائمة الجانبية", "Toggle Navigation Menu")}
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
             <StoreLogo
               name={tr(lang, activeStore.nameAr, activeStore.nameEn)}
-              imageUrl={activeStore.logoUrl}
-              className="w-8 h-8 sm:w-9 sm:h-9 shrink-0"
+              imageUrl={resolvedLogoUrl}
+              className="w-7 h-7 lg:hidden shrink-0"
             />
-            <span className="hidden sm:inline text-slate-500 dark:text-slate-400 truncate">
-              {tr(lang, activeStore.nameAr, activeStore.nameEn)}
+
+            <span className="hidden md:inline text-slate-500 dark:text-slate-400 truncate">
+              {tr(lang, activeGroupObj.groupLabelAr, activeGroupObj.groupLabelEn).replace(/^\d+\.\s*/, "")}
             </span>
-            <span className="hidden sm:inline text-slate-400">/</span>
+            <span className="hidden md:inline text-slate-400">/</span>
             <span className="font-bold text-slate-900 dark:text-emerald-50 truncate">
               {tr(lang, activeNavObj.labelAr, activeNavObj.labelEn)}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
-            {meData && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPanelTab("user_profile");
-                  openProfilesPanel();
-                }}
-                className="inline-flex items-center gap-2 p-0.5 lg:px-2 lg:py-1 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-semibold max-w-44 shrink-0"
-                title={String(meData.full_name || meData.email || "")}
-                aria-label={tr(lang, "ملفي الشخصي", "My Profile")}
-              >
-                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7 shrink-0" />
-                <span className="hidden lg:inline truncate">{String(meData.full_name || meData.email || "")}</span>
-              </button>
-            )}
+          {/* End: Warehouse Filter + Global Search + Alerts + Theme/Lang + User Identity Dropdown */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0 text-xs">
+            {/* Store Warehouse / Branch Selector (Strictly scoped to THIS store) */}
+            <select
+              aria-label={tr(lang, "تصفية حسب الفرع أو المستودع", "Filter by Store Warehouse")}
+              value={activeWarehouseFilter}
+              onChange={(e) => setActiveWarehouseFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] text-slate-800 dark:text-emerald-50 font-semibold focus:outline-none focus:border-emerald-600 max-w-48"
+            >
+              <option value="all">
+                {tr(lang, `جميع الفروع والمستودعات (${storeWarehouses.length})`, `All Warehouses (${storeWarehouses.length})`)}
+              </option>
+              {storeWarehouses.map((wh) => (
+                <option key={wh.id} value={wh.id}>
+                  {wh.code} — {tr(lang, wh.nameAr, wh.nameEn)}
+                </option>
+              ))}
+            </select>
+
+            {/* Ctrl+K Search */}
             <button
               type="button"
-              onClick={openProfilesPanel}
-              title={tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setGlobalSearchOpen(true)}
+              title={tr(lang, "بحث شامل برقم الصنف أو OEM أو الفاتورة أو الحساب (Ctrl+K)", "Global Search SKU / OEM / Order / COA-6 (Ctrl+K)")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
             >
-              <UserRoundCog className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">{tr(lang, "الملف والتحكم بالمستخدمين", "Profiles & Users CP")}</span>
+              <Search className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden lg:inline">{tr(lang, "بحث", "Search")}</span>
+              <kbd className="hidden sm:inline font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-[#163128] text-slate-600 dark:text-emerald-300">
+                Ctrl+K
+              </kbd>
             </button>
+
+            {/* Internal Store Team Chat Quick Launcher */}
             <button
               type="button"
-              onClick={() => setSidebarVisible((v) => !v)}
-              title={sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
-              aria-label={sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-xs font-medium transition-all duration-200 whitespace-nowrap shrink-0"
+              onClick={() => setSection("team_chat")}
+              title={tr(lang, "محادثات فريق المتجر الداخلية", "Internal Team Chat")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                section === "team_chat"
+                  ? "border-emerald-600 bg-emerald-600 text-white"
+                  : "border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-800 dark:text-emerald-50"
+              }`}
             >
-              <Menu className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden xl:inline">{sidebarVisible ? tr(lang, "إخفاء القائمة", "Hide Sidebar") : tr(lang, "إظهار القائمة", "Show Sidebar")}</span>
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{tr(lang, "محادثة الفريق", "Team Chat")}</span>
             </button>
+
+            {/* Alerts Bell */}
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
               title={tr(lang, "التنبيهات", "Alerts")}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-xs font-semibold text-slate-800 dark:text-emerald-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 font-semibold text-slate-800 dark:text-emerald-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Bell className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span className="hidden lg:inline">{tr(lang, "التنبيهات", "Alerts")}</span>
-              <span className="font-mono tabular-nums">({unreadNotifCount})</span>
+              <span className="font-mono tabular-nums">{unreadNotifCount}</span>
             </button>
 
+            {/* Standalone PWA + Local IndexedDB Sync + Multi-Accent Lighten-Line Theme Controls */}
+            <HeaderStandaloneAndThemeControls />
+
+            {/* Theme Toggle */}
             <button
               type="button"
-              onClick={() => setWorkspaceLocked(true)}
-              title={tr(lang, "قفل مساحة العمل / تسجيل الدخول", "Lock workspace / Login")}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              title={tr(lang, "تبديل المظهر", "Toggle Theme")}
+              className="p-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
             >
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">{tr(lang, "قفل / دخول", "Lock / Login")}</span>
+              {theme === "dark" ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-slate-600" />
+              )}
             </button>
+
+            {/* Language Toggle */}
+            <button
+              type="button"
+              onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+              title={tr(lang, "تبديل اللغة", "Switch Language")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{lang === "ar" ? "EN" : "ع"}</span>
+            </button>
+
+            {/* User & Role Identity Dropdown (Matches Top-Left Dropdown in Reference Screenshot 8) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setUserMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-emerald-600/50 bg-emerald-500/10 hover:border-emerald-500 text-slate-900 dark:text-emerald-50 font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                <UserAvatar
+                  name={String(meData?.full_name || labelStaffRole(lang, activeStaffRole))}
+                  imageUrl={meData?.avatar_url ? String(meData.avatar_url) : undefined}
+                  className="w-6 h-6 shrink-0"
+                />
+                <span className="max-w-32 truncate">
+                  {String(meData?.full_name || labelStaffRole(lang, activeStaffRole))}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-75" />
+              </button>
+
+              {userMenuOpen && (
+                <div className="absolute end-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 dark:border-[#1f3d33] bg-white dark:bg-[#0c1d17] shadow-xl p-3 z-40 space-y-2.5 text-xs">
+                  <div className="pb-2.5 border-b border-slate-200 dark:border-[#1c382f] space-y-0.5">
+                    <p className="font-bold text-slate-900 dark:text-white truncate">
+                      {String(meData?.full_name || tr(lang, "مدير النظام", "Store Administrator"))}
+                    </p>
+                    <p dir="ltr" className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {String(meData?.email || `admin@${activeStore.slug}.spareparts-ye.online`)}
+                    </p>
+                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 pt-0.5">
+                      {labelStaffRole(lang, activeStaffRole)}
+                    </p>
+                  </div>
+
+                  {/* Store-Scoped 7-Role RBAC Switcher */}
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {tr(lang, "تبديل الدور الوظيفي (7 أدوار RBAC):", "Switch Active Staff Role:")}
+                    </label>
+                    <select
+                      value={activeStaffRole}
+                      onChange={(e) => setActiveStaffRole(e.target.value as StaffRoleId)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#091511] font-semibold text-slate-800 dark:text-emerald-100"
+                    >
+                      {STAFF_ROLES.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {tr(lang, r.nameAr, r.nameEn)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-[#1c382f]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setPanelTab("user_profile");
+                        openProfilesPanel();
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#122a22] flex items-center gap-2 text-start font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      <UserRoundCog className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>{tr(lang, "الملف الشخصي وتفضيلات العمل", "Profile & Team Preferences")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setHighContrast(!highContrast)}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#122a22] flex items-center justify-between gap-2 text-start font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Contrast className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>{tr(lang, "وضع التباين العالي", "High-Contrast Mode")}</span>
+                      </span>
+                      <span className="font-mono text-[10px]">
+                        {highContrast ? tr(lang, "مفعل", "ON") : tr(lang, "إيقاف", "OFF")}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        navigateTo("portal", activeStore.slug);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#122a22] flex items-center gap-2 text-start font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>{tr(lang, "بوابة عملاء المنشأة", "Store Client Portal")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        navigateTo("hub", activeStore.slug);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#122a22] flex items-center gap-2 text-start font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      <Home className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>{tr(lang, "الصفحة الرئيسية للمنشأة", "Store Isolated Hub")}</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-1 border-t border-slate-200 dark:border-[#1c382f]">
+                    <button
+                      type="button"
+                      onClick={handleStoreSignOut}
+                      className="w-full px-2.5 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white flex items-center gap-2 text-start font-bold transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tr(lang, "تسجيل الخروج", "Sign Out")}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
         <div data-testid="spmp-workspace-live-panel" className="no-print px-3 sm:px-6 pt-3 empty:hidden">
@@ -941,54 +1582,47 @@ export const StoreWorkspaceShell: React.FC = () => {
 
         {/* Section Content */}
         <main className="flex-1 p-3 sm:p-6 space-y-6 max-w-[1380px] w-full mx-auto min-w-0">
-          {/* Workspace Operational Context & Active Staff Role (RBAC) Bar */}
-          <div className="no-print px-4 py-3 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-2">
-                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                  {tr(lang, "المتجر النشط:", "Active Store:")}
-                </span>
-                <select
-                  value={activeStore.slug}
-                  onChange={(e) => setActiveStoreSlug(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] font-semibold"
-                >
-                  {state.stores.map((s) => (
-                    <option key={s.id} value={s.slug}>
-                      {tr(lang, s.nameAr, s.nameEn)} ({s.defaultCurrency})
-                    </option>
-                  ))}
-                </select>
-              </label>
+          {section !== "governance" &&
+            section !== "team_chat" &&
+            section !== "overview" &&
+            section !== "rbac_settings" && (
+              <UniversalFormOpsBar
+                scope="store"
+                storeSlug={activeStore.slug}
+                module={
+                  (
+                    {
+                      overview: "warehouse",
+                      team_chat: "warehouse",
+                      catalog: "catalog",
+                      sales_rfqs: "sales_rfqs",
+                      customers_portal: "clients",
+                      procurement: "procurement",
+                      warehouses: "warehouse",
+                      dispatch_pod: "dispatch",
+                      coa6_ledger: "coa6",
+                      treasury_accounting: "treasury_gl",
+                      governance: "warehouse",
+                      rbac_settings: "rbac_settings",
+                    } satisfies Record<WorkspaceSectionId, OperationalModuleId>
+                  )[section]
+                }
+                formKey={`store_${activeStore.slug}_${section}`}
+                titleAr={`${activeNavObj.labelAr} — ${activeStore.nameAr}`}
+                titleEn={`${activeNavObj.labelEn} — ${activeStore.nameEn}`}
+                subtitleAr={activeGroupObj.groupLabelAr}
+                subtitleEn={activeGroupObj.groupLabelEn}
+              />
+            )}
 
-              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">|</span>
-
-              <label className="inline-flex items-center gap-2">
-                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                  {tr(lang, "دور الموظف (RBAC):", "Active Staff Role:")}
-                </span>
-                <select
-                  value={activeStaffRole}
-                  onChange={(e) => setActiveStaffRole(e.target.value as StaffRoleId)}
-                  className="px-2.5 py-1.5 rounded-lg border border-emerald-600/60 bg-emerald-50/50 dark:bg-[#112a22] text-emerald-900 dark:text-emerald-200 font-semibold"
-                >
-                  {STAFF_ROLES.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {tr(lang, r.nameAr, r.nameEn)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setSection("rbac_settings")}
-              className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline whitespace-nowrap"
-            >
-              {tr(lang, "مصفوفة الصلاحيات والنسخ الاحتياطي JSON", "RBAC Matrix & JSON Backup")}
-            </button>
-          </div>
+          {/* 0. INTERNAL STORE TEAM CHAT HUB */}
+          {section === "team_chat" && (
+            <StoreTeamChatHub
+              currentStaffName={String(
+                meData?.full_name || labelStaffRole(lang, activeStaffRole)
+              )}
+            />
+          )}
 
           {/* 1. OVERVIEW & NOTIFICATIONS */}
           {section === "overview" && (
@@ -1174,43 +1808,83 @@ export const StoreWorkspaceShell: React.FC = () => {
             </div>
           )}
 
-          {/* 2. CATALOG & FITMENT (+ Add Part Modal) */}
+          {/* 2. MULTI-UNIT INLINE-EDITABLE CATALOG CONTROL GRID (+ Direct GRN & CSV Import) */}
           {section === "catalog" && (
             <div className="space-y-4">
               <RbacReadOnlyBanner permission="manage_catalog" />
 
-              <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-5 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <h1 className="text-lg font-bold text-slate-900 dark:text-emerald-50">
                       {tr(
                         lang,
-                        "كتالوج القطع وأرقام OEM والتوافق الهندسي",
-                        "Catalog, OEM Cross-Reference & Fitment"
+                        "جدول التحكم بالأصناف متعدد الوحدات وأرقام OEM والتوافق",
+                        "Multi-Unit Catalog Control Grid, OEM Interchange & Fitment"
                       )}
                     </h1>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {tr(
                         lang,
-                        "إدارة أصناف المتجر، الأرقام البديلة المتقاطعة، ونطاق توافق السيارات وقدرات المولدات (kVA).",
-                        "Manage store SKUs, normalized OEM/interchange numbers, vehicle years, and diesel generator kVA ratings."
+                        "انقر مرتين على أي صف للتعديل الفوري لسعر التجزئة وسعر الجملة وحد إعادة الطلب وحالة النشر في بوابة الورش.",
+                        "Double-click any row to inline-edit retail/wholesale pricing, min reorder threshold, and workshop portal publish status."
                       )}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <div className="w-56">
+                      <WorldBrandDropdown
+                        lang={lang}
+                        value={catalogBrandFilter}
+                        onChange={setCatalogBrandFilter}
+                        partsForCounts={storeParts}
+                        allLabelAr="كل الشركات والمصانع (+135)"
+                        allLabelEn="All World Brands (135+)"
+                        compact
+                      />
+                    </div>
                     <input
                       type="text"
                       value={catalogSearch}
                       onChange={(e) => setCatalogSearch(e.target.value)}
-                      placeholder={tr(lang, "بحث SKU أو OEM...", "Filter SKU or OEM...")}
-                      className="px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                      placeholder={tr(lang, "بحث SKU أو OEM أو البديل...", "Filter SKU, OEM or Alt...")}
+                      className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
                     />
+                    <button
+                      type="button"
+                      onClick={handleDownloadCsvTemplate}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{tr(lang, "قالب CSV", "CSV Template")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canCatalog && !canWarehouse}
+                      onClick={() => {
+                        setWarehouseInitialTab("bulk_import");
+                        setSection("warehouses");
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-emerald-600/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 disabled:opacity-45 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{tr(lang, "استيراد جماعي بالصور / CSV", "Bulk Import w/ Photos")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canProcurement && !canWarehouse}
+                      onClick={() => setDirectGrnOpen(true)}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg border border-emerald-600/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-45 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <Boxes className="w-3.5 h-3.5" />
+                      <span>{tr(lang, "+ قيد استلام وارد سريع (GRN)", "+ Direct GRN")}</span>
+                    </button>
                     <button
                       type="button"
                       disabled={!canCatalog}
                       onClick={() => setAddModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold transition-colors whitespace-nowrap shrink-0"
                     >
                       {!canCatalog ? (
                         <Lock className="w-3.5 h-3.5" />
@@ -1226,35 +1900,60 @@ export const StoreWorkspaceShell: React.FC = () => {
                   <table className="w-full text-xs">
                     <thead className="bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] text-slate-600 dark:text-slate-300">
                       <tr>
-                        <th className="py-3 px-4 text-start font-semibold">
-                          {tr(lang, "الصنف", "Spare Part")}
+                        <th className="py-3 px-3.5 text-start font-semibold">
+                          {tr(lang, "الصنف والوحدات (حبة / طقم / كرتون)", "Part & Packaging Units")}
                         </th>
-                        <th className="py-3 px-4 text-start font-semibold">SKU / OEM</th>
-                        <th className="py-3 px-4 text-start font-semibold">
-                          {tr(lang, "الأرقام البديلة والتوافق", "Interchange & Fitment / kVA")}
+                        <th className="py-3 px-3 text-start font-semibold">SKU / OEM</th>
+                        <th className="py-3 px-3 text-start font-semibold">
+                          {tr(lang, "البدائل والتوافق / kVA", "Interchange & Fitment")}
                         </th>
-                        <th className="py-3 px-4 text-end font-semibold">
-                          {tr(lang, "المتاح / الفعلي", "Avail / On-Hand")}
+                        <th className="py-3 px-3 text-end font-semibold whitespace-nowrap">
+                          {tr(lang, "المتاح / الفعلي", "Avail / Hand")}
                         </th>
-                        <th className="py-3 px-4 text-end font-semibold">
-                          {tr(lang, "سعر البيع", "Unit Price")}
+                        <th className="py-3 px-3 text-end font-semibold whitespace-nowrap">
+                          {tr(lang, "تجزئة / جملة", "Retail / Wholesale")}
+                        </th>
+                        <th className="py-3 px-3 text-end font-semibold whitespace-nowrap">
+                          {tr(lang, "نشر البوابة والتحكم", "Portal & Edit")}
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-[#1c382f]">
                       {filteredStoreParts.map((part) => {
-                        const st = getPartStockTotals(part.id);
+                        const whBuckets =
+                          activeWarehouseFilter === "all"
+                            ? storeBuckets.filter((b) => b.partId === part.id)
+                            : storeBuckets.filter(
+                                (b) =>
+                                  b.partId === part.id && b.warehouseId === activeWarehouseFilter
+                              );
+                        const onHand = whBuckets.reduce((s, b) => s + b.onHand, 0);
+                        const avail = whBuckets.reduce(
+                          (s, b) => s + computeAvailableBucket(b),
+                          0
+                        );
+                        const isEditing = inlineEditId === part.id;
+                        const minReorder = part.minReorderQty ?? 5;
+                        const isLowStock = avail <= minReorder;
+                        const pubStatus =
+                          part.portalPublishStatus ||
+                          (part.isPublished ? "published" : "hidden");
+                        const unitsSummary = (part.unitOptions || [])
+                          .map((u) => `${tr(lang, u.labelAr, u.labelEn)}×${u.factor}`)
+                          .join(" · ");
+
                         return (
                           <tr
                             key={part.id}
-                            className="hover:bg-slate-50/70 dark:hover:bg-[#0e221c]/60"
+                            onDoubleClick={() => handleStartInlineEdit(part)}
+                            className="hover:bg-slate-50/70 dark:hover:bg-[#0e221c]/60 cursor-pointer"
                           >
-                            <td className="py-3 px-4">
+                            <td className="py-3 px-3.5">
                               <div className="flex items-center gap-3">
                                 <PartSchematicSvg
                                   kind={part.schematic}
                                   customImageUrl={part.customImageUrl}
-                                  className="w-12 h-10 rounded-md border border-slate-200 dark:border-[#214237] shrink-0"
+                                  className="w-11 h-9 rounded-md border border-slate-200 dark:border-[#214237] shrink-0"
                                 />
                                 <div>
                                   <p className="font-semibold text-slate-900 dark:text-emerald-50">
@@ -1262,18 +1961,18 @@ export const StoreWorkspaceShell: React.FC = () => {
                                   </p>
                                   <p className="text-[11px] text-slate-500">
                                     {part.brand} · {labelCondition(lang, part.condition)}
-                                    {part.packSize && part.packSize > 1
-                                      ? ` · Pack ${part.packSize}`
-                                      : ""}
+                                    {unitsSummary ? ` · ${unitsSummary}` : ""}
                                   </p>
                                 </div>
                               </div>
                             </td>
-                            <td className="py-3 px-4 font-mono tabular-nums">
+
+                            <td className="py-3 px-3 font-mono tabular-nums whitespace-nowrap">
                               <div className="font-semibold">{part.sku}</div>
                               <div className="text-[11px] text-slate-500">OEM {part.oemNumber}</div>
                             </td>
-                            <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
+
+                            <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
                               {part.interchangeNumbers.length > 0 && (
                                 <p className="font-mono text-[11px] text-slate-500">
                                   Alt: {part.interchangeNumbers.join(", ")}
@@ -1287,14 +1986,163 @@ export const StoreWorkspaceShell: React.FC = () => {
                                 </p>
                               )}
                             </td>
-                            <td className="py-3 px-4 text-end font-mono tabular-nums">
-                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                                {st.available}
-                              </span>{" "}
-                              / {st.onHand}
+
+                            <td className="py-3 px-3 text-end font-mono tabular-nums whitespace-nowrap">
+                              <div>
+                                <span
+                                  className={`font-bold ${
+                                    isLowStock
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-emerald-700 dark:text-emerald-400"
+                                  }`}
+                                >
+                                  {avail}
+                                </span>{" "}
+                                / {onHand}
+                              </div>
+                              {isEditing ? (
+                                <div className="mt-1 inline-flex items-center gap-1">
+                                  <span className="text-[10px] text-slate-400">Min:</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={inlineMinReorder}
+                                    onChange={(e) => setInlineMinReorder(e.target.value)}
+                                    className="w-14 px-1.5 py-0.5 rounded border border-emerald-600 bg-white dark:bg-[#081511] text-end text-[11px]"
+                                  />
+                                </div>
+                              ) : (
+                                <div className="text-[10px] text-slate-400">
+                                  {tr(lang, `حد الطلب: ${minReorder}`, `Min: ${minReorder}`)}
+                                </div>
+                              )}
                             </td>
-                            <td className="py-3 px-4 text-end font-mono font-bold tabular-nums whitespace-nowrap">
-                              {formatMoney(part.unitPrice, part.currency)}
+
+                            <td className="py-3 px-3 text-end font-mono tabular-nums whitespace-nowrap">
+                              {isEditing ? (
+                                <div className="space-y-1">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={inlineRetail}
+                                    onChange={(e) => setInlineRetail(e.target.value)}
+                                    className="w-24 px-2 py-1 rounded border border-emerald-600 bg-white dark:bg-[#081511] text-end font-bold"
+                                    title={tr(lang, "سعر التجزئة", "Retail Price")}
+                                  />
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={inlineWholesale}
+                                    onChange={(e) => setInlineWholesale(e.target.value)}
+                                    className="w-24 px-2 py-1 rounded border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#081511] text-end text-[11px] block ms-auto"
+                                    title={tr(lang, "سعر الجملة للورش", "Wholesale Price")}
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="font-bold text-slate-900 dark:text-emerald-50">
+                                    {formatMoney(part.unitPrice, part.currency)}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {tr(lang, "جملة:", "WS:")}{" "}
+                                    {formatMoney(
+                                      part.wholesalePrice ?? Math.round(part.unitPrice * 0.92),
+                                      part.currency
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 text-end whitespace-nowrap">
+                              {isEditing ? (
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <select
+                                    value={inlinePublishStatus}
+                                    onChange={(e) =>
+                                      setInlinePublishStatus(
+                                        e.target.value as "published" | "draft" | "hidden"
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#081511] text-[11px]"
+                                  >
+                                    <option value="published">{tr(lang, "منشور", "Published")}</option>
+                                    <option value="draft">{tr(lang, "مسودة", "Draft")}</option>
+                                    <option value="hidden">{tr(lang, "مخفي", "Hidden")}</option>
+                                  </select>
+                                  <label className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#081511] text-[11px] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={inlineStoreMkt}
+                                      onChange={(e) => setInlineStoreMkt(e.target.checked)}
+                                      className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                    />
+                                    <span>{tr(lang, "سوق المتجر", "Store Mkt")}</span>
+                                  </label>
+                                  <label className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#081511] text-[11px] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={inlinePlatformMkt}
+                                      onChange={(e) => setInlinePlatformMkt(e.target.checked)}
+                                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                    />
+                                    <span>{tr(lang, "سوق المنصة", "Platform Mkt")}</span>
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCommitInlineEdit(part.id)}
+                                    className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
+                                  >
+                                    {tr(lang, "حفظ", "Save")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInlineEditId(null)}
+                                    className="px-2 py-1 rounded border border-slate-300 dark:border-[#214237]"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-2">
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      isPartInClientPortal(part)
+                                        ? "text-emerald-700 dark:text-emerald-400"
+                                        : pubStatus === "draft"
+                                          ? "text-amber-600 dark:text-amber-400"
+                                          : "text-slate-400"
+                                    }`}
+                                  >
+                                    {isPartInClientPortal(part)
+                                      ? tr(lang, "عملاء", "Portal")
+                                      : pubStatus === "draft"
+                                        ? tr(lang, "مسودة", "Draft")
+                                        : tr(lang, "غير منشور للعملاء", "No Portal")}
+                                    {isPartInStoreMarketplace(part) && (
+                                      <span className="font-normal text-sky-700 dark:text-sky-400">
+                                        {" "}
+                                        · {tr(lang, "سوق المتجر", "Store Mkt")}
+                                      </span>
+                                    )}
+                                    {isPartInPlatformMarketplace(part) && (
+                                      <span className="font-normal text-slate-500 dark:text-slate-400">
+                                        {" "}
+                                        · {tr(lang, "سوق المنصة", "Platform Mkt")}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {canCatalog && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartInlineEdit(part)}
+                                      className="px-2 py-1 rounded border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-[11px] font-semibold"
+                                    >
+                                      {tr(lang, "تحرير", "Edit")}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1444,18 +2292,42 @@ export const StoreWorkspaceShell: React.FC = () => {
                               )}
                               <button
                                 type="button"
-                                onClick={() => setSelectedOrderForChat(ord)}
-                                className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                onClick={() =>
+                                  setSelectedRequestForChat({
+                                    refCode: ord.orderNumber,
+                                    customerName: ord.customerName,
+                                    subtitle: ord.items
+                                      .map((i) => `${i.quantity}× ${i.sku}`)
+                                      .join(" · "),
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-600/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 font-semibold whitespace-nowrap"
                               >
-                                {tr(lang, "المحادثة", "Chat")} ({ord.messages.length})
+                                <MessageSquare className="w-3 h-3" />
+                                <span>{tr(lang, "محادثة ومرفقات", "Request Chat")}</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setInvoiceOrder(ord)}
-                                className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200 hover:border-emerald-600 whitespace-nowrap"
                               >
-                                {tr(lang, "فاتورة", "Invoice")}
+                                <Printer className="w-3 h-3" />
+                                <span>{tr(lang, "فاتورة", "Invoice")}</span>
                               </button>
+                              <a
+                                href={buildOrderWhatsAppUrl({
+                                  lang,
+                                  store: activeStore,
+                                  targetPhone: ord.customerPhone,
+                                  order: ord,
+                                })}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-600/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 font-semibold whitespace-nowrap"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>{tr(lang, "إرسال عبر واتساب", "Send via WhatsApp")}</span>
+                              </a>
                             </div>
                           </td>
                         </tr>
@@ -1502,7 +2374,7 @@ export const StoreWorkspaceShell: React.FC = () => {
                           )}
                         </div>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           {rfq.status === "quoted" &&
                             rfq.quotedPrice !== undefined &&
                             rfq.quotedCurrency ? (
@@ -1524,6 +2396,47 @@ export const StoreWorkspaceShell: React.FC = () => {
                               <span>{tr(lang, "إصدار عرض سعر", "Send Quote")}</span>
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedRequestForChat({
+                                refCode: rfq.rfqNumber,
+                                customerName: rfq.customerName,
+                                subtitle: `${rfq.partName} (×${rfq.quantity})${
+                                  rfq.skuOrOem ? ` · OEM ${rfq.skuOrOem}` : ""
+                                }`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-600/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 font-semibold whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>{tr(lang, "محادثة الطلب", "RFQ Chat")}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setPrintableRfq(rfq)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200 hover:border-emerald-600 font-semibold whitespace-nowrap"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>{tr(lang, "طباعة العرض", "Print Quote")}</span>
+                          </button>
+
+                          <a
+                            href={buildQuoteWhatsAppUrl({
+                              lang,
+                              store: activeStore,
+                              targetPhone: rfq.customerPhone,
+                              rfq,
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-600/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 font-semibold whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>{tr(lang, "إرسال عبر واتساب", "Send via WhatsApp")}</span>
+                          </a>
                         </div>
                       </div>
                     ))
@@ -1533,324 +2446,35 @@ export const StoreWorkspaceShell: React.FC = () => {
             </div>
           )}
 
+          {/* 3B. WORKSHOP CUSTOMERS & CLIENT PORTAL MONTHLY FOLDERS */}
+          {section === "customers_portal" && (
+            <CustomersAndPortalDeskView
+              onPrintDocument={(doc) => {
+                setInvoiceOrder(null);
+                setPrintableRfq(null);
+                setCustomPrintDoc(doc);
+              }}
+            />
+          )}
+
           {/* 4. INBOUND PROCUREMENT (Vendors -> PO -> GRN -> Vendor Bills) */}
           {section === "procurement" && <InboundProcurementView />}
 
-          {/* 5. WAREHOUSES & 4-BUCKET STOCK + TRANSFER/ADJUSTMENT SIMULATOR */}
+          {/* 5. FULL WAREHOUSE & INVENTORY CONTROL PANEL + VISUAL BULK IMPORT & 3 CHANNELS */}
           {section === "warehouses" && (
-            <div className="space-y-6">
-              <RbacReadOnlyBanner permission="manage_warehouse_stock" />
-
-              <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
-                <div>
-                  <h1 className="text-lg font-bold text-slate-900 dark:text-emerald-50">
-                    {tr(
-                      lang,
-                      "المستودعات والأرصدة الأربعة (On-Hand / Reserved / Staged / Available)",
-                      "Warehouses & Four-Bucket Stock Balances"
-                    )}
-                  </h1>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {tr(
-                      lang,
-                      "المتاح للبيع = الفعلي (on_hand) − المحجوز (reserved) − المجهز للصرف (staged).",
-                      "Available = on_hand − reserved − staged across every active branch warehouse."
-                    )}
-                  </p>
-                </div>
-
-                <div className="overflow-x-auto border border-slate-200 dark:border-[#1c382f] rounded-xl">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f]">
-                      <tr>
-                        <th className="py-3 px-4 text-start font-semibold">
-                          {tr(lang, "المستودع", "Warehouse")}
-                        </th>
-                        <th className="py-3 px-4 text-start font-semibold">
-                          {tr(lang, "الصنف (SKU)", "Part SKU")}
-                        </th>
-                        <th className="py-3 px-4 text-end font-mono font-semibold">on_hand</th>
-                        <th className="py-3 px-4 text-end font-mono font-semibold">reserved</th>
-                        <th className="py-3 px-4 text-end font-mono font-semibold">staged</th>
-                        <th className="py-3 px-4 text-end font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                          available
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-[#1c382f]">
-                      {storeBuckets.map((b) => {
-                        const wh = storeWarehouses.find((w) => w.id === b.warehouseId);
-                        const pt = storeParts.find((p) => p.id === b.partId);
-                        const avail = computeAvailableBucket(b);
-                        return (
-                          <tr key={b.id}>
-                            <td className="py-2.5 px-4">
-                              <span className="font-mono font-semibold">
-                                {wh?.code || b.warehouseId}
-                              </span>
-                              <span className="text-slate-500 ms-1.5">
-                                {wh ? tr(lang, wh.nameAr, wh.nameEn) : ""}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <span className="font-mono font-semibold">{pt?.sku || b.partId}</span>
-                              <span className="text-slate-500 ms-1.5">
-                                {pt ? tr(lang, pt.nameAr, pt.nameEn) : ""}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-4 text-end font-mono tabular-nums font-semibold">
-                              {b.onHand}
-                            </td>
-                            <td className="py-2.5 px-4 text-end font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                              {b.reserved}
-                            </td>
-                            <td className="py-2.5 px-4 text-end font-mono tabular-nums text-sky-700 dark:text-sky-400">
-                              {b.staged}
-                            </td>
-                            <td className="py-2.5 px-4 text-end font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
-                              {avail}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              {/* Warehouse Transfer & Adjustment Simulator */}
-              <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-emerald-50">
-                      {tr(
-                        lang,
-                        "محاكي التحويل المخزني والتسويات الجردية",
-                        "Warehouse Transfer & Stock Adjustment Simulator"
-                      )}
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {tr(
-                        lang,
-                        "نفّذ تحويلاً بين المستودعات أو تسوية رصيد مباشرة أو أرسلها لطابور الحوكمة والاعتمادات.",
-                        "Run instant inter-warehouse transfers or stock adjustments (optionally routed through Governance approvals)."
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-[#0e221c] border border-slate-200 dark:border-[#1c382f] text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setSimMode("adjust")}
-                      className={`px-3 py-1.5 rounded-md font-semibold ${simMode === "adjust" ? "bg-emerald-600 text-white" : ""
-                        }`}
-                    >
-                      {tr(lang, "تسوية جردية (+/-)", "Stock Adjustment")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSimMode("transfer")}
-                      className={`px-3 py-1.5 rounded-md font-semibold ${simMode === "transfer" ? "bg-emerald-600 text-white" : ""
-                        }`}
-                    >
-                      {tr(lang, "تحويل بين مستودعين", "Warehouse Transfer")}
-                    </button>
-                  </div>
-                </div>
-
-                <form
-                  onSubmit={handleStockSimSubmit}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs"
-                >
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      {simMode === "transfer"
-                        ? tr(lang, "من المستودع", "Source Warehouse")
-                        : tr(lang, "المستودع", "Warehouse")}
-                    </label>
-                    <select
-                      value={simSourceWh || storeWarehouses[0]?.id || ""}
-                      onChange={(e) => setSimSourceWh(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                    >
-                      {storeWarehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.code} — {tr(lang, w.nameAr, w.nameEn)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {simMode === "transfer" && (
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        {tr(lang, "إلى المستودع", "Destination Warehouse")}
-                      </label>
-                      <select
-                        value={
-                          simTargetWh ||
-                          storeWarehouses.find(
-                            (w) => w.id !== (simSourceWh || storeWarehouses[0]?.id)
-                          )?.id ||
-                          ""
-                        }
-                        onChange={(e) => setSimTargetWh(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                      >
-                        {storeWarehouses.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.code} — {tr(lang, w.nameAr, w.nameEn)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      {tr(lang, "الصنف", "Part SKU")}
-                    </label>
-                    <select
-                      value={simPartId || storeParts[0]?.id || ""}
-                      onChange={(e) => setSimPartId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                    >
-                      {storeParts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.sku} — {tr(lang, p.nameAr, p.nameEn)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      {simMode === "adjust"
-                        ? tr(lang, "فرق الكمية (موجب أو سالب)", "Delta Quantity (+/-)")
-                        : tr(lang, "الكمية المحولة", "Transfer Quantity")}
-                    </label>
-                    <input
-                      type="number"
-                      value={simQty}
-                      onChange={(e) => setSimQty(Number(e.target.value))}
-                      className="w-full px-3 py-2 font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1">
-                      {tr(lang, "المرجع / السبب", "Reference / Reason")}
-                    </label>
-                    <input
-                      type="text"
-                      value={simReason}
-                      onChange={(e) => setSimReason(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                    />
-                  </div>
-
-                  {simMode === "adjust" && (
-                    <div className="flex items-center pt-5">
-                      <label className="inline-flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={simRequireApproval}
-                          onChange={(e) => setSimRequireApproval(e.target.checked)}
-                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
-                        />
-                        <span>
-                          {tr(
-                            lang,
-                            "توجيه التسوية لطابور اعتمادات الحوكمة",
-                            "Route through Governance Approval"
-                          )}
-                        </span>
-                      </label>
-                    </div>
-                  )}
-
-                  <div className="flex items-end">
-                    <button
-                      type="submit"
-                      disabled={!canWarehouse}
-                      className="w-full py-2 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      {!canWarehouse && <Lock className="w-3.5 h-3.5" />}
-                      <span>{tr(lang, "تنفيذ العملية المخزنية", "Execute Stock Operation")}</span>
-                    </button>
-                  </div>
-                </form>
-              </section>
-
-              {/* Stock Movement Ledger */}
-              <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
-                <h2 className="text-base font-bold text-slate-900 dark:text-emerald-50">
-                  {tr(
-                    lang,
-                    "دفتر حركات المخزون (شامل GRN وتجزئة الوحدات ومرتجعات POD)",
-                    "Warehouse Stock Movement Ledger (GRN, Split, Pick & POD)"
-                  )}
-                </h2>
-                <div className="overflow-x-auto border border-slate-200 dark:border-[#1c382f] rounded-xl">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f]">
-                      <tr>
-                        <th className="py-2.5 px-3.5 text-start font-semibold">
-                          {tr(lang, "التاريخ", "Date")}
-                        </th>
-                        <th className="py-2.5 px-3.5 text-start font-semibold">
-                          {tr(lang, "المستودع / الصنف", "WH / SKU")}
-                        </th>
-                        <th className="py-2.5 px-3.5 text-start font-semibold">
-                          {tr(lang, "نوع الحركة", "Type")}
-                        </th>
-                        <th className="py-2.5 px-3.5 text-end font-mono font-semibold">Δ Hand</th>
-                        <th className="py-2.5 px-3.5 text-end font-mono font-semibold">Δ Res</th>
-                        <th className="py-2.5 px-3.5 text-end font-mono font-semibold">Δ Stg</th>
-                        <th className="py-2.5 px-3.5 text-end font-mono font-semibold">
-                          Avail After
-                        </th>
-                        <th className="py-2.5 px-3.5 text-start font-semibold">
-                          {tr(lang, "المرجع", "Reference")}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-[#1c382f]">
-                      {storeMovements.slice(0, 16).map((mv) => (
-                        <tr key={mv.id}>
-                          <td className="py-2.5 px-3.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                            {formatDateDdMmYyyy(mv.createdAt)}
-                          </td>
-                          <td className="py-2.5 px-3.5 font-mono">
-                            {mv.warehouseCode} · <strong>{mv.partSku}</strong>
-                          </td>
-                          <td className="py-2.5 px-3.5 font-mono">{mv.movementType}</td>
-                          <td className="py-2.5 px-3.5 text-end font-mono tabular-nums">
-                            {mv.deltaOnHand > 0 ? `+${mv.deltaOnHand}` : mv.deltaOnHand}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-end font-mono tabular-nums">
-                            {mv.deltaReserved > 0 ? `+${mv.deltaReserved}` : mv.deltaReserved}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-end font-mono tabular-nums">
-                            {mv.deltaStaged > 0 ? `+${mv.deltaStaged}` : mv.deltaStaged}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-end font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            {mv.availableAfter}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-slate-600 dark:text-slate-300">
-                            {mv.reference}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            </div>
+            <WarehouseInventoryControlView
+              key={warehouseInitialTab}
+              activeWarehouseFilter={activeWarehouseFilter}
+              onChangeWarehouseFilter={setActiveWarehouseFilter}
+              initialTab={warehouseInitialTab}
+            />
           )}
 
           {/* 6. OUTBOUND PICK/PACK/SPLIT & DISPATCH TRIPS (POD) */}
           {section === "dispatch_pod" && <OutboundDispatchPodView />}
+
+          {/* 6B. 6-GENERATION CHART OF ACCOUNTS & PARTNER SUB-LEDGERS (COA-6) */}
+          {section === "coa6_ledger" && <Coa6TreeView />}
 
           {/* 7. TREASURY WALLETS, SETTLEMENTS & LIVE FINANCIAL STATEMENTS */}
           {section === "treasury_accounting" && (
@@ -1861,6 +2485,11 @@ export const StoreWorkspaceShell: React.FC = () => {
           {section === "governance" && (
             <div className="space-y-6">
               <RbacReadOnlyBanner permission="manage_governance" />
+
+              <UnifiedApprovalsAndDraftsCenter
+                scope="store"
+                storeSlug={activeStore.slug}
+              />
 
               <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
                 <div>
@@ -2062,12 +2691,183 @@ export const StoreWorkspaceShell: React.FC = () => {
                 ) : cpSection === "team" ? (
                   <StoreTeamPanel lang={lang} slug={profileStoreSlug} getHeaders={getBearerHeaders} isOwner={storeAuthority.isOwner} currentUserId={String(meData.user_id || "")} notify={notifyPanel} />
                 ) : (
-                  <StoreBrandingStudio lang={lang} slug={profileStoreSlug} getHeaders={getBearerHeaders} isOwner={storeAuthority.isOwner} notify={notifyPanel} onSaved={applySavedBranding} />
+                  <StoreBrandingStudio
+                    lang={lang}
+                    slug={profileStoreSlug}
+                    getHeaders={getBearerHeaders}
+                    isOwner={storeAuthority.isOwner}
+                    notify={notifyPanel}
+                    onSaved={applySavedBranding}
+                    onThemePreview={(themeId, primaryHex, secondaryHex) => {
+                      setStoreAccentTheme(profileStoreSlug, themeId);
+                      updateStoreBranding(profileStoreSlug, {
+                        accentTheme: themeId,
+                        primaryColor: primaryHex,
+                        secondaryColor: secondaryHex,
+                      });
+                    }}
+                  />
                 )}
+              </section>
+
+              {/* Dedicated Per-Store Multi-Color Identity Theme Studio (always reachable in Store Settings) */}
+              <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white inline-flex items-center gap-2">
+                      <Palette className="w-4 h-4 spmp-identity-text" />
+                      <span>
+                        {tr(
+                          lang,
+                          "سمات الهوية اللونية المتعددة للمتجر",
+                          "Per-Store Multi-Color Identity Themes"
+                        )}
+                      </span>
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {tr(
+                        lang,
+                        "اختر الهوية اللونية الخاصة بهذا المتجر بشكل مستقل عن بوابة مدير المنصة وعن المتاجر الأخرى — تنعكس فوراً على لوحة المتجر وواجهة المتجر وبوابة العملاء.",
+                        "Configure this store's dedicated color identity independently from the Super Admin Portal and other stores — reflected immediately across Store ERP, Storefront, and Client Portal."
+                      )}
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full ring-1 ring-black/10 dark:ring-white/20 shrink-0"
+                      style={{ backgroundColor: brandPrimaryColor }}
+                    />
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {tr(
+                        lang,
+                        getIdentityThemeMeta(brandAccentTheme).labelAr,
+                        getIdentityThemeMeta(brandAccentTheme).labelEn
+                      )}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono" dir="ltr">
+                      {activeStore.slug}
+                    </span>
+                  </div>
+                </div>
+
+                <IdentityThemeSelector
+                  lang={lang}
+                  value={brandAccentTheme}
+                  disabled={!canSettings}
+                  onChange={(t) =>
+                    handleSelectStoreIdentityTheme(t.id, t.primaryHex, t.secondaryHex, true)
+                  }
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      {tr(lang, "درجة اللون الأساسي للمتجر", "Store Primary Hex")}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        disabled={!canSettings}
+                        aria-label="Store Primary Color"
+                        value={
+                          /^#[0-9a-f]{6}$/i.test(brandPrimaryColor) ? brandPrimaryColor : "#059669"
+                        }
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          const resolved = normalizeIdentityTheme(brandAccentTheme, "emerald", hex);
+                          handleSelectStoreIdentityTheme(resolved, hex, brandSecondaryColor, false);
+                        }}
+                        className="h-9 w-11 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer disabled:opacity-50"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        disabled={!canSettings}
+                        value={brandPrimaryColor}
+                        onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                        className="w-full px-3 py-2 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      {tr(lang, "درجة اللون الثانوي للمتجر", "Store Secondary Hex")}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        disabled={!canSettings}
+                        aria-label="Store Secondary Color"
+                        value={
+                          /^#[0-9a-f]{6}$/i.test(brandSecondaryColor)
+                            ? brandSecondaryColor
+                            : "#0f172a"
+                        }
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          handleSelectStoreIdentityTheme(
+                            brandAccentTheme,
+                            brandPrimaryColor,
+                            hex,
+                            false
+                          );
+                        }}
+                        className="h-9 w-11 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer disabled:opacity-50"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        disabled={!canSettings}
+                        value={brandSecondaryColor}
+                        onChange={(e) => setBrandSecondaryColor(e.target.value)}
+                        className="w-full px-3 py-2 font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/50">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <StoreLogo
+                        name={brandNameEn || activeStore.slug}
+                        imageUrl={resolveStoreLogo(activeStore, workspaceBranding)}
+                        className="w-9 h-9 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold truncate text-slate-900 dark:text-white">
+                          {tr(lang, brandNameAr, brandNameEn)}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {tr(lang, "معاينة زر الهوية النشط", "Active store CTA preview")}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canSettings}
+                      onClick={() =>
+                        handleSelectStoreIdentityTheme(
+                          brandAccentTheme,
+                          brandPrimaryColor,
+                          brandSecondaryColor,
+                          true
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg spmp-identity-btn font-bold whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      {tr(lang, "تثبيت السمة", "Apply Theme")}
+                    </button>
+                  </div>
+                </div>
               </section>
 
               {/* RBAC 6-Role Matrix & JSON Snapshot Backup/Restore */}
               <RbacAndBackupView />
+
+              {/* Standalone PWA, Local IndexedDB, Offline Outbox Sync & Native .EXE / .APK Bundles */}
+              <StandaloneOfflineAndNativeAppsHub
+                embedded
+                storeSlug={activeStore.slug}
+              />
 
               {/* Store Branding & SaaS Plan Quota */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -2203,7 +3003,7 @@ export const StoreWorkspaceShell: React.FC = () => {
                       <button
                         type="submit"
                         disabled={!canSettings}
-                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold transition-colors"
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg spmp-identity-btn disabled:opacity-45 disabled:cursor-not-allowed font-semibold transition-colors"
                       >
                         {!canSettings && <Lock className="w-3.5 h-3.5" />}
                         <span>{tr(lang, "حفظ هوية المتجر", "Save Store Branding")}</span>
@@ -2472,6 +3272,14 @@ export const StoreWorkspaceShell: React.FC = () => {
                   isOwner={storeAuthority.isOwner}
                   notify={notifyPanel}
                   onSaved={applySavedBranding}
+                  onThemePreview={(themeId, primaryHex, secondaryHex) => {
+                    setStoreAccentTheme(profileStoreSlug, themeId);
+                    updateStoreBranding(profileStoreSlug, {
+                      accentTheme: themeId,
+                      primaryColor: primaryHex,
+                      secondaryColor: secondaryHex,
+                    });
+                  }}
                 />
               )}
             </div>
@@ -2566,13 +3374,17 @@ export const StoreWorkspaceShell: React.FC = () => {
               </div>
               <div>
                 <label className="block font-semibold mb-1">
-                  {tr(lang, "العلامة التجارية", "Brand")}
+                  {tr(lang, "الشركة / المصنع / العلامة التجارية", "World Brand / Factory")}
                 </label>
-                <input
-                  type="text"
+                <WorldBrandDropdown
+                  lang={lang}
                   value={newBrand}
-                  onChange={(e) => setNewBrand(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                  onChange={setNewBrand}
+                  partsForCounts={storeParts}
+                  verticalFilter={newVertical}
+                  allowAllOption={false}
+                  allowCustomInput
+                  compact
                 />
               </div>
               <div>
@@ -2662,14 +3474,18 @@ export const StoreWorkspaceShell: React.FC = () => {
                 <label className="block font-semibold mb-1">
                   {tr(lang, "الشركة والموديل والسنوات", "Make, Model & Years")}
                 </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  <input
-                    type="text"
-                    value={newMake}
-                    onChange={(e) => setNewMake(e.target.value)}
-                    placeholder="Make"
-                    className="px-2 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                  />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  <div className="col-span-2 sm:col-span-1">
+                    <WorldBrandDropdown
+                      lang={lang}
+                      value={newMake}
+                      onChange={setNewMake}
+                      verticalFilter={newVertical}
+                      allowAllOption={false}
+                      allowCustomInput
+                      compact
+                    />
+                  </div>
                   <input
                     type="text"
                     value={newModel}
@@ -2728,12 +3544,82 @@ export const StoreWorkspaceShell: React.FC = () => {
                 <label className="block font-semibold mb-1">
                   {tr(lang, "أو معاينة صورة محلية للقطعة", "Or Local Part Photo Preview")}
                 </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageFileUpload}
-                  className="w-full text-xs text-slate-500 file:me-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-emerald-600 file:text-white file:font-semibold"
-                />
+                <div className="flex items-center gap-2.5">
+                  <PartSchematicSvg
+                    kind={newSchematic}
+                    customImageUrl={newCustomImg}
+                    className="w-12 h-10 rounded-lg border border-slate-200 dark:border-[#214237] shrink-0 object-cover"
+                  />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageFileUpload}
+                    className="w-full text-xs text-slate-500 file:me-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-emerald-600 file:text-white file:font-semibold"
+                  />
+                </div>
+              </div>
+
+              {/* Three Optional Isolated Publishing Choices */}
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] p-3.5 space-y-2.5">
+                <p className="font-semibold text-slate-900 dark:text-emerald-50">
+                  {tr(
+                    lang,
+                    "خيارات النشر المعزولة الثلاثة (اختيارية ومستقلة):",
+                    "Three Optional Isolated Publishing Targets:"
+                  )}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="flex items-start gap-2 rounded-lg border border-slate-200 dark:border-[#214237] bg-white dark:bg-[#0b1b16] p-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={newPublishInClientPortal}
+                      onChange={(e) => setNewPublishInClientPortal(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block font-semibold text-slate-900 dark:text-emerald-50">
+                        {tr(lang, "بوابة العملاء (اختياري)", "Client Portal (Optional)")}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {tr(lang, "لورش وعملاء المتجر المسجلين", "Store B2B workshops")}
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 rounded-lg border border-slate-200 dark:border-[#214237] bg-white dark:bg-[#0b1b16] p-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={newPublishInStoreMkt}
+                      onChange={(e) => setNewPublishInStoreMkt(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 shrink-0"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block font-semibold text-slate-900 dark:text-emerald-50">
+                        {tr(lang, "سوق المتجر (اختياري)", "Store Marketplace (Optional)")}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {tr(lang, "واجهة متجرك المعزولة فقط", "Your isolated store page")}
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 rounded-lg border border-slate-200 dark:border-[#214237] bg-white dark:bg-[#0b1b16] p-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={newPublishInPlatformMkt}
+                      onChange={(e) => setNewPublishInPlatformMkt(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block font-semibold text-slate-900 dark:text-emerald-50">
+                        {tr(lang, "سوق المنصة (اختياري)", "Platform Marketplace (Optional)")}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        {tr(lang, "السوق العام للمنصة الموحدة", "Unified cross-store market")}
+                      </span>
+                    </span>
+                  </label>
+                </div>
               </div>
 
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
@@ -2748,7 +3634,7 @@ export const StoreWorkspaceShell: React.FC = () => {
                   type="submit"
                   className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                 >
-                  {tr(lang, "حفظ ونشر القطعة في المتجر", "Save & Publish Part")}
+                  {tr(lang, "حفظ واعتماد القطعة", "Save Spare Part")}
                 </button>
               </div>
             </form>
@@ -2828,188 +3714,451 @@ export const StoreWorkspaceShell: React.FC = () => {
         </div>
       )}
 
-      {/* Order Live Chat Modal for Store Staff */}
-      {selectedOrderForChat && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] overflow-hidden text-xs">
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1c382f] flex items-center justify-between">
-              <span className="font-mono font-bold text-sm">
-                {selectedOrderForChat.orderNumber} — {selectedOrderForChat.customerName}
-              </span>
+      {/* Spare Part Request / Order / RFQ Live Multi-Modal Chat Modal for Store Staff */}
+      {selectedRequestForChat && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] overflow-hidden text-xs my-6">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1c382f] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono font-bold text-sm text-slate-900 dark:text-emerald-50 truncate">
+                  {selectedRequestForChat.refCode} — {selectedRequestForChat.customerName}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {selectedRequestForChat.subtitle}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setSelectedOrderForChat(null)}
+                onClick={() => setSelectedRequestForChat(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3">
+              <SpmpRichChatPanel
+                lang={lang}
+                kind="request"
+                storeSlug={activeStore.slug}
+                targetKey={selectedRequestForChat.refCode}
+                titleAr={`محادثة العميل لطلب قطع الغيار (${selectedRequestForChat.refCode})`}
+                titleEn={`Buyer / Client Spare Part Thread (${selectedRequestForChat.refCode})`}
+                subtitleAr="دعم مباشر لملفات PDF وصور القطع وجداول Excel والتقاط الكاميرا"
+                subtitleEn="Live sync with PDF datasheets, part photos, Excel lists, and camera capture"
+                senderSide="store"
+                senderName={String(
+                  meData?.full_name || labelStaffRole(lang, activeStaffRole)
+                )}
+                senderRole={labelStaffRole(lang, activeStaffRole)}
+                isInternalWorkspace
+                messagesMaxHeightClass="max-h-96"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ctrl+K Global Part / OEM / Order / COA-6 Command Search Modal */}
+      {globalSearchOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/60 backdrop-blur-xs p-4 pt-14 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] shadow-xl overflow-hidden text-xs">
+            <div className="p-3.5 border-b border-slate-200 dark:border-[#1c382f] flex items-center gap-2.5">
+              <Search className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={globalSearchQuery}
+                onChange={(e) => setGlobalSearchQuery(e.target.value)}
+                placeholder={tr(
+                  lang,
+                  "ابحث فوراً برقم الصنف SKU أو OEM أو الفاتورة أو رمز الحساب 1121xx...",
+                  "Jump to SKU, OEM, Order No., QR Verify Code, or COA-6 Account..."
+                )}
+                className="flex-1 bg-transparent outline-none text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => setGlobalSearchOpen(false)}
+                className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4 max-h-[65vh] overflow-y-auto">
+              <div>
+                <p className="text-[11px] font-bold text-slate-500 mb-1.5">
+                  {tr(lang, "الأصناف وأرقام OEM المطابقة", "Matching Catalog SKUs & OEMs")}
+                </p>
+                <div className="divide-y divide-slate-200 dark:divide-[#1c382f] border border-slate-200 dark:border-[#1c382f] rounded-lg">
+                  {globalSearchResults.parts.length === 0 ? (
+                    <p className="p-2.5 text-slate-500">
+                      {tr(lang, "لا توجد أصناف مطابقة.", "No matching parts.")}
+                    </p>
+                  ) : (
+                    globalSearchResults.parts.map((pt) => (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        onClick={() => {
+                          setSection("catalog");
+                          setCatalogSearch(pt.sku);
+                          setGlobalSearchOpen(false);
+                        }}
+                        className="w-full p-2.5 flex items-center justify-between text-start hover:bg-slate-50 dark:hover:bg-[#0e221c]"
+                      >
+                        <span>
+                          <strong className="font-mono">{pt.sku}</strong> · OEM {pt.oemNumber} —{" "}
+                          {tr(lang, pt.nameAr, pt.nameEn)}
+                        </span>
+                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                          {formatMoney(pt.unitPrice, pt.currency)}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold text-slate-500 mb-1.5">
+                  {tr(lang, "الفواتير وطلبات العملاء", "Matching Sales Orders & Invoices")}
+                </p>
+                <div className="divide-y divide-slate-200 dark:divide-[#1c382f] border border-slate-200 dark:border-[#1c382f] rounded-lg">
+                  {globalSearchResults.orders.length === 0 ? (
+                    <p className="p-2.5 text-slate-500">
+                      {tr(lang, "لا توجد فواتير مطابقة.", "No matching orders.")}
+                    </p>
+                  ) : (
+                    globalSearchResults.orders.map((ord) => (
+                      <button
+                        key={ord.id}
+                        type="button"
+                        onClick={() => {
+                          setSection("sales_rfqs");
+                          setInvoiceOrder(ord);
+                          setGlobalSearchOpen(false);
+                        }}
+                        className="w-full p-2.5 flex items-center justify-between text-start hover:bg-slate-50 dark:hover:bg-[#0e221c]"
+                      >
+                        <span>
+                          <strong className="font-mono">{ord.orderNumber}</strong> —{" "}
+                          {ord.customerName}
+                        </span>
+                        <span className="font-mono font-bold">
+                          {formatMoney(ord.totalAmount, ord.currency)}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold text-slate-500 mb-1.5">
+                  {tr(lang, "شجرة الحسابات (COA-6)", "Matching COA-6 Accounts")}
+                </p>
+                <div className="divide-y divide-slate-200 dark:divide-[#1c382f] border border-slate-200 dark:border-[#1c382f] rounded-lg">
+                  {globalSearchResults.coa.map((node) => (
+                    <button
+                      key={node.id}
+                      type="button"
+                      onClick={() => {
+                        setSection("coa6_ledger");
+                        setGlobalSearchOpen(false);
+                      }}
+                      className="w-full p-2.5 flex items-center justify-between text-start hover:bg-slate-50 dark:hover:bg-[#0e221c]"
+                    >
+                      <span>
+                        <strong className="font-mono">{node.code}</strong> —{" "}
+                        {tr(lang, node.nameAr, node.nameEn)}
+                      </span>
+                      <span className="font-mono text-slate-500">G{node.generation}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* + Quick Direct GRN Receipt Modal */}
+      {directGrnOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
+                {tr(
+                  lang,
+                  "قيد استلام بضاعة وارد سريع (Direct GRN -> مخزون + ذمم موردين)",
+                  "Quick Direct GRN Receipt (Inventory + Vendor AP)"
+                )}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDirectGrnOpen(false)}
                 className="p-1 text-slate-500"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 space-y-2.5 max-h-72 overflow-y-auto bg-slate-50 dark:bg-[#0e221c]">
-              {(
-                state.orders.find((o) => o.id === selectedOrderForChat.id)?.messages ||
-                selectedOrderForChat.messages
-              ).map((m) => (
-                <div
-                  key={m.id}
-                  className="p-3 rounded-lg bg-white dark:bg-[#112820] border border-slate-200 dark:border-[#214237] space-y-1"
-                >
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <span className="font-semibold text-slate-800 dark:text-emerald-100">
-                      {m.senderName}
-                    </span>
-                    <span className="font-mono">{m.createdAt}</span>
-                  </div>
-                  <p>{m.body}</p>
-                </div>
-              ))}
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!sellerReplyText.trim()) return;
-                sendOrderMessage(
-                  selectedOrderForChat.id,
-                  "store",
-                  labelStaffRole(lang, activeStaffRole),
-                  sellerReplyText
-                );
-                setSellerReplyText("");
-              }}
-              className="p-3.5 flex gap-2 border-t border-slate-200 dark:border-[#1c382f]"
-            >
-              <input
-                type="text"
-                value={sellerReplyText}
-                onChange={(e) => setSellerReplyText(e.target.value)}
-                placeholder={tr(
-                  lang,
-                  "اكتب رد المتجر للعميل...",
-                  "Reply to buyer in portal..."
-                )}
-                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+
+            <form onSubmit={handleDirectGrnSubmit} className="space-y-3">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="procurement"
+                formKey={`direct_grn_${activeStore.slug}`}
+                titleAr="قيد استلام بضاعة وترحيل مخزون وذمم موردين (GRN -> GL)"
+                titleEn="Direct GRN Receipt & Inventory/AP Ledger Posting"
               />
-              <button
-                type="submit"
-                className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{tr(lang, "رد", "Reply")}</span>
-              </button>
+              <div>
+                <label className="block font-semibold mb-1">
+                  {tr(lang, "المورد *", "Vendor *")}
+                </label>
+                <select
+                  value={grnVendorId || storeVendors[0]?.id || ""}
+                  onChange={(e) => setGrnVendorId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                >
+                  {storeVendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.code} — {tr(lang, v.nameAr, v.nameEn)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">
+                  {tr(lang, "المستودع المستلم *", "Receiving Warehouse *")}
+                </label>
+                <select
+                  value={grnWhId || storeWarehouses[0]?.id || ""}
+                  onChange={(e) => setGrnWhId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                >
+                  {storeWarehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {tr(lang, w.nameAr, w.nameEn)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">
+                  {tr(lang, "الصنف *", "Part SKU *")}
+                </label>
+                <select
+                  value={grnPartId || storeParts[0]?.id || ""}
+                  onChange={(e) => setGrnPartId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                >
+                  {storeParts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.sku} — {tr(lang, p.nameAr, p.nameEn)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-semibold mb-1">
+                    {tr(lang, "الوحدة", "Unit")}
+                  </label>
+                  <select
+                    value={grnUnitCode}
+                    onChange={(e) => setGrnUnitCode(e.target.value as PackagingUnitCode)}
+                    className="w-full px-2 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                  >
+                    <option value="piece">{tr(lang, "حبة", "Piece")}</option>
+                    <option value="set">{tr(lang, "طقم", "Set")}</option>
+                    <option value="box">{tr(lang, "كرتون", "Box")}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">
+                    {tr(lang, "الكمية *", "Qty *")}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={grnQty}
+                    onChange={(e) => setGrnQty(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">
+                    {tr(lang, "تكلفة الوحدة *", "Unit Cost *")}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={grnUnitCost}
+                    onChange={(e) => setGrnUnitCost(e.target.value)}
+                    className="w-full px-2.5 py-2 font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">
+                  {tr(lang, "رقم فاتورة المورد / المرجع", "Supplier Invoice Reference")}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={grnInvoiceRef}
+                  onChange={(e) => setGrnInvoiceRef(e.target.value)}
+                  className="w-full px-3 py-2 font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDirectGrnOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#214237]"
+                >
+                  {tr(lang, "إلغاء", "Cancel")}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                >
+                  {tr(lang, "ترحيل الاستلام والقيد المحاسبي", "Post Direct GRN & GL")}
+                </button>
+              </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Printable Commercial Invoice Modal */}
-      {invoiceOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl rounded-xl bg-white text-slate-900 border border-slate-300 p-8 space-y-6 my-8">
-            <div className="no-print flex items-center justify-between pb-4 border-b border-slate-200">
-              <span className="text-xs font-semibold text-slate-500">
+      {/* Bulk CSV Catalog Import Modal */}
+      {csvImportOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-[#0b1b16] border border-slate-200 dark:border-[#1c382f] p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
                 {tr(
                   lang,
-                  "معاينة فاتورة مبيعات وكشف قطع غيار",
-                  "Printable Spare Parts Invoice Preview"
+                  "استيراد أصناف بالجملة (CSV / Excel Rows)",
+                  "Bulk Import Catalog SKUs from CSV"
                 )}
-              </span>
-              <div className="flex items-center gap-2">
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCsvImportOpen(false)}
+                className="p-1 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkCsvSubmit} className="space-y-3">
+              <p className="text-slate-500 font-mono text-[11px]">
+                sku,oemNumber,nameAr,nameEn,brand,unitPrice,wholesalePrice,initialOnHand
+              </p>
+              <textarea
+                rows={6}
+                required
+                dir="ltr"
+                value={csvRawText}
+                onChange={(e) => setCsvRawText(e.target.value)}
+                placeholder="SAN-TOY-771,04465-0K380,تيل فرامل أمامي هايلكس,Hilux Brake Pad Set,Toyota,28500,26000,24"
+                className="w-full p-3 font-mono text-[11px] rounded-xl border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+              />
+              <div className="flex items-center justify-between pt-1">
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                  onClick={handleDownloadCsvTemplate}
+                  className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{tr(lang, "طباعة الفاتورة", "Print Invoice")}</span>
+                  {tr(lang, "تنزيل قالب CSV الجاهز", "Download CSV Template")}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setInvoiceOrder(null)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCsvImportOpen(false)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#214237]"
+                  >
+                    {tr(lang, "إلغاء", "Cancel")}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                  >
+                    {tr(lang, "استيراد وتحديث المخزون", "Import SKUs")}
+                  </button>
+                </div>
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-bold">
-                  {tr(lang, activeStore.nameAr, activeStore.nameEn)}
-                </h2>
-                <p className="text-xs text-slate-600">
-                  {tr(lang, activeStore.cityAr, activeStore.cityEn)} · {activeStore.phone}
-                </p>
-                <p className="text-xs text-slate-500 mt-0.5">SPMP Verified Store Invoice</p>
-              </div>
-              <div className="text-end font-mono text-xs space-y-1">
-                <p className="text-base font-bold">{invoiceOrder.orderNumber}</p>
-                <p>{formatDateDdMmYyyy(invoiceOrder.createdAt)}</p>
-                <p>{labelOrderStatus(lang, invoiceOrder.status)}</p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex flex-wrap justify-between gap-2">
-              <div>
-                <span className="text-slate-500">{tr(lang, "العميل:", "Billed To:")} </span>
-                <strong>{invoiceOrder.customerName}</strong>
-              </div>
-              <div className="font-mono">
-                {invoiceOrder.customerPhone} · {invoiceOrder.customerCity}
-              </div>
-            </div>
-
-            <table className="w-full text-xs border border-slate-200">
-              <thead className="bg-slate-100 border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-3 text-start">SKU / OEM</th>
-                  <th className="py-2.5 px-3 text-start">{tr(lang, "البيان", "Description")}</th>
-                  <th className="py-2.5 px-3 text-end">{tr(lang, "الكمية", "Qty")}</th>
-                  <th className="py-2.5 px-3 text-end">{tr(lang, "السعر", "Unit")}</th>
-                  <th className="py-2.5 px-3 text-end">
-                    {tr(lang, "الإجمالي", "Line Total")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {invoiceOrder.items.map((it) => (
-                  <tr key={it.partId}>
-                    <td className="py-2.5 px-3 font-mono">
-                      {it.sku}
-                      <div className="text-[10px] text-slate-500">OEM {it.oemNumber}</div>
-                    </td>
-                    <td className="py-2.5 px-3">{tr(lang, it.nameAr, it.nameEn)}</td>
-                    <td className="py-2.5 px-3 text-end font-mono tabular-nums">
-                      {it.pickedQuantity ?? it.quantity}
-                    </td>
-                    <td className="py-2.5 px-3 text-end font-mono tabular-nums">
-                      {formatMoney(it.unitPrice, invoiceOrder.currency)}
-                    </td>
-                    <td className="py-2.5 px-3 text-end font-mono font-semibold tabular-nums">
-                      {formatMoney(it.lineTotal, invoiceOrder.currency)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot className="bg-slate-50 border-t border-slate-300 font-mono font-bold text-sm">
-                <tr>
-                  <td colSpan={4} className="py-3 px-3 text-end">
-                    {tr(lang, "الإجمالي المستحق:", "Total Due:")}
-                  </td>
-                  <td className="py-3 px-3 text-end tabular-nums">
-                    {formatMoney(invoiceOrder.totalAmount, invoiceOrder.currency)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-            {(workspaceBranding.invoiceFooterAr || workspaceBranding.invoiceFooterEn) && (
-              <div className="mt-6 pt-3 border-t border-slate-300 text-xs text-slate-600 space-y-1 text-center">
-                {workspaceBranding.invoiceFooterAr && <p dir="rtl" className="whitespace-pre-line">{workspaceBranding.invoiceFooterAr}</p>}
-                {workspaceBranding.invoiceFooterEn && <p dir="ltr" className="whitespace-pre-line">{workspaceBranding.invoiceFooterEn}</p>}
-              </div>
-            )}
+            </form>
           </div>
         </div>
       )}
+
+      {/* Branded Commercial Invoice / Price Quote / Customer Statement Print Modal */}
+      <BrandedPrintModal
+        lang={lang}
+        store={activeStore}
+        branding={workspaceBranding}
+        document={
+          customPrintDoc
+            ? customPrintDoc
+            : invoiceOrder
+              ? { kind: "order", order: invoiceOrder }
+              : printableRfq
+                ? { kind: "quote", rfq: printableRfq }
+                : null
+        }
+        whatsappHref={
+          customPrintDoc?.kind === "order"
+            ? buildOrderWhatsAppUrl({
+                lang,
+                store: activeStore,
+                targetPhone: customPrintDoc.order.customerPhone,
+                order: customPrintDoc.order,
+              })
+            : customPrintDoc?.kind === "statement"
+              ? buildWhatsAppHref(
+                  customPrintDoc.client.phone,
+                  tr(
+                    lang,
+                    `كشف حساب العميل (${customPrintDoc.client.nameAr}) — الرصيد المستحق: ${formatMoney(customPrintDoc.statement.balanceDue, customPrintDoc.client.currency)}`,
+                    `Account Statement (${customPrintDoc.client.nameEn}) — Balance Due: ${formatMoney(customPrintDoc.statement.balanceDue, customPrintDoc.client.currency)}`
+                  )
+                )
+              : invoiceOrder
+                ? buildOrderWhatsAppUrl({
+                    lang,
+                    store: activeStore,
+                    targetPhone: invoiceOrder.customerPhone,
+                    order: invoiceOrder,
+                  })
+                : printableRfq
+                  ? buildQuoteWhatsAppUrl({
+                      lang,
+                      store: activeStore,
+                      targetPhone: printableRfq.customerPhone,
+                      rfq: printableRfq,
+                    })
+                  : "https://wa.me/"
+        }
+        onClose={() => {
+          setInvoiceOrder(null);
+          setPrintableRfq(null);
+          setCustomPrintDoc(null);
+        }}
+      />
       <ProcessingModal
         open={swProcModal.open}
         status={swProcModal.status}

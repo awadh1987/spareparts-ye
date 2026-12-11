@@ -14,7 +14,13 @@ import type {
   WarehouseStockBucket,
 } from "../types/spmp.ts";
 import { getAuthToken } from "../utils/authSession.ts";
+import { normalizeIdentityTheme } from "../utils/identityThemes.ts";
 import { createInitialSpmpState, type SpmpSeedState } from "../data/mockSpmpData.ts";
+
+import {
+  buildMutationIdempotencyKey,
+  coalescedGetFetch,
+} from "../utils/concurrencyGuard.ts";
 
 type Row = Record<string, unknown>;
 const token = () => getAuthToken();
@@ -24,7 +30,14 @@ const list = (value: unknown): Row[] => Array.isArray(value) ? value.filter((row
 
 export async function persistLiveAction(path: string, method: "POST" | "PATCH" | "PUT", payload: Row, storeSlug?: string, extraHeaders: Record<string, string> = {}): Promise<Row | undefined> {
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json", ...extraHeaders };
+    const idempotencyKey =
+      extraHeaders["X-Idempotency-Key"] ||
+      buildMutationIdempotencyKey(method, path, payload, storeSlug);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "X-Idempotency-Key": idempotencyKey,
+      ...extraHeaders,
+    };
     if (storeSlug) headers["X-Tenant-Slug"] = storeSlug;
     if (token()) headers["X-API-Key"] = token();
     const response = await fetch(path, { method, headers, body: JSON.stringify(payload) });
@@ -41,7 +54,7 @@ async function get(path: string, storeSlug?: string, auth = false): Promise<Row[
     const headers: Record<string, string> = {};
     if (storeSlug) headers["X-Tenant-Slug"] = storeSlug;
     if (auth && token()) headers["X-API-Key"] = token();
-    const response = await fetch(path, { headers });
+    const response = await coalescedGetFetch(path, headers);
     if (response.status === 401) return undefined;
     if (!response.ok) return undefined;
     const body: unknown = await response.json();
@@ -55,11 +68,18 @@ function asStore(row: Row): StoreRecord {
   const slug = str(row.tenant_slug, "sanaa-auto-parts");
   const nameAr = str(row.brand_name_ar, str(row.tenant_name, slug));
   const nameEn = str(row.brand_name_en, slug);
+  const primaryColor = str(row.primary_color) || undefined;
+  const secondaryColor = str(row.secondary_color) || undefined;
+  const rawTheme = str(row.accent_theme);
   return {
     id: slug === "sanaa-auto-parts" ? "01ca59bd-772a-460e-8762-3772dcfee1f1" : slug, slug, nameAr, nameEn,
     taglineAr: str(row.tagline_ar), taglineEn: str(row.tagline_en),
     cityAr: str(row.city), cityEn: str(row.city), phone: str(row.phone), whatsapp: str(row.whatsapp),
-    logoUrl: str(row.logo_url) || undefined,
+    logoUrl: str(row.logo_url) || `/api/v1/brand/stores/${slug}/logo.svg`,
+    faviconUrl: str(row.favicon_url) || `/api/v1/brand/stores/${slug}/favicon.svg`,
+    primaryColor,
+    secondaryColor,
+    accentTheme: rawTheme || primaryColor ? normalizeIdentityTheme(rawTheme, "emerald", primaryColor) : undefined,
     defaultCurrency: (str(row.default_currency, "YER") as StoreRecord["defaultCurrency"]),
     planTier: (str(row.plan_tier, "pro") as StoreRecord["planTier"]),
     billingCycle: (str(row.billing_cycle, "monthly") as StoreRecord["billingCycle"]),
@@ -92,6 +112,9 @@ function asPart(row: Row): PartRecord {
     warrantyAr: str(row.warranty_notes), warrantyEn: str(row.warranty_notes), schematic: "gear",
     customImageUrl: str(row.image_url) || undefined, fitments,
     isPublished: row.is_published !== false,
+    publishInClientPortal: row.publish_in_client_portal !== false,
+    publishInStoreMarketplace: row.publish_in_store_marketplace !== false,
+    publishInPlatformMarketplace: row.publish_in_platform_marketplace !== false,
   };
 }
 
@@ -108,9 +131,26 @@ function asPlan(row: Row, fallback: SaasPlanDefinition): SaasPlanDefinition {
     prices: { YER: price("YER"), USD: price("USD"), SAR: price("SAR") } };
 }
 
+function mergeById<T extends { id: string }>(seedItems: T[], remoteItems: T[]): T[] {
+  if (!remoteItems.length) return seedItems;
+  const map = new Map<string, T>();
+  for (const item of remoteItems) map.set(item.id, item);
+  for (const item of seedItems) {
+    if (!map.has(item.id)) map.set(item.id, item);
+  }
+  return Array.from(map.values());
+}
+
 export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState> {
   const storesRows = await get(token() ? "/api/v1/tenants" : "/api/v1/public/tenants", undefined, !!token());
-  const stores = storesRows?.length ? storesRows.map(asStore) : seed.stores;
+  const remoteStores = storesRows?.length ? storesRows.map(asStore) : [];
+  const storeMap = new Map<string, StoreRecord>();
+  for (const st of seed.stores) storeMap.set(st.slug, st);
+  for (const st of remoteStores) {
+    const existing = storeMap.get(st.slug);
+    storeMap.set(st.slug, existing ? { ...existing, ...st } : st);
+  }
+  const stores = Array.from(storeMap.values());
   const plansRows = await get("/api/v1/saas/plans");
   const plans = plansRows?.length ? seed.plans.map((plan) => {
     const row = plansRows.find((candidate) => candidate.plan_tier === plan.id);
@@ -241,17 +281,19 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
   }
 
   return {
-    ...seed, stores, plans,
-    parts: parts.length ? parts : seed.parts,
-    warehouses: warehouses.length ? warehouses : seed.warehouses,
-    stockBuckets: stockBuckets.length ? stockBuckets : seed.stockBuckets,
-    stockMovements: stockMovements.length ? stockMovements : seed.stockMovements,
-    orders: orders.length ? orders : seed.orders,
-    rfqs: rfqs.length ? rfqs : seed.rfqs,
-    journals: journals.length ? journals : seed.journals,
-    dispatchTrips: dispatchTrips.length ? dispatchTrips : seed.dispatchTrips,
-    paymentProofs: paymentProofs.length ? paymentProofs : seed.paymentProofs,
-    auditLogs: auditLogs.length ? auditLogs : seed.auditLogs,
-    notifications: notifications.length ? notifications : seed.notifications,
+    ...seed,
+    stores,
+    plans,
+    parts: mergeById(seed.parts, parts),
+    warehouses: mergeById(seed.warehouses, warehouses),
+    stockBuckets: mergeById(seed.stockBuckets, stockBuckets),
+    stockMovements: mergeById(seed.stockMovements, stockMovements),
+    orders: mergeById(seed.orders, orders),
+    rfqs: mergeById(seed.rfqs, rfqs),
+    journals: mergeById(seed.journals, journals),
+    dispatchTrips: mergeById(seed.dispatchTrips, dispatchTrips),
+    paymentProofs: mergeById(seed.paymentProofs, paymentProofs),
+    auditLogs: mergeById(seed.auditLogs, auditLogs),
+    notifications: mergeById(seed.notifications, notifications),
   };
 }

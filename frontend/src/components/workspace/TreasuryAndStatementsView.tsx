@@ -5,13 +5,15 @@ import {
   Download,
   FileSpreadsheet,
   Lock,
+  MessageCircle,
   Printer,
   RefreshCw,
   Wallet,
   X,
 } from "lucide-react";
+import { BrandedPrintModal } from "../BrandedPrintModal.tsx";
 import { useSpmp } from "../../context/SpmpContext.tsx";
-import type { OrderRecord, PaymentMethod } from "../../types/spmp.ts";
+import type { OrderRecord, PaymentMethod, PaymentProofRecord } from "../../types/spmp.ts";
 import {
   STANDARD_CHART_OF_ACCOUNTS,
   classifyGlAccount,
@@ -21,6 +23,9 @@ import {
   labelPaymentMethod,
   tr,
 } from "../../utils/formatters.ts";
+import { useStoreBranding } from "../../utils/storeBranding.tsx";
+import { buildReceiptWhatsAppUrl } from "../../utils/whatsappShare.ts";
+import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
 
 type TreasurySubTab = "statements" | "settlements" | "journals";
@@ -72,6 +77,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
   // CSV Preview & Print Report Modal state
   const [csvPreviewOpen, setCsvPreviewOpen] = useState<boolean>(false);
   const [printReportOpen, setPrintReportOpen] = useState<boolean>(false);
+  const [printableProof, setPrintableProof] = useState<PaymentProofRecord | null>(null);
+  const storeBranding = useStoreBranding(activeStore.slug);
 
   const currency = activeStore.defaultCurrency;
 
@@ -529,6 +536,18 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
             onSubmit={handleTreasuryTransferSubmit}
             className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50/40 dark:bg-[#0e241d] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs"
           >
+            <div className="sm:col-span-2 lg:col-span-5">
+              <UniversalFormOpsBar
+                compact
+                enableDraftsAndApprovals
+                scope="store"
+                storeSlug={activeStore.slug}
+                module="treasury_gl"
+                formKey={`treasury_transfer_${activeStore.slug}`}
+                titleAr="سند تحويل داخلي بين الخزائن والمحافظ وترحيل قيد يومية (GL)"
+                titleEn="Internal Treasury Transfer Voucher & Double-Entry GL Posting"
+              />
+            </div>
             <div>
               <label className="block font-semibold mb-1">
                 {tr(lang, "من حساب الخزينة / المحفظة", "From Account")}
@@ -813,8 +832,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
 
           {/* REPORT B: INCOME STATEMENT (P&L) */}
           {reportKind === "income_statement" && (
-            <div className="border border-slate-200 dark:border-[#1c382f] rounded-xl overflow-hidden text-xs">
-              <table className="w-full">
+            <div className="border border-slate-200 dark:border-[#1c382f] rounded-xl overflow-x-auto text-xs">
+              <table className="w-full min-w-[420px]">
                 <thead className="bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f]">
                   <tr>
                     <th className="py-3 px-4 text-start font-semibold">
@@ -890,7 +909,7 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
               {/* Assets Side */}
               <div className="border border-slate-200 dark:border-[#1c382f] rounded-xl overflow-hidden flex flex-col justify-between">
-                <div>
+                <div className="overflow-x-auto">
                   <div className="px-4 py-3 bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] font-bold">
                     {tr(lang, "الأصول المتداولة والمخزون (Assets)", "Assets")}
                   </div>
@@ -920,7 +939,7 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
 
               {/* Liabilities & Equity Side */}
               <div className="border border-slate-200 dark:border-[#1c382f] rounded-xl overflow-hidden flex flex-col justify-between">
-                <div>
+                <div className="overflow-x-auto">
                   <div className="px-4 py-3 bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] font-bold">
                     {tr(lang, "الالتزامات وحقوق الملكية (Liabilities & Equity)", "Liabilities & Store Equity")}
                   </div>
@@ -1123,55 +1142,81 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                   {pp.notes && <p className="text-slate-500">{pp.notes}</p>}
                 </div>
 
-                {pp.status === "pending" ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      disabled={!canAccounting}
-                      value={proofNotesMap[pp.id] || ""}
-                      onChange={(e) =>
-                        setProofNotesMap((prev) => ({ ...prev, [pp.id]: e.target.value }))
-                      }
-                      placeholder={tr(lang, "ملاحظة المراجعة...", "Audit note...")}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] disabled:opacity-50"
-                    />
-                    <button
-                      type="button"
-                      disabled={!canAccounting}
-                      onClick={() =>
-                        reviewPaymentProof(
-                          pp.id,
-                          "approved",
-                          proofNotesMap[pp.id] || "طابق كشف المحفظة/البنك"
-                        )
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
-                    >
-                      {!canAccounting && <Lock className="w-3 h-3" />}
-                      <span>{tr(lang, "اعتماد وترحيل", "Approve & Post")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canAccounting}
-                      onClick={() =>
-                        reviewPaymentProof(
-                          pp.id,
-                          "rejected",
-                          proofNotesMap[pp.id] || "مرجع الحوالة غير مطابق"
-                        )
-                      }
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] disabled:opacity-45 disabled:cursor-not-allowed text-rose-600 dark:text-rose-400 font-semibold"
-                    >
-                      {tr(lang, "رفض", "Reject")}
-                    </button>
-                  </div>
-                ) : (
-                  <span className="font-semibold text-slate-600 dark:text-slate-300">
-                    {pp.status === "approved"
-                      ? tr(lang, "معتمد ومرحّل للخزينة", "Approved & Posted")
-                      : tr(lang, "مرفوض", "Rejected")}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {pp.status === "pending" ? (
+                    <>
+                      <input
+                        type="text"
+                        disabled={!canAccounting}
+                        value={proofNotesMap[pp.id] || ""}
+                        onChange={(e) =>
+                          setProofNotesMap((prev) => ({ ...prev, [pp.id]: e.target.value }))
+                        }
+                        placeholder={tr(lang, "ملاحظة المراجعة...", "Audit note...")}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] disabled:opacity-50"
+                      />
+                      <button
+                        type="button"
+                        disabled={!canAccounting}
+                        onClick={() =>
+                          reviewPaymentProof(
+                            pp.id,
+                            "approved",
+                            proofNotesMap[pp.id] || "طابق كشف المحفظة/البنك"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold"
+                      >
+                        {!canAccounting && <Lock className="w-3 h-3" />}
+                        <span>{tr(lang, "اعتماد وترحيل", "Approve & Post")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canAccounting}
+                        onClick={() =>
+                          reviewPaymentProof(
+                            pp.id,
+                            "rejected",
+                            proofNotesMap[pp.id] || "مرجع الحوالة غير مطابق"
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] disabled:opacity-45 disabled:cursor-not-allowed text-rose-600 dark:text-rose-400 font-semibold"
+                      >
+                        {tr(lang, "رفض", "Reject")}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      {pp.status === "approved"
+                        ? tr(lang, "معتمد ومرحّل للخزينة", "Approved & Posted")
+                        : tr(lang, "مرفوض", "Rejected")}
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPrintableProof(pp)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] text-slate-700 dark:text-slate-200 hover:border-emerald-600 font-semibold whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{tr(lang, "سند قبض", "Receipt")}</span>
+                  </button>
+
+                  <a
+                    href={buildReceiptWhatsAppUrl({
+                      lang,
+                      store: activeStore,
+                      targetPhone: null,
+                      proof: pp,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-600/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 font-semibold whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{tr(lang, "إرسال عبر واتساب", "Send via WhatsApp")}</span>
+                  </a>
+                </div>
               </div>
             ))}
           </div>
@@ -1214,7 +1259,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                     </span>
                   </div>
 
-                  <table className="w-full">
+                  <div className="overflow-x-auto">
+                  <table className="w-full min-w-[440px]">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-[#1c382f] text-slate-500">
                         <th className="py-2 px-4 text-start font-semibold">
@@ -1267,6 +1313,7 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                       </tr>
                     </tfoot>
                   </table>
+                  </div>
                 </div>
               );
             })}
@@ -1379,6 +1426,24 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
           </div>
         </div>
       )}
+
+      <BrandedPrintModal
+        lang={lang}
+        store={activeStore}
+        branding={storeBranding}
+        document={printableProof ? { kind: "receipt", proof: printableProof } : null}
+        whatsappHref={
+          printableProof
+            ? buildReceiptWhatsAppUrl({
+                lang,
+                store: activeStore,
+                targetPhone: null,
+                proof: printableProof,
+              })
+            : "https://wa.me/"
+        }
+        onClose={() => setPrintableProof(null)}
+      />
     </div>
   );
 };

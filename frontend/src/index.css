@@ -1,6 +1,208 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* CSS Houdini angle custom property for GPU-smooth rotating perimeter light-line cycles */
+@property --spmp-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes spmpLineCycleSpin {
+  to {
+    --spmp-angle: 360deg;
+  }
+}
+
+/* ============================================================================
+   SPMP Unified Multi-Color Identity Theme Engine (7 Enterprise Palettes)
+   Scoped dynamically per surface:
+   - Super Admin Portal (`data-surface-scope="admin"`) -> Admin Identity Theme
+   - Store Surfaces (`data-surface-scope="store"`) -> Per-Store Identity Theme
+   - Public Platform (`data-surface-scope="platform"`) -> Default Platform Theme
+   ============================================================================ */
+
+:root,
+html[data-accent="emerald"] {
+  --spmp-accent-400: #34d399;
+  --spmp-accent-500: #10b981;
+  --spmp-accent-600: #059669;
+  --spmp-accent-700: #047857;
+  --spmp-accent-btn-bg: #059669;
+  --spmp-accent-btn-hover: #047857;
+  --spmp-accent-fg: #ffffff;
+  --spmp-glow-rgb: 16, 185, 129;
+  --spmp-glow-peak: #6ee7b7;
+  --spmp-accent-soft: rgba(16, 185, 129, 0.12);
+  --spmp-accent-soft-strong: rgba(16, 185, 129, 0.2);
+  --spmp-dark-canvas: #070d17;
+  --spmp-dark-sidebar: #0b121e;
+  --spmp-dark-card: #0d1522;
+  --spmp-dark-elevated: #111b2c;
+  --spmp-dark-inset: #09101a;
+  --spmp-dark-border: #1e293b;
+  --spmp-dark-border-strong: #334155;
+  --spmp-spotlight-alpha: 0.11;
+  --spmp-line-alpha: 0.85;
+}
+
+html[data-accent="cobalt"] {
+  --spmp-accent-400: #60a5fa;
+  --spmp-accent-500: #3b82f6;
+  --spmp-accent-600: #2563eb;
+  --spmp-accent-700: #1d4ed8;
+  --spmp-accent-btn-bg: #2563eb;
+  --spmp-accent-btn-hover: #1d4ed8;
+  --spmp-accent-fg: #ffffff;
+  --spmp-glow-rgb: 59, 130, 246;
+  --spmp-glow-peak: #93c5fd;
+  --spmp-accent-soft: rgba(59, 130, 246, 0.13);
+  --spmp-accent-soft-strong: rgba(59, 130, 246, 0.22);
+  --spmp-dark-canvas: #070d18;
+  --spmp-dark-sidebar: #0a1222;
+  --spmp-dark-card: #0d1628;
+  --spmp-dark-elevated: #121e36;
+  --spmp-dark-inset: #080f1c;
+  --spmp-dark-border: #1e2d4a;
+  --spmp-dark-border-strong: #2c4168;
+}
+
+html[data-accent="amber"] {
+  --spmp-accent-400: #fbbf24;
+  --spmp-accent-500: #f59e0b;
+  --spmp-accent-600: #d97706;
+  --spmp-accent-700: #b45309;
+  --spmp-accent-btn-bg: #f59e0b;
+  --spmp-accent-btn-hover: #fbbf24;
+  --spmp-accent-fg: #090d16;
+  --spmp-glow-rgb: 245, 158, 11;
+  --spmp-glow-peak: #fde68a;
+  --spmp-accent-soft: rgba(245, 158, 11, 0.13);
+  --spmp-accent-soft-strong: rgba(245, 158, 11, 0.22);
+  --spmp-dark-canvas: #070d17;
+  --spmp-dark-sidebar: #0b121e;
+  --spmp-dark-card: #0d1522;
+  --spmp-dark-elevated: #121c2e;
+  --spmp-dark-inset: #09101a;
+  --spmp-dark-border: #1e293b;
+  --spmp-dark-border-strong: #334155;
+}
+
+html[data-accent="teal"] {
+  --spmp-accent-400: #22d3ee;
+  --spmp-accent-500: #06b6d4;
+  --spmp-accent-600: #0891b2;
+  --spmp-accent-700: #0e7490;
+  --spmp-accent-btn-bg: #0e7490;
+  --spmp-accent-btn-hover: #0891b2;
+  --spmp-accent-fg: #ffffff;
+  --spmp-glow-rgb: 6, 182, 212;
+  --spmp-glow-peak: #a5f3fc;
+  --spmp-accent-soft: rgba(6, 182, 212, 0.13);
+  --spmp-accent-soft-strong: rgba(6, 182, 212, 0.22);
+  --spmp-dark-canvas: #061017;
+  --spmp-dark-sidebar: #091620;
+  --spmp-dark-card: #0b1b26;
+  --spmp-dark-elevated: #102433;
+  --spmp-dark-inset: #07121a;
+  --spmp-dark-border: #193547;
+  --spmp-dark-border-strong: #254b63;
+}
+
+html[data-accent="indigo"] {
+  --spmp-accent-400: #818cf8;
+  --spmp-accent-500: #6366f1;
+  --spmp-accent-600: #4f46e5;
+  --spmp-accent-700: #4338ca;
+  --spmp-accent-btn-bg: #4f46e5;
+  --spmp-accent-btn-hover: #4338ca;
+  --spmp-accent-fg: #ffffff;
+  --spmp-glow-rgb: 99, 102, 241;
+  --spmp-glow-peak: #c7d2fe;
+  --spmp-accent-soft: rgba(99, 102, 241, 0.13);
+  --spmp-accent-soft-strong: rgba(99, 102, 241, 0.22);
+  --spmp-dark-canvas: #080c19;
+  --spmp-dark-sidebar: #0c1124;
+  --spmp-dark-card: #10162d;
+  --spmp-dark-elevated: #161e3b;
+  --spmp-dark-inset: #090e1d;
+  --spmp-dark-border: #222c52;
+  --spmp-dark-border-strong: #324073;
+}
+
+html[data-accent="violet"] {
+  --spmp-accent-400: #a78bfa;
+  --spmp-accent-500: #8b5cf6;
+  --spmp-accent-600: #7c3aed;
+  --spmp-accent-700: #6d28d9;
+  --spmp-accent-btn-bg: #7c3aed;
+  --spmp-accent-btn-hover: #6d28d9;
+  --spmp-accent-fg: #ffffff;
+  --spmp-glow-rgb: 139, 92, 246;
+  --spmp-glow-peak: #ddd6fe;
+  --spmp-accent-soft: rgba(139, 92, 246, 0.13);
+  --spmp-accent-soft-strong: rgba(139, 92, 246, 0.22);
+  --spmp-dark-canvas: #0b0a18;
+  --spmp-dark-sidebar: #100e22;
+  --spmp-dark-card: #14122b;
+  --spmp-dark-elevated: #1b1838;
+  --spmp-dark-inset: #0c0b1c;
+  --spmp-dark-border: #2a2452;
+  --spmp-dark-border-strong: #3d3573;
+}
+
+html[data-accent="rose"] {
+  --spmp-accent-400: #fb7185;
+  --spmp-accent-500: #f43f5e;
+  --spmp-accent-600: #e11d48;
+  --spmp-accent-700: #be123c;
+  --spmp-accent-btn-bg: #e11d48;
+  --spmp-accent-btn-hover: #be123c;
+  --spmp-accent-fg: #ffffff;
+  --spmp-glow-rgb: 244, 63, 94;
+  --spmp-glow-peak: #fecdd3;
+  --spmp-accent-soft: rgba(244, 63, 94, 0.13);
+  --spmp-accent-soft-strong: rgba(244, 63, 94, 0.22);
+  --spmp-dark-canvas: #0e0912;
+  --spmp-dark-sidebar: #150d1a;
+  --spmp-dark-card: #1a1021;
+  --spmp-dark-elevated: #23152c;
+  --spmp-dark-inset: #100a15;
+  --spmp-dark-border: #381e3d;
+  --spmp-dark-border-strong: #522c57;
+}
+
+/* Super Admin Portal always maintains a unified executive deep slate-navy surface hierarchy */
+html[data-surface-scope="admin"] {
+  --spmp-dark-canvas: #070d17;
+  --spmp-dark-sidebar: #0b121e;
+  --spmp-dark-card: #0d1522;
+  --spmp-dark-elevated: #111b2c;
+  --spmp-dark-inset: #09101a;
+  --spmp-dark-border: #1e293b;
+  --spmp-dark-border-strong: #334155;
+}
+
+html[data-glow="subtle"] {
+  --spmp-spotlight-alpha: 0.06;
+  --spmp-line-alpha: 0.52;
+}
+
+html[data-glow="balanced"] {
+  --spmp-spotlight-alpha: 0.12;
+  --spmp-line-alpha: 0.88;
+}
+
+html[data-glow="dynamic"] {
+  --spmp-spotlight-alpha: 0.18;
+  --spmp-line-alpha: 1;
+}
+
+html[data-glow="off"] {
+  --spmp-spotlight-alpha: 0;
+  --spmp-line-alpha: 0;
+}
+
 @layer base {
   html {
     font-family: "Cairo", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -22,6 +224,349 @@
   }
 }
 
+/* ============================================================================
+   Semantic Identity Theme Utility Classes (WCAG AA/AAA Contrast Safe)
+   ============================================================================ */
+.spmp-identity-btn {
+  background-color: var(--spmp-accent-btn-bg);
+  color: var(--spmp-accent-fg);
+}
+
+.spmp-identity-btn:hover:not(:disabled) {
+  background-color: var(--spmp-accent-btn-hover);
+  color: var(--spmp-accent-fg);
+}
+
+.spmp-identity-badge {
+  background-color: var(--spmp-accent-btn-bg);
+  color: var(--spmp-accent-fg);
+}
+
+.spmp-identity-soft {
+  background-color: var(--spmp-accent-soft);
+}
+
+.spmp-identity-border {
+  border-color: var(--spmp-accent-500);
+}
+
+.spmp-identity-border-hover:hover {
+  border-color: var(--spmp-accent-500);
+}
+
+.spmp-identity-text {
+  color: var(--spmp-accent-700);
+}
+
+.dark .spmp-identity-text {
+  color: var(--spmp-accent-400);
+}
+
+.spmp-identity-text-hover:hover {
+  color: var(--spmp-accent-600);
+}
+
+.dark .spmp-identity-text-hover:hover {
+  color: var(--spmp-accent-400);
+}
+
+.spmp-identity-underline {
+  border-bottom-color: var(--spmp-accent-500);
+}
+
+/* ============================================================================
+   SPMP Next-Gen Lightable Hover & Lighten Line Cycle Engine
+   ============================================================================ */
+
+/* 1. Cards across Platform & Stores: cursor-reactive lightable sheen + rotating 1px border cycle on hover/focus-within */
+:where(
+  .spmp-card,
+  .spmp-cycle-card,
+  main section.rounded-xl,
+  main section.rounded-2xl,
+  main article.rounded-xl,
+  main div.rounded-2xl.border,
+  main div.rounded-xl.border:not(table *):not(.divide-y)
+) {
+  position: relative;
+  transition: border-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:where(
+  .spmp-card,
+  .spmp-cycle-card,
+  main section.rounded-xl,
+  main section.rounded-2xl,
+  main article.rounded-xl,
+  main div.rounded-2xl.border,
+  main div.rounded-xl.border:not(table *):not(.divide-y)
+)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: radial-gradient(
+    420px circle at var(--spmp-mx, 50%) var(--spmp-my, 0%),
+    rgba(var(--spmp-glow-rgb), var(--spmp-spotlight-alpha)),
+    transparent 65%
+  );
+}
+
+:where(
+  .spmp-card,
+  .spmp-cycle-card,
+  main section.rounded-xl,
+  main section.rounded-2xl,
+  main article.rounded-xl,
+  main div.rounded-2xl.border,
+  main div.rounded-xl.border:not(table *):not(.divide-y)
+)::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.25px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: conic-gradient(
+    from var(--spmp-angle),
+    transparent 52%,
+    rgba(var(--spmp-glow-rgb), calc(var(--spmp-line-alpha) * 0.35)) 76%,
+    rgba(var(--spmp-glow-rgb), var(--spmp-line-alpha)) 91%,
+    var(--spmp-glow-peak) 96%,
+    transparent 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+:where(
+  .spmp-card,
+  .spmp-cycle-card,
+  main section.rounded-xl,
+  main section.rounded-2xl,
+  main article.rounded-xl,
+  main div.rounded-2xl.border,
+  main div.rounded-xl.border:not(table *):not(.divide-y)
+):hover::after,
+:where(.spmp-cycle-always)::after {
+  opacity: 1;
+}
+
+:where(
+  .spmp-card,
+  .spmp-cycle-card,
+  main section.rounded-xl,
+  main section.rounded-2xl,
+  main article.rounded-xl,
+  main div.rounded-2xl.border,
+  main div.rounded-xl.border:not(table *):not(.divide-y)
+):hover::before,
+:where(
+  .spmp-card,
+  .spmp-cycle-card,
+  main div.rounded-2xl.border
+):focus-within::before,
+:where(.spmp-cycle-always)::before {
+  opacity: 1;
+  animation: spmpLineCycleSpin 3.6s linear infinite;
+}
+
+/* 2. Buttons & Interactive Tabs: crisp lightable hover & perimeter line cycle */
+:where(
+  button:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  a.rounded-lg:not(.absolute),
+  a.rounded-xl:not(.absolute)
+) {
+  position: relative;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:where(
+  button.rounded-lg:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  button.rounded-xl:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  button.rounded-md:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  a.rounded-lg:not(.absolute),
+  a.rounded-xl:not(.absolute)
+)::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.25px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: conic-gradient(
+    from var(--spmp-angle),
+    transparent 45%,
+    rgba(var(--spmp-glow-rgb), calc(var(--spmp-line-alpha) * 0.45)) 74%,
+    var(--spmp-glow-peak) 93%,
+    transparent 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+:where(
+  button.rounded-lg:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  button.rounded-xl:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  button.rounded-md:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  a.rounded-lg:not(.absolute),
+  a.rounded-xl:not(.absolute)
+):hover::before,
+:where(
+  aside nav button[aria-current="page"],
+  button[aria-selected="true"]
+)::before {
+  opacity: 1;
+  animation: spmpLineCycleSpin 2.4s linear infinite;
+}
+
+:where(
+  button.rounded-lg:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  button.rounded-xl:not(:disabled):not(.absolute):not(.fixed):not(.sticky)
+):hover {
+  box-shadow: 0 0 18px -6px rgba(var(--spmp-glow-rgb), 0.45);
+}
+
+:where(
+  button.rounded-lg:not(:disabled):not(.absolute):not(.fixed):not(.sticky),
+  button.rounded-xl:not(:disabled):not(.absolute):not(.fixed):not(.sticky)
+):active {
+  transform: scale(0.985);
+}
+
+/* ============================================================================
+   Dynamic Multi-Color Identity Surface & Accent Adaptation
+   Ensures all Store & Platform surfaces seamlessly adopt any of the 7 themes
+   (Cobalt, Amber, Teal, Indigo, Violet, Rose, Emerald) with accessible contrast.
+   ============================================================================ */
+
+html:not([data-accent="emerald"]) .bg-emerald-600:not(.spmp-whatsapp-btn),
+html.dark:not([data-accent="emerald"]) .dark\:bg-emerald-600:not(.spmp-whatsapp-btn) {
+  background-color: var(--spmp-accent-btn-bg);
+  color: var(--spmp-accent-fg);
+}
+
+html:not([data-accent="emerald"]) .bg-emerald-600:not(.spmp-whatsapp-btn):hover,
+html:not([data-accent="emerald"]) .hover\:bg-emerald-700:not(.spmp-whatsapp-btn):hover,
+html:not([data-accent="emerald"]) .hover\:bg-emerald-600:not(.spmp-whatsapp-btn):hover,
+html:not([data-accent="emerald"]) .hover\:bg-emerald-500:not(.spmp-whatsapp-btn):hover {
+  background-color: var(--spmp-accent-btn-hover);
+  color: var(--spmp-accent-fg);
+}
+
+html:not([data-accent="emerald"]) .border-emerald-500,
+html:not([data-accent="emerald"]) .border-emerald-600,
+html:not([data-accent="emerald"]) .border-emerald-500\/50,
+html:not([data-accent="emerald"]) .border-emerald-600\/50,
+html:not([data-accent="emerald"]) .border-emerald-600\/40,
+html:not([data-accent="emerald"]) .border-emerald-600\/30,
+html:not([data-accent="emerald"]) .hover\:border-emerald-500:hover,
+html:not([data-accent="emerald"]) .hover\:border-emerald-600:hover {
+  border-color: var(--spmp-accent-500);
+}
+
+html:not([data-accent="emerald"]) .bg-emerald-500\/10,
+html:not([data-accent="emerald"]) .bg-emerald-500\/15,
+html:not([data-accent="emerald"]) .bg-emerald-50 {
+  background-color: var(--spmp-accent-soft);
+}
+
+html:not([data-accent="emerald"]) .accent-emerald-600 {
+  accent-color: var(--spmp-accent-600);
+}
+
+html:not(.dark):not([data-accent="emerald"]) .text-emerald-600:not(.spmp-semantic-ok),
+html:not(.dark):not([data-accent="emerald"]) .text-emerald-700:not(.spmp-semantic-ok),
+html:not(.dark):not([data-accent="emerald"]) .text-emerald-800:not(.spmp-semantic-ok) {
+  color: var(--spmp-accent-700);
+}
+
+html.dark:not([data-accent="emerald"]) .text-emerald-500:not(.spmp-semantic-ok),
+html.dark:not([data-accent="emerald"]) .text-emerald-600:not(.spmp-semantic-ok),
+html.dark:not([data-accent="emerald"]) .dark\:text-emerald-300:not(.spmp-semantic-ok),
+html.dark:not([data-accent="emerald"]) .dark\:text-emerald-400:not(.spmp-semantic-ok) {
+  color: var(--spmp-accent-400);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:text-emerald-50 {
+  color: #f8fafc;
+}
+
+/* Harmonize emerald-tinted dark backgrounds & borders whenever Admin Scope OR a Non-Emerald Store Theme is active */
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#071410\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#06110e\] {
+  background-color: var(--spmp-dark-canvas);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#0a1a15\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#091511\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#091612\] {
+  background-color: var(--spmp-dark-sidebar);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#0b1b16\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#0c1d17\] {
+  background-color: var(--spmp-dark-card);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#0d211b\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#0e221c\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#0d1f19\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:hover\:bg-\[\#0e221c\]:hover {
+  background-color: var(--spmp-dark-elevated);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#08130f\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#081511\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#091813\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#091713\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:bg-\[\#081712\] {
+  background-color: var(--spmp-dark-inset);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:border-\[\#18332a\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:border-\[\#1c382f\],
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:border-\[\#1f3b31\] {
+  border-color: var(--spmp-dark-border);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:border-\[\#214237\] {
+  border-color: var(--spmp-dark-border-strong);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:divide-\[\#1c382f\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--spmp-dark-border);
+}
+
+html.dark:is([data-surface-scope="admin"], :not([data-accent="emerald"])) .dark\:ring-\[\#0b1b16\] {
+  --tw-ring-color: var(--spmp-dark-card);
+}
+
+/* Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *::before,
+  *::after {
+    animation: none !important;
+  }
+}
+
 /* Optional High-Contrast Mode (OFF by default; activated only when data-contrast="high" is set on html) */
 html[data-contrast="high"]:not(.dark) body {
   background-color: #ffffff;
@@ -34,7 +579,7 @@ html[data-contrast="high"].dark body {
 }
 
 html[data-contrast="high"] *:focus-visible {
-  outline: 3px solid #059669;
+  outline: 3px solid var(--spmp-accent-600);
   outline-offset: 2px;
 }
 
@@ -46,5 +591,34 @@ html[data-contrast="high"].dark *:focus-visible {
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  *::before,
+  *::after {
+    display: none !important;
+    animation: none !important;
+  }
+
+  body:has(.spmp-print-modal) > #root > div > *:not(:has(.spmp-print-modal)) {
+    display: none !important;
+  }
+
+  .spmp-print-modal {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .spmp-print-sheet {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 12mm !important;
   }
 }
