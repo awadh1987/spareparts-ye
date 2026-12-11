@@ -193,13 +193,14 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 >
                   {tr(lang, "فحص حالة طلب", "Order Status")}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => navigateTo("portal", activeStore.slug)}
+                <a
+                  href={`/portal/${encodeURIComponent(activeStore.slug)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
                 >
                   {tr(lang, "بوابة عملاء المتجر", "Store Client Portal")}
-                </button>
+                </a>
                 <button
                   type="button"
                   onClick={() => navigateTo("marketplace")}
@@ -291,13 +292,14 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 >
                   {tr(lang, "استعلام حالة طلب", "Check Order Status")}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => navigateTo("portal", activeStore.slug)}
+                <a
+                  href={`/portal/${encodeURIComponent(activeStore.slug)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold transition-colors whitespace-nowrap"
                 >
                   {tr(lang, "فتح بوابة عملاء المتجر (RFQ والسداد)", "Open Store Client Portal (RFQ & Payments)")}
-                </button>
+                </a>
               </div>
             </div>
           ) : (
@@ -476,13 +478,14 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
               >
                 {tr(lang, "عرض جميع القطع", "Reset Search Filters")}
               </button>
-              <button
-                type="button"
-                onClick={() => navigateTo("portal", activeStore.slug)}
+              <a
+                href={`/portal/${encodeURIComponent(activeStore.slug)}`}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#214237] text-xs font-semibold"
               >
                 {tr(lang, "طلب عرض سعر (RFQ)", "Request a Quote (RFQ)")}
-              </button>
+              </a>
             </div>
           </div>
         ) : (
@@ -559,13 +562,14 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
 
                       {!isStorefront && partStore && (
                         <p className="text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-[#162d26] flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => navigateTo("storefront", partStore.slug)}
+                          <a
+                            href={`/store/${encodeURIComponent(partStore.slug)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline truncate"
                           >
                             {tr(lang, partStore.nameAr, partStore.nameEn)}
-                          </button>
+                          </a>
                           <span>{tr(lang, partStore.cityAr, partStore.cityEn)}</span>
                         </p>
                       )}
@@ -657,20 +661,22 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => navigateTo("storefront", st.slug)}
+                      <a
+                        href={`/store/${encodeURIComponent(st.slug)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap"
                       >
                         {tr(lang, "تصفح المتجر", "Visit Storefront")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigateTo("portal", st.slug)}
+                      </a>
+                      <a
+                        href={`/portal/${encodeURIComponent(st.slug)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="py-2 px-3 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#112820] hover:border-emerald-600 text-slate-800 dark:text-emerald-50 text-xs font-semibold transition-colors whitespace-nowrap"
                       >
                         {tr(lang, "بوابة العملاء", "Store Client Portal")}
-                      </button>
+                      </a>
                     </div>
                   </div>
                 );

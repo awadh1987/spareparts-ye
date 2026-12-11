@@ -1186,3 +1186,389 @@ async def review_saas_payment(
     )
     await db.commit()
     return PaymentRecordOut(**row)
+
+
+class MerchantRegistrationRequestIn(BaseModel):
+    slug: str = Field(min_length=2, max_length=63)
+    name: str = Field(min_length=2, max_length=160)
+    brand_name_ar: str | None = Field(default=None, max_length=160)
+    brand_name_en: str | None = Field(default=None, max_length=160)
+    contact_name: str = Field(min_length=2, max_length=160)
+    contact_email: str | None = Field(default=None, max_length=160)
+    city: str | None = Field(default="صنعاء", max_length=100)
+    phone: str | None = Field(default=None, max_length=64)
+    whatsapp: str | None = Field(default=None, max_length=64)
+    default_currency: str = Field(default="YER", max_length=16)
+    plan_tier: str = Field(default="starter")
+    billing_cycle: str = Field(default="monthly")
+    payment_method: str = Field(default="kuraimi")
+    accent_theme: str = Field(default="trading_emerald")
+    brand_color: str | None = Field(default=None, max_length=32)
+    tagline_ar: str | None = Field(default=None, max_length=240)
+    tagline_en: str | None = Field(default=None, max_length=240)
+    marketplace_opt_in: bool = True
+    notes: str | None = Field(default=None, max_length=2000)
+    website: str | None = Field(default=None, max_length=240)
+
+
+class MerchantRegistrationRequestOut(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    brand_name_ar: str | None = None
+    brand_name_en: str | None = None
+    contact_name: str
+    contact_email: str | None = None
+    city: str | None = None
+    phone: str | None = None
+    whatsapp: str | None = None
+    default_currency: str
+    plan_tier: str
+    billing_cycle: str
+    payment_method: str
+    accent_theme: str
+    brand_color: str | None = None
+    tagline_ar: str | None = None
+    tagline_en: str | None = None
+    marketplace_opt_in: bool
+    notes: str | None = None
+    status: str
+    review_notes: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+    provisioned_tenant_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class MerchantRegistrationReviewIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    review_notes: str | None = Field(default=None, max_length=1000)
+
+
+@router.post(
+    "/public/merchant-registrations",
+    response_model=MerchantRegistrationRequestOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_merchant_registration(
+    payload: MerchantRegistrationRequestIn,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> MerchantRegistrationRequestOut:
+    if payload.website and payload.website.strip():
+        raise HTTPException(status_code=400, detail="Invalid submission")
+
+    slug = payload.slug.strip().lower()
+    if not SLUG_RE.match(slug):
+        raise HTTPException(status_code=400, detail="Invalid slug")
+    if payload.accent_theme not in ALLOWED_ACCENTS:
+        raise HTTPException(status_code=400, detail="Invalid accent_theme")
+    if payload.plan_tier not in ALLOWED_TIERS:
+        raise HTTPException(status_code=400, detail="Invalid plan_tier")
+    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+        raise HTTPException(status_code=400, detail="Invalid billing_cycle")
+    if payload.payment_method not in ALLOWED_PAY_METHODS:
+        raise HTTPException(status_code=400, detail="Invalid payment_method")
+
+    currency = validate_currency(payload.default_currency)
+    brand_color = _clean_brand_color(payload.brand_color)
+
+    tenant_exists = (
+        (await db.execute(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug}))
+        .mappings()
+        .first()
+    )
+    if tenant_exists:
+        raise HTTPException(status_code=409, detail="Tenant slug already exists")
+
+    pending_exists = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT id FROM merchant_registration_requests
+                    WHERE slug = :slug AND status = 'pending'
+                    """
+                ),
+                {"slug": slug},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if pending_exists:
+        raise HTTPException(status_code=409, detail="A pending registration already exists for this slug")
+
+    req_id = uuid.uuid4()
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO merchant_registration_requests (
+                        id, slug, name, brand_name_ar, brand_name_en,
+                        contact_name, contact_email, city, phone, whatsapp,
+                        default_currency, plan_tier, billing_cycle, payment_method,
+                        accent_theme, brand_color, tagline_ar, tagline_en,
+                        marketplace_opt_in, notes, status
+                    )
+                    VALUES (
+                        :id, :slug, :name, :ar_name, :en_name,
+                        :contact_name, :contact_email, :city, :phone, :whatsapp,
+                        :currency, :tier, :bcycle, :pm,
+                        :accent, :brand_color, :tagline_ar, :tagline_en,
+                        :opt_in, :notes, 'pending'
+                    )
+                    RETURNING *
+                    """
+                ),
+                {
+                    "id": req_id,
+                    "slug": slug,
+                    "name": payload.name.strip(),
+                    "ar_name": payload.brand_name_ar.strip() if payload.brand_name_ar else payload.name.strip(),
+                    "en_name": payload.brand_name_en.strip() if payload.brand_name_en else slug,
+                    "contact_name": payload.contact_name.strip(),
+                    "contact_email": payload.contact_email.strip() if payload.contact_email else None,
+                    "city": payload.city.strip() if payload.city else None,
+                    "phone": payload.phone.strip() if payload.phone else None,
+                    "whatsapp": payload.whatsapp.strip() if payload.whatsapp else None,
+                    "currency": currency,
+                    "tier": payload.plan_tier,
+                    "bcycle": payload.billing_cycle,
+                    "pm": payload.payment_method,
+                    "accent": payload.accent_theme,
+                    "brand_color": brand_color,
+                    "tagline_ar": payload.tagline_ar.strip() if payload.tagline_ar else None,
+                    "tagline_en": payload.tagline_en.strip() if payload.tagline_en else None,
+                    "opt_in": payload.marketplace_opt_in,
+                    "notes": payload.notes.strip() if payload.notes else None,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return MerchantRegistrationRequestOut(**row)
+
+
+@router.get(
+    "/admin/merchant-registrations",
+    response_model=list[MerchantRegistrationRequestOut],
+    dependencies=[Depends(require_admin_token)],
+)
+async def list_merchant_registrations(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = None,
+) -> list[MerchantRegistrationRequestOut]:
+    if status_filter and status_filter not in {"pending", "approved", "rejected"}:
+        raise HTTPException(status_code=400, detail="Invalid status filter")
+
+    if status_filter:
+        rows = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT * FROM merchant_registration_requests
+                        WHERE status = :status
+                        ORDER BY created_at DESC
+                        """
+                    ),
+                    {"status": status_filter},
+                )
+            )
+            .mappings()
+            .all()
+        )
+    else:
+        rows = (
+            (
+                await db.execute(
+                    text("SELECT * FROM merchant_registration_requests ORDER BY created_at DESC")
+                )
+            )
+            .mappings()
+            .all()
+        )
+    return [MerchantRegistrationRequestOut(**r) for r in rows]
+
+
+@router.post(
+    "/admin/merchant-registrations/{request_id}/review",
+    response_model=MerchantRegistrationRequestOut,
+    dependencies=[Depends(require_admin_token)],
+)
+async def review_merchant_registration(
+    request_id: uuid.UUID,
+    payload: MerchantRegistrationReviewIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_admin_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> MerchantRegistrationRequestOut:
+    req_row = (
+        (
+            await db.execute(
+                text("SELECT * FROM merchant_registration_requests WHERE id = :id"),
+                {"id": request_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not req_row:
+        raise HTTPException(status_code=404, detail="Registration request not found")
+    if req_row["status"] != "pending":
+        raise HTTPException(status_code=409, detail=f"Request is already {req_row['status']}")
+
+    now = datetime.now(UTC)
+    actor = "platform_admin" if auth.is_admin else auth.role
+
+    if payload.decision == "reject":
+        updated = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        UPDATE merchant_registration_requests
+                        SET status = 'rejected',
+                            review_notes = :notes,
+                            reviewed_by = :actor,
+                            reviewed_at = :now,
+                            updated_at = :now
+                        WHERE id = :id
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "id": request_id,
+                        "notes": payload.review_notes.strip() if payload.review_notes else None,
+                        "actor": actor,
+                        "now": now,
+                    },
+                )
+            )
+            .mappings()
+            .one()
+        )
+        await db.commit()
+        return MerchantRegistrationRequestOut(**updated)
+
+    slug = str(req_row["slug"]).strip().lower()
+    existing_tenant = (
+        (await db.execute(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug}))
+        .mappings()
+        .first()
+    )
+    if existing_tenant:
+        raise HTTPException(status_code=409, detail="Tenant slug already exists")
+
+    tid = uuid.uuid4()
+    ar_name = str(req_row["brand_name_ar"] or req_row["name"]).strip()
+    en_name = str(req_row["brand_name_en"] or slug).strip()
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO tenants (id, slug, name, default_currency, marketplace_opt_in, is_active)
+            VALUES (:id, :slug, :name, :currency, :opt_in, TRUE)
+            """
+        ),
+        {
+            "id": tid,
+            "slug": slug,
+            "name": str(req_row["name"]).strip(),
+            "currency": req_row["default_currency"],
+            "opt_in": bool(req_row["marketplace_opt_in"]),
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO tenant_branding (
+                tenant_id, brand_name_ar, brand_name_en, tagline_ar, tagline_en,
+                logo_url, favicon_url, city, phone, whatsapp, brand_color,
+                accent_theme, plan_tier, billing_cycle, billing_status, payment_method
+            )
+            VALUES (
+                :tid, :ar_name, :en_name, :tagline_ar, :tagline_en,
+                NULL, NULL, :city, :phone, :whatsapp, :brand_color,
+                :accent, :tier, :bcycle, 'active', :pm
+            )
+            """
+        ),
+        {
+            "tid": tid,
+            "ar_name": ar_name,
+            "en_name": en_name,
+            "tagline_ar": req_row["tagline_ar"],
+            "tagline_en": req_row["tagline_en"],
+            "city": req_row["city"],
+            "phone": req_row["phone"],
+            "whatsapp": req_row["whatsapp"],
+            "brand_color": req_row["brand_color"],
+            "accent": req_row["accent_theme"],
+            "tier": req_row["plan_tier"],
+            "bcycle": req_row["billing_cycle"],
+            "pm": req_row["payment_method"],
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO warehouses (id, tenant_id, code, name, city, is_active)
+            VALUES (:wid, :tid, 'WH-MAIN', :wname, :city, TRUE)
+            """
+        ),
+        {
+            "wid": uuid.uuid4(),
+            "tid": tid,
+            "wname": f"المستودع الرئيسي — {ar_name}",
+            "city": req_row["city"],
+        },
+    )
+    await write_governance_audit(
+        db,
+        tenant_id=tid,
+        entity_type="tenant",
+        entity_id=slug,
+        action="tenant_created_from_registration",
+        actor=actor,
+        notes=payload.review_notes,
+        details={
+            "registration_request_id": str(request_id),
+            "plan_tier": req_row["plan_tier"],
+            "billing_cycle": req_row["billing_cycle"],
+            "marketplace_opt_in": bool(req_row["marketplace_opt_in"]),
+        },
+    )
+
+    updated = (
+        (
+            await db.execute(
+                text(
+                    """
+                    UPDATE merchant_registration_requests
+                    SET status = 'approved',
+                        review_notes = :notes,
+                        reviewed_by = :actor,
+                        reviewed_at = :now,
+                        updated_at = :now,
+                        provisioned_tenant_id = :tid
+                    WHERE id = :id
+                    RETURNING *
+                    """
+                ),
+                {
+                    "id": request_id,
+                    "notes": payload.review_notes.strip() if payload.review_notes else None,
+                    "actor": actor,
+                    "now": now,
+                    "tid": tid,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return MerchantRegistrationRequestOut(**updated)

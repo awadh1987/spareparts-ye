@@ -467,7 +467,7 @@ async def expire_rfqs(platform_factory, store_router) -> int:
             (
                 await platform.execute(
                     text(
-                        "UPDATE rfq_requests SET status='EXPIRED' WHERE status='OPEN' AND expires_at<=now() RETURNING rfq_id"
+                        "UPDATE rfq_requests SET status='EXPIRED' WHERE status='OPEN' AND expires_at<=now() RETURNING id"
                     )
                 )
             )
