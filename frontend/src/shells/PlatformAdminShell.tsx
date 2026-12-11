@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useCallback } from "react";
+import { StoreLogo, UserAvatar } from "../components/BrandImages.tsx";
 import {
   Building2,
   Check,
@@ -35,6 +36,7 @@ export const PlatformAdminShell: React.FC = () => {
     setAdminLocked,
     createStore,
     toggleStoreActive,
+    updateStoreBranding,
     updatePlanDefinition,
     reviewPaymentProof,
   } = useSpmp();
@@ -66,6 +68,7 @@ export const PlatformAdminShell: React.FC = () => {
   const [storeProfileForm, setStoreProfileForm] = useState<Record<string, string>>({
     brand_name_ar: "",
     brand_name_en: "",
+    logo_url: "",
     city: "",
     phone: "",
     whatsapp: "",
@@ -75,6 +78,8 @@ export const PlatformAdminShell: React.FC = () => {
     custom_domain: "",
     subdomain_host: "",
   });
+  const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
+  const [logoUploadBusy, setLogoUploadBusy] = useState(false);
 
   const getBearerHeaders = (): Record<string, string> => {
     const tok =
@@ -104,6 +109,10 @@ export const PlatformAdminShell: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (getBearerHeaders().Authorization) void loadAccountAndUsers();
+  }, []);
+
   const loadSelectedStoreProfile = async (slug: string) => {
     if (!slug) return;
     try {
@@ -113,6 +122,7 @@ export const PlatformAdminShell: React.FC = () => {
         setStoreProfileForm({
           brand_name_ar: String(d.brand_name_ar || ""),
           brand_name_en: String(d.brand_name_en || ""),
+          logo_url: String(d.logo_url || ""),
           city: String(d.city || ""),
           phone: String(d.phone || ""),
           whatsapp: String(d.whatsapp || ""),
@@ -125,6 +135,50 @@ export const PlatformAdminShell: React.FC = () => {
       }
     } catch {
       // ignore
+    }
+  };
+
+  const handleUserAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setAvatarUploadBusy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/v1/users/me/avatar", { method: "POST", headers: getBearerHeaders(), body });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Avatar upload failed");
+      setMeData((current) => current ? { ...current, avatar_url: data.avatar_url } : current);
+    } catch (error) {
+      setProcModal({ open: true, status: "error", title: tr(lang, "تعذر رفع الصورة الشخصية", "Avatar upload failed"), message: error instanceof Error ? error.message : undefined });
+    } finally {
+      setAvatarUploadBusy(false);
+    }
+  };
+
+  const handleStoreLogoUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setLogoUploadBusy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/v1/stores/${encodeURIComponent(selectedStoreSlugForProfile)}/logo`, {
+        method: "POST",
+        headers: getBearerHeaders(),
+        body,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Logo upload failed");
+      const logoUrl = String(data.logo_url || "");
+      setStoreProfileForm((current) => ({ ...current, logo_url: logoUrl }));
+      updateStoreBranding(selectedStoreSlugForProfile, { logoUrl });
+    } catch (error) {
+      setProcModal({ open: true, status: "error", title: tr(lang, "تعذر رفع شعار المتجر", "Store logo upload failed"), message: error instanceof Error ? error.message : undefined });
+    } finally {
+      setLogoUploadBusy(false);
     }
   };
 
@@ -661,6 +715,21 @@ export const PlatformAdminShell: React.FC = () => {
 
           {/* Mobile section switcher + Lock button */}
           <div className="flex items-center gap-2">
+            {meData && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPanelTab("user_profile");
+                  setPanelOpen(true);
+                  void loadAccountAndUsers();
+                }}
+                className="inline-flex items-center gap-2 max-w-48 rounded-lg border border-slate-300 dark:border-[#214237] px-2 py-1 text-xs font-semibold hover:border-emerald-600"
+                title={String(meData.full_name || meData.email || "")}
+              >
+                <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-7 h-7" />
+                <span className="truncate">{String(meData.full_name || meData.email || "")}</span>
+              </button>
+            )}
             <select
               value={section}
               onChange={(e) => setSection(e.target.value as AdminSectionId)}
@@ -1621,6 +1690,14 @@ export const PlatformAdminShell: React.FC = () => {
                 <p className="font-bold">{tr(lang, "الملف الشخصي القياسي للمستخدم", "Standard User Profile")}</p>
                 {meData ? (
                   <>
+                    <div className="flex items-center gap-3">
+                      <UserAvatar name={String(meData.full_name || meData.email || "User")} imageUrl={String(meData.avatar_url || "") || undefined} className="w-12 h-12" />
+                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
+                        {avatarUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع صورة شخصية", "Upload Avatar")}
+                        <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={avatarUploadBusy} onChange={(event) => void handleUserAvatarUpload(event)} />
+                      </label>
+                      <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP · 2 MB</span>
+                    </div>
                     <input type="text" value={String(meData.full_name || "")} onChange={(e) => setMeData({ ...meData, full_name: e.target.value })} placeholder="Full Name" className="w-full px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
                     <div className="grid grid-cols-2 gap-2">
                       <input type="text" value={String(meData.phone || "")} onChange={(e) => setMeData({ ...meData, phone: e.target.value })} placeholder="Phone" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
@@ -1690,6 +1767,14 @@ export const PlatformAdminShell: React.FC = () => {
                     <option key={s.id} value={s.slug}>{s.slug} — {s.nameEn}</option>
                   ))}
                 </select>
+                <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-[#1c382f] bg-white/70 dark:bg-[#091813] p-3">
+                  <StoreLogo name={storeProfileForm.brand_name_en || selectedStoreSlugForProfile} imageUrl={storeProfileForm.logo_url} className="w-12 h-12" />
+                  <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 dark:border-[#214237] px-3 py-2 font-semibold hover:border-emerald-600">
+                    {logoUploadBusy ? tr(lang, "جارٍ الرفع...", "Uploading...") : tr(lang, "رفع شعار المتجر", "Upload Store Logo")}
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" disabled={logoUploadBusy} onChange={(event) => void handleStoreLogoUpload(event)} />
+                  </label>
+                  <span className="text-[11px] text-slate-500">PNG, JPEG, WEBP, SVG · 2 MB</span>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <input type="text" value={storeProfileForm.brand_name_ar} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, brand_name_ar: e.target.value })} placeholder="Brand Name (AR)" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />
                   <input type="text" value={storeProfileForm.brand_name_en} onChange={(e) => setStoreProfileForm({ ...storeProfileForm, brand_name_en: e.target.value })} placeholder="Brand Name (EN)" className="px-3 py-2 rounded-lg border bg-white dark:bg-[#091813]" />

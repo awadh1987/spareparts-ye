@@ -6,10 +6,10 @@ import {
   Search,
   ShoppingBag,
   SlidersHorizontal,
-  Store,
   X,
 } from "lucide-react";
 import { CartDrawer, OrderStatusLookupModal } from "../components/CartDrawerAndOrderCheck.tsx";
+import { StoreLogo } from "../components/BrandImages.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import type { ConditionGrade, PartRecord, PartVertical } from "../types/spmp.ts";
@@ -171,9 +171,12 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
             }}
             className="text-lg font-bold tracking-tight text-slate-900 dark:text-emerald-50 whitespace-nowrap shrink-0"
           >
-            {isStorefront
-              ? tr(lang, activeStore.nameAr, activeStore.nameEn)
-              : tr(lang, "سوق قطع الغيار — SPMP", "SPMP Spare Parts Marketplace")}
+            {isStorefront ? (
+              <span className="inline-flex items-center gap-2.5">
+                <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={activeStore.logoUrl} className="w-9 h-9" />
+                <span>{tr(lang, activeStore.nameAr, activeStore.nameEn)}</span>
+              </span>
+            ) : tr(lang, "سوق قطع الغيار — SPMP", "SPMP Spare Parts Marketplace")}
           </a>
 
           {/* Zone 2: 4 concise single-line navigation links */}
@@ -273,7 +276,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                   </span>
                 </button>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-emerald-50">
-                  {tr(lang, activeStore.nameAr, activeStore.nameEn)}
+                  <span className="inline-flex items-center gap-3">
+                    <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={activeStore.logoUrl} className="w-14 h-14" />
+                    <span>{tr(lang, activeStore.nameAr, activeStore.nameEn)}</span>
+                  </span>
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {tr(lang, activeStore.taglineAr, activeStore.taglineEn)}
@@ -646,7 +652,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                         <span>{st.defaultCurrency}</span>
                       </div>
                       <h3 className="text-lg font-bold text-slate-900 dark:text-emerald-50 flex items-center gap-2">
-                        <Store className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <StoreLogo name={tr(lang, st.nameAr, st.nameEn)} imageUrl={st.logoUrl} className="w-10 h-10" />
                         <span>{tr(lang, st.nameAr, st.nameEn)}</span>
                       </h3>
                       <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">

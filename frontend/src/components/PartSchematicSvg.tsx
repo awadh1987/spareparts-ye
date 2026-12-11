@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { SchematicKind } from "../types/spmp.ts";
 
 interface PartSchematicSvgProps {
@@ -14,14 +14,20 @@ export const PartSchematicSvg: React.FC<PartSchematicSvgProps> = ({
   customImageUrl,
   className = "w-full h-full",
 }) => {
-  if (customImageUrl) {
+  const [imageUnavailable, setImageUnavailable] = useState(false);
+  useEffect(() => setImageUnavailable(false), [customImageUrl]);
+  const normalizedImageUrl = customImageUrl?.trim() || "";
+  const isPlaceholder = /placeholder|example\.com|invalid-image|test-image/i.test(normalizedImageUrl);
+
+  if (normalizedImageUrl && !isPlaceholder && !imageUnavailable) {
     return (
       <div className={`relative overflow-hidden bg-slate-100 dark:bg-[#0f241e] flex items-center justify-center ${className}`}>
         <img
-          src={customImageUrl}
+          src={normalizedImageUrl}
           alt={sku || "Spare part"}
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover"
+          onError={() => setImageUnavailable(true)}
         />
       </div>
     );

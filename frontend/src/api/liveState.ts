@@ -58,6 +58,7 @@ function asStore(row: Row): StoreRecord {
     id: slug === "sanaa-auto-parts" ? "01ca59bd-772a-460e-8762-3772dcfee1f1" : slug, slug, nameAr, nameEn,
     taglineAr: str(row.tagline_ar), taglineEn: str(row.tagline_en),
     cityAr: str(row.city), cityEn: str(row.city), phone: str(row.phone), whatsapp: str(row.whatsapp),
+    logoUrl: str(row.logo_url) || undefined,
     defaultCurrency: (str(row.default_currency, "YER") as StoreRecord["defaultCurrency"]),
     planTier: (str(row.plan_tier, "pro") as StoreRecord["planTier"]),
     billingCycle: (str(row.billing_cycle, "monthly") as StoreRecord["billingCycle"]),
