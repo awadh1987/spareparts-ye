@@ -331,9 +331,9 @@ export function getStandaloneDeviceId(): string {
 export const ANDROID_APK = {
   url: "/static/downloads/SPMP-Mobile-spareparts-ye.apk",
   filename: "SPMP-Mobile-spareparts-ye.apk",
-  sha256: "adf3734449adf932f7ac12c75f3d69fec7696a696507eb92138656ec671e82af",
-  sizeBytes: 10_273_808,
-  signing: "debug",
+  sha256: "0716669623bfb401f7d1ef9ba5be900ae98284897430f142492859d233ccb725",
+  sizeBytes: 8_944_360,
+  signing: "release",
 } as const;
 
 export function formatApkSize(bytes: number = ANDROID_APK.sizeBytes): string {
