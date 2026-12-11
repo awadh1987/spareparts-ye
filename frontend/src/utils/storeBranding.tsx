@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { PLATFORM_LOGO_PNG_URL, PLATFORM_LOGO_URL, safeAssetUrl } from "./brandUrls.ts";
+
+export { PLATFORM_LOGO_PNG_URL, PLATFORM_LOGO_URL, safeAssetUrl };
 import { Check, Copy, Globe, MessageCircle } from "lucide-react";
 import { StoreLogo } from "../components/BrandImages.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
@@ -60,30 +63,30 @@ export function refreshStoreBranding(slug: string): void {
 
 export function resolveStoreLogo(store: StoreRecord, branding?: StoreBranding | null): string {
   return (
-    branding?.logoUrl ||
-    store.logoDataUrl ||
-    (store.logoUrl && store.logoUrl !== "/static/logo.png" ? store.logoUrl : undefined) ||
+    safeAssetUrl(branding?.logoUrl) ||
+    safeAssetUrl(store.logoDataUrl) ||
+    (store.logoUrl && store.logoUrl !== "/static/logo.png" ? safeAssetUrl(store.logoUrl) : undefined) ||
     `/api/v1/brand/stores/${encodeURIComponent(store.slug)}/logo.svg`
   );
 }
 
 export function resolveStoreFavicon(store: StoreRecord, branding?: StoreBranding | null): string {
   return (
-    branding?.faviconUrl ||
-    store.faviconDataUrl ||
-    store.faviconUrl ||
-    branding?.logoUrl ||
-    store.logoDataUrl ||
+    safeAssetUrl(branding?.faviconUrl) ||
+    safeAssetUrl(store.faviconDataUrl) ||
+    safeAssetUrl(store.faviconUrl) ||
+    safeAssetUrl(branding?.logoUrl) ||
+    safeAssetUrl(store.logoDataUrl) ||
     `/api/v1/brand/stores/${encodeURIComponent(store.slug)}/favicon.svg`
   );
 }
 
 export function resolvePlatformLogo(cfg: PlatformStudioConfig): string {
-  return cfg.platformLogoUrl?.trim() || "/api/v1/brand/platform/logo.svg";
+  return safeAssetUrl(cfg.platformLogoUrl) || PLATFORM_LOGO_URL;
 }
 
 export function resolvePlatformFavicon(cfg: PlatformStudioConfig): string {
-  return cfg.platformFaviconUrl?.trim() || cfg.platformLogoUrl?.trim() || "/api/v1/brand/platform/favicon.svg";
+  return safeAssetUrl(cfg.platformFaviconUrl) || safeAssetUrl(cfg.platformLogoUrl) || PLATFORM_LOGO_URL;
 }
 
 /** Fetches the public store profile (logo, favicon, banner, colors, bilingual copy) for storefront / portal theming. */
@@ -285,7 +288,7 @@ export const DynamicBrowserBrandingSync: React.FC = () => {
     const pageTitle = `${brandTitle} — ${subLabel}`;
     const desc = tr(lang, cfg.heroDescriptionAr, cfg.heroDescriptionEn);
     const favHref = resolvePlatformFavicon(cfg);
-    const ogPngUrl = `${origin}/api/v1/brand/platform/og.png`;
+    const ogPngUrl = `${origin}${PLATFORM_LOGO_PNG_URL}`;
     const canonicalUrl = buildPlatformPublicOrigin();
 
     document.title = pageTitle;

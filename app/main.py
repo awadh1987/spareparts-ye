@@ -865,6 +865,7 @@ async def store_unavailable_handler(_, exc: StoreUnavailableError) -> JSONRespon
 from app.routers import identity_and_profiles  # noqa: E402
 from app.routers import (  # noqa: E402
     accounting_and_rfq,
+    brand_assets,
     erp_and_marketplace,
     governance,
     inventory_payments,
@@ -941,3 +942,4 @@ app.include_router(session_config_verify.router)
 app.include_router(portal_clients.router)
 app.include_router(store_backups.router)
 app.include_router(store_self_registration.router)
+app.include_router(brand_assets.router)

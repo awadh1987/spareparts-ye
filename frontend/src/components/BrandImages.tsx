@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { PLATFORM_LOGO_URL, safeAssetUrl } from "../utils/brandUrls.ts";
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -13,19 +14,22 @@ interface BrandImageProps {
 }
 
 export const StoreLogo: React.FC<BrandImageProps> = ({ name, imageUrl, className = "" }) => {
-  const [unavailable, setUnavailable] = useState(false);
-  useEffect(() => setUnavailable(false), [imageUrl]);
+  // Fallback chain: store logo -> repo platform logo (/logo.svg) -> monogram.
+  const [stage, setStage] = useState<0 | 1 | 2>(0);
+  useEffect(() => setStage(0), [imageUrl]);
   const label = name.trim() || "Store";
   const monogram = initials(label);
+  const safe = safeAssetUrl(imageUrl);
+  const src = stage === 0 && safe ? safe : stage <= 1 ? PLATFORM_LOGO_URL : "";
 
-  if (imageUrl?.trim() && !unavailable) {
+  if (src) {
     return (
       <img
-        src={imageUrl}
+        src={src}
         alt={`${label} logo`}
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setUnavailable(true)}
+        onError={() => setStage((s) => (s === 0 && safe && src === safe ? 1 : 2))}
         className={`inline-flex shrink-0 rounded-lg border border-emerald-200/80 dark:border-emerald-800/60 bg-white dark:bg-[#0a1a15] object-contain ${className}`}
       />
     );
