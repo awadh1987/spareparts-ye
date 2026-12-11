@@ -262,6 +262,8 @@ export const PlatformAdminShell: React.FC = () => {
   }, [state.platformConfig]);
 
   const getBearerHeaders = useCallback((): Record<string, string> => authHeaders(), []);
+  // Static API admin tokens are not user sessions: avatar upload and server logout need a real login.
+  const apiTokenMode = !!authToken && getAuthTokenKind() === "api";
 
   const loadAccountAndUsers = useCallback(async () => {
     const hdrs = getBearerHeaders();
@@ -292,6 +294,8 @@ export const PlatformAdminShell: React.FC = () => {
           return;
         }
       }
+      // /admin/users and /admin/global-sessions are user-session endpoints; the static API token gets 401 there.
+      if (getAuthTokenKind() === "api") return;
       const [usersRes, sessRes] = await Promise.all([
         fetch("/api/v1/admin/users", { headers: hdrs }),
         fetch("/api/v1/admin/global-sessions", { headers: hdrs }),
@@ -360,6 +364,19 @@ export const PlatformAdminShell: React.FC = () => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (getAuthTokenKind() === "api") {
+      setProcModal({
+        open: true,
+        status: "error",
+        title: tr(lang, "يلزم تسجيل الدخول بحساب مستخدم", "User sign-in required"),
+        message: tr(
+          lang,
+          "أنت متصل برمز API الإداري. سجّل الدخول بالبريد وكلمة المرور لرفع صورتك الشخصية.",
+          "You are signed in with the admin API token. Sign in with your email and password to upload an avatar."
+        ),
+      });
+      return;
+    }
     setAvatarUploadBusy(true);
     try {
       const body = new FormData();
@@ -370,6 +387,10 @@ export const PlatformAdminShell: React.FC = () => {
         body,
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 401 && getAuthTokenKind() === "session") {
+        clearAuthToken();
+        throw new Error(tr(lang, "انتهت الجلسة — سجّل الدخول مجدداً", "Session expired — please sign in again"));
+      }
       if (!response.ok) {
         throw new Error(typeof data.detail === "string" ? data.detail : "Avatar upload failed");
       }
@@ -512,7 +533,10 @@ export const PlatformAdminShell: React.FC = () => {
       title: tr(lang, "جاري تسجيل الخروج...", "Signing out..."),
     });
     try {
-      await fetch("/api/v1/auth/logout", { method: "POST", headers: getBearerHeaders() });
+      // Only user sessions exist server-side; an API token has nothing to revoke.
+      if (getAuthTokenKind() === "session") {
+        await fetch("/api/v1/auth/logout", { method: "POST", headers: getBearerHeaders() });
+      }
     } catch {
       // ignore
     }
@@ -3761,11 +3785,21 @@ export const PlatformAdminShell: React.FC = () => {
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
                         className="sr-only"
-                        disabled={avatarUploadBusy}
+                        disabled={avatarUploadBusy || apiTokenMode}
                         onChange={(event) => void handleUserAvatarUpload(event)}
                       />
                     </label>
-                  </div>
+                  
+                    {apiTokenMode && (
+                      <p className="text-amber-600 dark:text-amber-400">
+                        {tr(
+                          lang,
+                          "رفع الصورة يتطلب تسجيل الدخول بالبريد وكلمة المرور (وليس رمز API).",
+                          "Avatar upload needs an email/password sign-in (not the API token)."
+                        )}
+                      </p>
+                    )}
+</div>
                 </div>
 
                 {meData ? (
@@ -4239,7 +4273,7 @@ export const PlatformAdminShell: React.FC = () => {
                             type="file"
                             accept="image/png,image/jpeg,image/webp"
                             className="sr-only"
-                            disabled={avatarUploadBusy}
+                            disabled={avatarUploadBusy || apiTokenMode}
                             onChange={(event) => void handleUserAvatarUpload(event)}
                           />
                         </label>

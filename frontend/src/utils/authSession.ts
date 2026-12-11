@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 
 /**
- * In-memory browser auth token store.
+ * Browser auth token store.
  *
- * Keeps session Bearer tokens and static workspace tokens strictly in JavaScript
- * memory rather than persisting sensitive credentials to Web Storage.
+ * - Password-login *session* tokens (revocable, 7-day, server-side) are mirrored to `sessionStorage`
+ *   (tab-scoped, cleared when the tab closes) so reloads and `?tab=` navigation keep the login.
+ * - Static API / workspace tokens (`kind === "api"`) are high-privilege and not revocable, so they
+ *   stay strictly in JavaScript memory and are never written to Web Storage.
  */
+const SESSION_TOKEN_KEY = "spmp_session_token_v1";
 const LEGACY_STORAGE_KEYS = [
   "spmp_bearer_token",
   "spmp_api_key",
@@ -39,6 +42,28 @@ function ensureCleanStorage(): void {
   if (!scrubbedLegacyStorage) {
     scrubbedLegacyStorage = true;
     scrubLegacyWebStorage();
+    // Rehydrate a persisted password-login session after a reload.
+    if (typeof window !== "undefined" && !memoryToken) {
+      try {
+        const saved = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+        if (saved) {
+          memoryToken = saved;
+          memoryKind = "session";
+        }
+      } catch {
+        // storage unavailable: stay memory-only
+      }
+    }
+  }
+}
+
+function persistSessionToken(value: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) window.sessionStorage.setItem(SESSION_TOKEN_KEY, value);
+    else window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } catch {
+    // ignore storage restrictions
   }
 }
 
@@ -64,6 +89,7 @@ export function setAuthToken(token: string, kind: AuthTokenKind = "session"): vo
   if (!value) return;
   memoryToken = value;
   memoryKind = kind;
+  persistSessionToken(kind === "session" ? value : null);
   notify();
 }
 
@@ -71,6 +97,7 @@ export function clearAuthToken(): void {
   memoryToken = "";
   memoryKind = "session";
   scrubLegacyWebStorage();
+  persistSessionToken(null);
   notify();
 }
 
