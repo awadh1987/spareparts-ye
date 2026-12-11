@@ -37,9 +37,12 @@ import type { Currency, PaymentMethod, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
 import {
   ANDROID_APK,
+  WINDOWS_EXE,
   downloadAndroidApk,
   downloadNativePackageBundle,
+  downloadWindowsExe,
   formatApkSize,
+  formatWindowsExeSize,
 } from "../utils/localDbSyncEngine.ts";
 import {
   QrMatrixSvg,
@@ -1624,17 +1627,20 @@ export const LandingShell: React.FC = () => {
                       )}
                     </p>
                     <p className="text-[11px] font-mono text-slate-500 mt-1">
-                      {cfg.winExeVersion} · SPMP-Setup-Win64.exe
+                      {cfg.winExeVersion} · {WINDOWS_EXE.filename} · {formatWindowsExeSize()}
+                    </p>
+                    <p className="text-[10px] font-mono text-slate-500 mt-0.5 break-all" dir="ltr">
+                      SHA-256: {WINDOWS_EXE.sha256}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    downloadNativePackageBundle("windows_exe");
+                    downloadWindowsExe();
                     showToast(
-                      "تم تنزيل حزمة ومواصفات تطبيق ويندوز (.exe + SQLite LAN)",
-                      "Downloaded Windows Desktop (.exe + SQLite LAN) bundle"
+                      "بدأ تنزيل تطبيق ويندوز المكتبي (.exe)",
+                      "Windows Desktop installer (.exe) download started"
                     );
                   }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"

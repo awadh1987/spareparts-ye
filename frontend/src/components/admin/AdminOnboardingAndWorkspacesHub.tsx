@@ -16,7 +16,14 @@ import { useSpmp } from "../../context/SpmpContext.tsx";
 import type { AccentThemeId, Currency, Language, PartVertical, PlanTierId } from "../../types/spmp.ts";
 import { formatMoney, tr } from "../../utils/formatters.ts";
 import { IdentityThemeSelector, getIdentityThemeMeta } from "../../utils/identityThemes.ts";
-import { ANDROID_APK, downloadAndroidApk, formatApkSize } from "../../utils/localDbSyncEngine.ts";
+import {
+  ANDROID_APK,
+  WINDOWS_EXE,
+  downloadAndroidApk,
+  downloadWindowsExe,
+  formatApkSize,
+  formatWindowsExeSize,
+} from "../../utils/localDbSyncEngine.ts";
 
 interface AdminOnboardingAndWorkspacesHubProps {
   lang: Language;
@@ -64,42 +71,8 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
       showToast("بدأ تنزيل تطبيق أندرويد الميداني (.apk)", "Android Field app (.apk) download started");
       return;
     }
-    const isWin = platform === "windows_exe";
-    const version = isWin ? cfg.winExeVersion || "2.4.0" : cfg.androidApkVersion || "2.4.0";
-    const manifest = {
-      package: isWin ? "spmp-desktop-erp-win64.exe" : "spmp-warehouse-field-arm64.apk",
-      version,
-      domain: "spareparts-ye.online",
-      offlineEngine: isWin ? "SQLite-WAL + IndexedDB Outbox Sync" : "Capacitor SQLite + Camera OEM/QR Scanner",
-      sha256: isWin
-        ? "9f84c2e1b7a04d56e31c8902a4f5e1d7c68b2a1904e7d3c2b1a8f6e5d4c3b2a1"
-        : "4a72e9c0d1b83f65a20e7419b3c6d8e2f17a4b3809d6c5e1a2b7f4d3c8e9a0b2",
-      provisionedStores: state.stores.map((s) => ({
-        slug: s.slug,
-        endpoint: `https://${s.slug}.spareparts-ye.online`,
-        currency: s.defaultCurrency,
-      })),
-      generatedAt: new Date().toISOString(),
-    };
-    const blob = new Blob([JSON.stringify(manifest, null, 2)], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = isWin
-      ? `SPMP-Desktop-ERP-v${version}-win64-installer.manifest.json`
-      : `SPMP-Android-Field-v${version}-arm64-release.manifest.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast(
-      isWin
-        ? `تم تنزيل حزمة تعريف المثبت الرسمي لنظام ويندوز (v${version})`
-        : `تم تنزيل حزمة تعريف تطبيق أندرويد الميداني (v${version})`,
-      `Downloaded official ${isWin ? "Windows .exe" : "Android .apk"} release manifest (v${version})`
-    );
+    downloadWindowsExe();
+    showToast("بدأ تنزيل مثبت ويندوز المكتبي (.exe)", "Windows Desktop installer (.exe) download started");
   };
 
   const handleInstantProvision = async (e: React.FormEvent) => {
@@ -444,7 +417,7 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
                   </span>
                 </h3>
                 <span className="font-mono text-[11px] spmp-identity-text">
-                  v{cfg.winExeVersion || "2.4.0"} · win64
+                  v{cfg.winExeVersion || "2.5.0"} · {WINDOWS_EXE.arch} · {formatWindowsExeSize()}
                 </span>
               </div>
               <p className="text-slate-500 dark:text-slate-400">
@@ -455,7 +428,7 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
                 )}
               </p>
               <p className="font-mono text-[11px] text-slate-500 break-all" dir="ltr">
-                SHA-256: 9f84c2e1b7a04d56e31c8902a4f5e1d7...
+                SHA-256: {WINDOWS_EXE.sha256}
               </p>
             </div>
             <div className="flex justify-end">

@@ -341,6 +341,30 @@ export function formatApkSize(bytes: number = ANDROID_APK.sizeBytes): string {
 }
 
 /** Downloads the real APK directly from the server (no generated manifest). */
+/** The real, published Windows installer (kept in sync with app/static/downloads/). */
+export const WINDOWS_EXE = {
+  url: "/static/downloads/SPMP-Setup-Win64.exe",
+  filename: "SPMP-Setup-Win64.exe",
+  sha256: "a8ea127809e09508e2684567317d5ee07b7d06c5a1ce44409a638c7f419eb87c",
+  sizeBytes: 7_207_159,
+  arch: "x64",
+} as const;
+
+export function formatWindowsExeSize(bytes: number = WINDOWS_EXE.sizeBytes): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB (${bytes.toLocaleString("en-US")} bytes)`;
+}
+
+/** Downloads the real Windows installer directly from the server (no generated manifest). */
+export function downloadWindowsExe(): void {
+  const a = document.createElement("a");
+  a.href = WINDOWS_EXE.url;
+  a.download = WINDOWS_EXE.filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export function downloadAndroidApk(): void {
   const a = document.createElement("a");
   a.href = ANDROID_APK.url;
@@ -371,6 +395,11 @@ export function downloadNativePackageBundle(
   let mime = "application/json;charset=utf-8";
 
   if (target === "windows_exe") {
+    downloadWindowsExe();
+    return;
+  }
+
+  if (target === ("windows_exe_spec" as string)) {
     filename = `SPMP-Desktop-LAN-Win64-${slug}-Architecture.json`;
     content = JSON.stringify(
       {
