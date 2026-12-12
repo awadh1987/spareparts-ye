@@ -507,6 +507,13 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
                   "Automatically provisions subdomain, primary warehouse, and 6-generation COA-6 ledger."
                 )}
               </p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1">
+                {tr(
+                  lang,
+                  "يشمل فترة تجريبية مجانية لمدة شهر واحد (30 يوماً) قبل استحقاق التجديد.",
+                  "Includes a 1-month (30-day) free trial prior to renewal."
+                )}
+              </p>
             </div>
             <span className="font-mono font-bold spmp-identity-text uppercase">
               {tr(lang, "الباقة:", "Plan:")} {selectedPlan.toUpperCase()}

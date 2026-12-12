@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounting import ensure_default_accounts
 from app.governance_audit import write_governance_audit
+from app.trial_lifecycle import apply_30d_trial_on_registration
 from app.main import get_db
 from app.routers.identity_and_profiles import PLATFORM_HOST_SUFFIX, hash_password
 
@@ -162,6 +163,7 @@ async def instant_provision_store(
             {"u": uid, "s": tid},
         )
         await ensure_default_accounts(db, tid)
+        await apply_30d_trial_on_registration(db, tenant_id=tid, slug=slug, selected_plan=tier)
         await write_governance_audit(
             db, tenant_id=tid, entity_type="tenant", entity_id=slug, action="tenant_self_registered",
             actor=f"self:{username}", notes=None, details={"plan_tier": tier, "billing_cycle": cycle},

@@ -1077,6 +1077,21 @@ export const LandingShell: React.FC = () => {
                     {activePlanDef ? tr(lang, activePlanDef.nameAr, activePlanDef.nameEn) : ""}
                   </span>
                 </div>
+                <div
+                  data-testid="trial-30d-banner"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1"
+                >
+                  <p className="font-bold">
+                    {tr(lang, "فترة تجريبية مجانية لمدة شهر واحد (30 يوماً)", "1-Month (30-Day) Free Trial Included")}
+                  </p>
+                  <p className="text-[11px] opacity-90">
+                    {tr(
+                      lang,
+                      "يبدأ المتجر فوراً بفترة تجريبية 30 يوماً، وفي حال عدم السداد بعد انتهائها يتم تعليق المتجر مؤقتاً (SUSPENDED) حتى اعتماد الدفع.",
+                      "Starts on a 30-day free trial; if unpaid after 30 days, the store is suspended (SUSPENDED) until payment is approved."
+                    )}
+                  </p>
+                </div>
 
                 {activatedStore ? (
                   <div className="space-y-4 text-xs">
