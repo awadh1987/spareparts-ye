@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useSpmp } from "../../context/SpmpContext.tsx";
 import type { RbacPermissionKey } from "../../types/spmp.ts";
+import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
 import {
   RBAC_PERMISSION_LABELS,
   STAFF_ROLES,
@@ -54,7 +55,7 @@ export const RbacAndBackupView: React.FC = () => {
 
   // Financial & System Governance Controls
   const [fiscalLockDate, setFiscalLockDate] = useState<string>(
-    activeStore.fiscalLockDate || "2026-11-30"
+    activeStore.fiscalLockDate || ""
   );
   const [preApprovalRequired, setPreApprovalRequired] = useState<boolean>(
     activeStore.preApprovalRequired ?? true
@@ -85,7 +86,7 @@ export const RbacAndBackupView: React.FC = () => {
   const [resetSlugConfirm, setResetSlugConfirm] = useState<string>("");
 
   useEffect(() => {
-    setFiscalLockDate(activeStore.fiscalLockDate || "2026-11-30");
+    setFiscalLockDate(activeStore.fiscalLockDate || "");
     setPreApprovalRequired(activeStore.preApprovalRequired ?? true);
     setPublicQrVerifyEnabled(activeStore.publicQrVerifyEnabled ?? true);
     setPortalWelcomeAr(
@@ -194,6 +195,10 @@ export const RbacAndBackupView: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <RbacReadOnlyBanner
+        permission="manage_settings_backup"
+        secondaryPermission="manage_governance"
+      />
       {/* 1. SYSTEM & FINANCIAL GOVERNANCE CONTROLS + PUBLIC QR TOGGLE */}
       <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4 text-xs">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -226,14 +231,29 @@ export const RbacAndBackupView: React.FC = () => {
             <label className="block font-bold text-slate-900 dark:text-emerald-50">
               {tr(lang, "تاريخ إقفال الفترة المالية", "Fiscal Period Lock Date")}
             </label>
-            <input
-              type="date"
-              dir="ltr"
-              disabled={!canBackup && !canGovernance}
-              value={fiscalLockDate}
-              onChange={(e) => setFiscalLockDate(e.target.value)}
-              className="w-full px-3 py-1.5 font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#091713]"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                dir="ltr"
+                disabled={!canBackup && !canGovernance}
+                value={fiscalLockDate}
+                onChange={(e) => setFiscalLockDate(e.target.value)}
+                className="w-full px-3 py-1.5 font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#091713]"
+              />
+              {fiscalLockDate && (
+                <button
+                  type="button"
+                  disabled={!canBackup && !canGovernance}
+                  onClick={() => {
+                    setFiscalLockDate("");
+                    updateStoreBranding(activeStore.slug, { fiscalLockDate: undefined });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-[#132c24] disabled:opacity-45"
+                >
+                  {tr(lang, "مسح", "Clear")}
+                </button>
+              )}
+            </div>
             <p className="text-[11px] text-slate-500">
               {tr(lang, "يُقفل تعديل القيود قبل هذا التاريخ", "Blocks back-dated GL edits prior to date")}
             </p>

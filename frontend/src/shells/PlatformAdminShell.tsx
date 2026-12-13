@@ -954,7 +954,7 @@ export const PlatformAdminShell: React.FC = () => {
     for (const b of state.stockBuckets) {
       const p = state.parts.find((x) => x.id === b.partId);
       if (!p) continue;
-      const cost = p.unitCost || p.unitPrice * 0.72;
+      const cost = p.unitCost ?? 0;
       const fx = p.currency === "USD" ? 535 : p.currency === "SAR" ? 142 : 1;
       sum += b.onHand * cost * fx;
     }
@@ -971,8 +971,8 @@ export const PlatformAdminShell: React.FC = () => {
       const fx = po.currency === "USD" ? 535 : po.currency === "SAR" ? 142 : 1;
       sum += (po.totalAmount || 0) * fx;
     }
-    return Math.round(sum || totalInventoryValuationYer * 0.35);
-  }, [state.orders, state.purchaseOrders, totalInventoryValuationYer]);
+    return Math.round(sum);
+  }, [state.orders, state.purchaseOrders]);
 
   const activeStoresCount = useMemo(
     () => state.stores.filter((s) => s.isActive).length,

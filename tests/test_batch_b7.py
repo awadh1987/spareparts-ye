@@ -12,6 +12,12 @@ from tests.conftest import TEST_ADMIN_TOKEN, TEST_STAFF_TOKEN
 
 async def _remove_tenant(slug: str) -> None:
     async with SessionLocal() as db:
+        tid = await db.scalar(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug})
+        if tid is not None:
+            await db.execute(
+                text("SELECT set_config('spmp.tenant_teardown', CAST(:tid AS TEXT), true)"),
+                {"tid": str(tid)},
+            )
         await db.execute(
             text("DELETE FROM saas_payments WHERE tenant_slug = :slug"), {"slug": slug}
         )

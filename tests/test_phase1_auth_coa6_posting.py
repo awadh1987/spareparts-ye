@@ -154,7 +154,7 @@ async def test_clean_alembic_replay_from_empty_database() -> None:
         check_conn = await asyncpg.connect(clean_sync_url)
         try:
             ver = await check_conn.fetchval("SELECT version_num FROM alembic_version")
-            assert ver == "20261223_0016"
+            assert ver == "20261225_0018"
         finally:
             await check_conn.close()
     finally:

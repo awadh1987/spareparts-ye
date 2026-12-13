@@ -6,8 +6,8 @@ import io
 import secrets
 import uuid
 from collections.abc import Mapping
-from datetime import date, datetime
-from decimal import Decimal
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
@@ -18,8 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounting import (
     PostingEngine,
+    account_ids_by_code,
+    convert_money,
     ensure_default_accounts,
+    get_account_posted_base_balance,
+    get_tenant_base_currency,
     provision_subledger_account,
+    resolve_spot_fx_rate,
 )
 from app.governance_audit import write_governance_audit
 from app.main import (
@@ -99,6 +104,8 @@ class JournalLineOut(BaseModel):
     description: str | None
     debit: str
     credit: str
+    base_debit: str = "0.00"
+    base_credit: str = "0.00"
 
 
 class JournalCreateIn(BaseModel):
@@ -127,6 +134,10 @@ class JournalOut(BaseModel):
     entry_number: str
     entry_date: str
     currency: str
+    base_currency_code: str = "YER"
+    fx_rate_to_base: str = "1.00000000"
+    fx_rate_captured_at: str | None = None
+    revalued_currency: str | None = None
     description: str
     status: str = "posted"
     source_type: str | None
@@ -149,6 +160,8 @@ class JournalOut(BaseModel):
     lines: list[JournalLineOut]
     debit_total: str
     credit_total: str
+    base_debit_total: str = "0.00"
+    base_credit_total: str = "0.00"
 
 
 class RejectJournalIn(BaseModel):
@@ -162,6 +175,8 @@ class ReverseJournalIn(BaseModel):
 
 class AccountingSettingsIn(BaseModel):
     period_lock_date: date | None
+    default_sales_tax_code: str | None = Field(default=None, max_length=32)
+    default_purchase_tax_code: str | None = Field(default=None, max_length=32)
 
 
 class PeriodCreateIn(BaseModel):
@@ -180,12 +195,14 @@ class PeriodOut(BaseModel):
     starts_on: str
     ends_on: str
     status: str
+    period_code: str | None = None
     locked_at: str | None
     locked_by: str | None
 
 
 class PeriodStatusIn(BaseModel):
     status: Literal["open", "locked"]
+    reopen_reason: str | None = Field(default=None, max_length=500)
 
 
 class RfqCreateIn(BaseModel):
@@ -233,6 +250,9 @@ class RfqStaffOut(RfqPublicOut):
     linked_order_id: str | None
     reviewed_by: str | None
     reviewed_at: str | None
+    base_currency_code: str | None = None
+    fx_rate_to_base: str | None = None
+    base_quote_amount: str | None = None
 
 
 class RfqReviewIn(BaseModel):
@@ -295,7 +315,12 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
                 text(
                     """
                     SELECT e.id::text AS id, e.entry_number, e.entry_date::text AS entry_date,
-                           e.currency, e.description, e.status, e.source_type, e.source_id,
+                           e.currency,
+                           COALESCE(e.base_currency_code, 'YER') AS base_currency_code,
+                           COALESCE(e.fx_rate_to_base, 1.00000000)::numeric(18,8)::text AS fx_rate_to_base,
+                           e.fx_rate_captured_at,
+                           e.revalued_currency,
+                           e.description, e.status, e.source_type, e.source_id,
                            e.counterparty_type, e.counterparty_ref,
                            e.reverses_entry_id::text AS reverses_entry_id,
                            EXISTS(
@@ -326,7 +351,9 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
                     """
                     SELECT a.id::text AS account_id, a.code AS account_code,
                            a.name_en AS account_name_en, a.name_ar AS account_name_ar,
-                           l.description, l.debit::text AS debit, l.credit::text AS credit
+                           l.description, l.debit::text AS debit, l.credit::text AS credit,
+                           COALESCE(l.base_debit, l.debit)::text AS base_debit,
+                           COALESCE(l.base_credit, l.credit)::text AS base_credit
                     FROM accounting_journal_lines l
                     JOIN accounting_accounts a
                       ON a.tenant_id = l.tenant_id AND a.id = l.account_id
@@ -342,9 +369,12 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
     )
     debit = sum((Decimal(line["debit"]) for line in lines), Decimal("0"))
     credit = sum((Decimal(line["credit"]) for line in lines), Decimal("0"))
+    base_debit = sum((Decimal(line["base_debit"]) for line in lines), Decimal("0"))
+    base_credit = sum((Decimal(line["base_credit"]) for line in lines), Decimal("0"))
     return JournalOut(
         **{
             **row,
+            "fx_rate_captured_at": _format_timestamp(row["fx_rate_captured_at"]),
             "created_at": _format_timestamp(row["created_at"]),
             "submitted_at": _format_timestamp(row["submitted_at"]),
             "approved_at": _format_timestamp(row["approved_at"]),
@@ -354,6 +384,8 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
         lines=[JournalLineOut(**line) for line in lines],
         debit_total=str(debit),
         credit_total=str(credit),
+        base_debit_total=str(base_debit),
+        base_credit_total=str(base_credit),
     )
 
 
@@ -768,9 +800,11 @@ async def trial_balance(
     _: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
     as_of: date | None = None,
+    post_close: bool = True,
 ) -> dict[str, object]:
     tenant = await _staff_tenant(db, tenant_slug)
     await ensure_default_accounts(db, tenant["id"])
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
     rows = (
         (
             await db.execute(
@@ -779,7 +813,9 @@ async def trial_balance(
                     SELECT a.id::text AS account_id, a.code, a.name_en, a.name_ar,
                            a.category, a.normal_balance, e.currency,
                            COALESCE(SUM(l.debit) FILTER (WHERE e.id IS NOT NULL), 0)::numeric(14,2)::text AS debit,
-                           COALESCE(SUM(l.credit) FILTER (WHERE e.id IS NOT NULL), 0)::numeric(14,2)::text AS credit
+                           COALESCE(SUM(l.credit) FILTER (WHERE e.id IS NOT NULL), 0)::numeric(14,2)::text AS credit,
+                           COALESCE(SUM(l.base_debit) FILTER (WHERE e.id IS NOT NULL), 0)::numeric(14,2)::text AS base_debit,
+                           COALESCE(SUM(l.base_credit) FILTER (WHERE e.id IS NOT NULL), 0)::numeric(14,2)::text AS base_credit
                     FROM accounting_accounts a
                     LEFT JOIN accounting_journal_lines l
                       ON l.tenant_id = a.tenant_id AND l.account_id = a.id
@@ -787,13 +823,14 @@ async def trial_balance(
                       ON e.tenant_id = l.tenant_id AND e.id = l.journal_entry_id
                      AND e.status = 'posted'
                      AND (CAST(:as_of AS DATE) IS NULL OR e.entry_date <= :as_of)
+                     AND (:post_close = TRUE OR COALESCE(e.source_type, '') <> 'year_end_close')
                     WHERE a.tenant_id = :tenant_id AND a.is_active = TRUE
                       AND a.is_postable = TRUE
                     GROUP BY a.id, a.code, a.name_en, a.name_ar, a.category, a.normal_balance, e.currency
                     ORDER BY a.code, e.currency
                     """
                 ),
-                {"tenant_id": tenant["id"], "as_of": as_of},
+                {"tenant_id": tenant["id"], "as_of": as_of, "post_close": post_close},
             )
         )
         .mappings()
@@ -801,25 +838,309 @@ async def trial_balance(
     )
     accounts = []
     totals: dict[str, dict[str, Decimal]] = {}
+    func_debit = Decimal("0.00")
+    func_credit = Decimal("0.00")
     for row in rows:
         debit, credit = Decimal(row["debit"]), Decimal(row["credit"])
-        currency = str(row["currency"] or "YER")
+        base_dr, base_cr = Decimal(row["base_debit"]), Decimal(row["base_credit"])
+        func_debit += base_dr
+        func_credit += base_cr
+        currency = str(row["currency"] or base_curr)
         currency_totals = totals.setdefault(
             currency, {"debit": Decimal("0"), "credit": Decimal("0")}
         )
         currency_totals["debit"] += debit
         currency_totals["credit"] += credit
-        accounts.append({**row, "balance": str(debit - credit)})
+        accounts.append(
+            {
+                **row,
+                "balance": str(debit - credit),
+                "base_balance": str(base_dr - base_cr),
+            }
+        )
     await db.commit()
     return {
         "tenant_slug": tenant["slug"],
         "as_of": as_of.isoformat() if as_of else None,
+        "base_currency_code": base_curr,
         "accounts": accounts,
         "totals_by_currency": {
             currency: {key: str(value) for key, value in values.items()}
             for currency, values in totals.items()
         },
+        "functional_totals": {
+            "base_currency": base_curr,
+            "debit": f"{func_debit:.2f}",
+            "credit": f"{func_credit:.2f}",
+            "is_balanced": func_debit == func_credit,
+        },
     }
+
+
+class FXRateCreateIn(BaseModel):
+    from_currency: str = Field(min_length=3, max_length=8)
+    to_currency: str = Field(min_length=3, max_length=8)
+    rate: Decimal = Field(gt=Decimal("0"), le=Decimal("999999999.99999999"), allow_inf_nan=False)
+    effective_at: datetime | None = None
+    source: str = Field(default="manual_treasury", min_length=2, max_length=40)
+
+
+class FXRateOut(BaseModel):
+    id: str
+    tenant_id: str | None
+    from_currency: str
+    to_currency: str
+    rate: str
+    effective_at: str
+    source: str
+    created_by: str | None
+    created_at: str
+
+
+class FXRevaluationIn(BaseModel):
+    valuation_date: date
+
+
+class TreasuryTransferIn(BaseModel):
+    from_account_code: str = Field(min_length=4, max_length=24)
+    to_account_code: str = Field(min_length=4, max_length=24)
+    amount: Decimal = Field(gt=Decimal("0"), le=MAX_AMOUNT, allow_inf_nan=False)
+    currency: str = Field(default="YER", max_length=8)
+    entry_date: date
+    description: str = Field(min_length=2, max_length=300)
+    fx_rate_to_base: Decimal | None = Field(default=None, gt=Decimal("0"), allow_inf_nan=False)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+@router.get("/accounting/fx-rates", response_model=list[FXRateOut])
+async def list_fx_rates(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    _: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    from_currency: str | None = None,
+    to_currency: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[FXRateOut]:
+    tenant = await _staff_tenant(db, tenant_slug)
+    fc = validate_currency(from_currency) if from_currency else None
+    tc = validate_currency(to_currency) if to_currency else None
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT id::text AS id, tenant_id::text AS tenant_id,
+                           from_currency, to_currency, rate::numeric(18,8)::text AS rate,
+                           effective_at, source, created_by, created_at
+                    FROM fx_rates
+                    WHERE (tenant_id = :tid OR tenant_id IS NULL)
+                      AND (CAST(:fc AS VARCHAR) IS NULL OR from_currency = :fc)
+                      AND (CAST(:tc AS VARCHAR) IS NULL OR to_currency = :tc)
+                    ORDER BY effective_at DESC, created_at DESC
+                    LIMIT :limit
+                    """
+                ),
+                {"tid": tenant["id"], "fc": fc, "tc": tc, "limit": limit},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [
+        FXRateOut(
+            **{
+                **row,
+                "effective_at": row["effective_at"].isoformat(),
+                "created_at": row["created_at"].isoformat(),
+            }
+        )
+        for row in rows
+    ]
+
+
+@router.post("/accounting/fx-rates", response_model=FXRateOut, status_code=201)
+async def create_fx_rate(
+    payload: FXRateCreateIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> FXRateOut:
+    tenant = await _staff_tenant(db, tenant_slug)
+    fc = validate_currency(payload.from_currency)
+    tc = validate_currency(payload.to_currency)
+    if fc == tc:
+        raise HTTPException(status_code=422, detail="from_currency and to_currency must differ")
+    eff_at = payload.effective_at or datetime.now(UTC)
+    if eff_at.tzinfo is None:
+        eff_at = eff_at.replace(tzinfo=UTC)
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO fx_rates (
+                        tenant_id, from_currency, to_currency, rate, effective_at, source, created_by
+                    )
+                    VALUES (:tid, :fc, :tc, :rate, :eff_at, :source, :actor)
+                    RETURNING id::text AS id, tenant_id::text AS tenant_id,
+                              from_currency, to_currency, rate::numeric(18,8)::text AS rate,
+                              effective_at, source, created_by, created_at
+                    """
+                ),
+                {
+                    "tid": tenant["id"],
+                    "fc": fc,
+                    "tc": tc,
+                    "rate": payload.rate.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP),
+                    "eff_at": eff_at,
+                    "source": payload.source.strip(),
+                    "actor": auth.actor_id[:120],
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.commit()
+    return FXRateOut(
+        **{
+            **row,
+            "effective_at": row["effective_at"].isoformat(),
+            "created_at": row["created_at"].isoformat(),
+        }
+    )
+
+
+@router.post("/accounting/fx-revaluation")
+async def run_fx_revaluation(
+    payload: FXRevaluationIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, object]:
+    tenant = await _staff_tenant(db, tenant_slug)
+    res = await PostingEngine.run_period_end_fx_revaluation(
+        db,
+        tenant_id=tenant["id"],
+        valuation_date=payload.valuation_date,
+        actor=auth.actor_id,
+    )
+    await db.commit()
+    return res
+
+
+@router.get("/accounting/fx-revaluations")
+async def list_fx_revaluations(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    _: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[dict[str, object]]:
+    tenant = await _staff_tenant(db, tenant_slug)
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT id::text AS id, valuation_date::text AS valuation_date,
+                           base_currency_code, journal_entry_id::text AS journal_entry_id,
+                           revalued_accounts_count, net_gain_loss_base::text AS net_gain_loss_base,
+                           details_json, created_by, created_at
+                    FROM fx_revaluation_runs
+                    WHERE tenant_id = :tid
+                    ORDER BY valuation_date DESC, created_at DESC
+                    LIMIT 100
+                    """
+                ),
+                {"tid": tenant["id"]},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [
+        {**row, "created_at": _format_timestamp(row["created_at"])}
+        for row in rows
+    ]
+
+
+@router.post("/accounting/treasury-transfers", response_model=JournalOut, status_code=201)
+async def create_treasury_transfer(
+    payload: TreasuryTransferIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JournalOut:
+    tenant = await _staff_tenant(db, tenant_slug)
+    await ensure_default_accounts(db, tenant["id"])
+    src_code = payload.from_account_code.strip()
+    dst_code = payload.to_account_code.strip()
+    if src_code == dst_code:
+        raise HTTPException(status_code=422, detail="Source and destination accounts must differ")
+    acc_map = await account_ids_by_code(db, tenant["id"], [src_code, dst_code])
+    src_id = acc_map.get(src_code)
+    dst_id = acc_map.get(dst_code)
+    if not src_id or not dst_id:
+        raise HTTPException(status_code=404, detail="Treasury account code not found in tenant COA")
+
+    curr = validate_currency(payload.currency)
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
+    if payload.fx_rate_to_base is not None:
+        fx_rate = payload.fx_rate_to_base.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+        fx_at = datetime.now(UTC)
+    elif curr == base_curr:
+        fx_rate = Decimal("1.00000000")
+        fx_at = datetime.now(UTC)
+    else:
+        fx_rate, fx_at, _ = await resolve_spot_fx_rate(
+            db, tenant_id=tenant["id"], from_currency=curr, to_currency=base_curr
+        )
+
+    amt = payload.amount.quantize(Decimal("0.01"))
+    amt_base = convert_money(amt, fx_rate)
+    src_balance_base = await get_account_posted_base_balance(
+        db, tenant_id=tenant["id"], account_id=src_id
+    )
+    if src_balance_base < amt_base:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "insufficient_treasury_balance",
+                "available_base_balance": str(src_balance_base),
+                "requested_base_amount": str(amt_base),
+            },
+        )
+
+    jid = await PostingEngine.create_journal(
+        db,
+        tenant_id=tenant["id"],
+        actor=auth.actor_id,
+        entry_date=payload.entry_date,
+        currency=curr,
+        description=payload.description.strip(),
+        lines=(
+            {
+                "account_id": str(dst_id),
+                "debit": amt,
+                "credit": Decimal("0.00"),
+                "description": f"Treasury transfer from {src_code}",
+            },
+            {
+                "account_id": str(src_id),
+                "debit": Decimal("0.00"),
+                "credit": amt,
+                "description": f"Treasury transfer to {dst_code}",
+            },
+        ),
+        status_target="posted",
+        allow_control_accounts=False,
+        source_type="treasury_transfer",
+        source_id=f"{src_code}->{dst_code}:{uuid.uuid4()}",
+        idempotency_key=payload.idempotency_key,
+        fx_rate_to_base=fx_rate,
+        fx_rate_captured_at=fx_at,
+    )
+    await db.commit()
+    return await _journal_out(db, tenant["id"], jid)
 
 
 @router.get("/accounting/settings")
@@ -833,7 +1154,8 @@ async def get_accounting_settings(
         (
             await db.execute(
                 text(
-                    "SELECT period_lock_date::text AS period_lock_date, updated_by "
+                    "SELECT period_lock_date::text AS period_lock_date, updated_by, "
+                    "default_sales_tax_code, default_purchase_tax_code "
                     "FROM tenant_accounting_settings WHERE tenant_id = :tenant_id"
                 ),
                 {"tenant_id": tenant["id"]},
@@ -845,6 +1167,8 @@ async def get_accounting_settings(
     return {
         "period_lock_date": row["period_lock_date"] if row else None,
         "updated_by": row["updated_by"] if row else None,
+        "default_sales_tax_code": row["default_sales_tax_code"] if row else None,
+        "default_purchase_tax_code": row["default_purchase_tax_code"] if row else None,
     }
 
 
@@ -856,19 +1180,27 @@ async def update_accounting_settings(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, object]:
     tenant = await _staff_tenant(db, tenant_slug)
+    sales_tc = payload.default_sales_tax_code.strip().upper() if payload.default_sales_tax_code and payload.default_sales_tax_code.strip() else None
+    purch_tc = payload.default_purchase_tax_code.strip().upper() if payload.default_purchase_tax_code and payload.default_purchase_tax_code.strip() else None
     await db.execute(
         text(
             """
-            INSERT INTO tenant_accounting_settings (tenant_id, period_lock_date, updated_by)
-            VALUES (:tenant_id, :period_lock_date, :actor)
+            INSERT INTO tenant_accounting_settings (
+                tenant_id, period_lock_date, default_sales_tax_code, default_purchase_tax_code, updated_by
+            )
+            VALUES (:tenant_id, :period_lock_date, :sales_tc, :purch_tc, :actor)
             ON CONFLICT (tenant_id) DO UPDATE
               SET period_lock_date = EXCLUDED.period_lock_date,
+                  default_sales_tax_code = COALESCE(:sales_tc, tenant_accounting_settings.default_sales_tax_code),
+                  default_purchase_tax_code = COALESCE(:purch_tc, tenant_accounting_settings.default_purchase_tax_code),
                   updated_by = EXCLUDED.updated_by, updated_at = now()
             """
         ),
         {
             "tenant_id": tenant["id"],
             "period_lock_date": payload.period_lock_date,
+            "sales_tc": sales_tc,
+            "purch_tc": purch_tc,
             "actor": auth.actor_id,
         },
     )
@@ -883,14 +1215,18 @@ async def update_accounting_settings(
         details={
             "period_lock_date": payload.period_lock_date.isoformat()
             if payload.period_lock_date
-            else None
+            else None,
+            "default_sales_tax_code": sales_tc,
+            "default_purchase_tax_code": purch_tc,
         },
     )
     await db.commit()
     return {
         "period_lock_date": payload.period_lock_date.isoformat()
         if payload.period_lock_date
-        else None
+        else None,
+        "default_sales_tax_code": sales_tc,
+        "default_purchase_tax_code": purch_tc,
     }
 
 
@@ -907,7 +1243,7 @@ async def list_accounting_periods(
                 text(
                     """
                     SELECT id::text AS id, starts_on::text AS starts_on, ends_on::text AS ends_on,
-                           status, locked_at, locked_by FROM accounting_periods
+                           status, period_code, locked_at, locked_by FROM accounting_periods
                     WHERE tenant_id = :tenant_id ORDER BY starts_on DESC
                     """
                 ),
@@ -937,7 +1273,7 @@ async def create_accounting_period(
                         INSERT INTO accounting_periods (tenant_id, starts_on, ends_on)
                         VALUES (:tenant_id, :starts_on, :ends_on)
                         RETURNING id::text AS id, starts_on::text AS starts_on,
-                                  ends_on::text AS ends_on, status, locked_at, locked_by
+                                  ends_on::text AS ends_on, status, period_code, locked_at, locked_by
                         """
                     ),
                     {"tenant_id": tenant["id"], **payload.model_dump()},
@@ -947,10 +1283,12 @@ async def create_accounting_period(
             .first()
         )
     except IntegrityError as exc:
-        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-        if constraint == "uq_accounting_period_range":
+        orig = getattr(exc, "orig", None)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+        if constraint == "uq_accounting_period_range" or sqlstate == "23P01":
             raise HTTPException(
-                status_code=409, detail="An accounting period already exists"
+                status_code=409, detail="An accounting period already exists or overlaps this date range"
             ) from exc
         raise
     if not row:
@@ -981,6 +1319,27 @@ async def update_accounting_period(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PeriodOut:
     tenant = await _staff_tenant(db, tenant_slug)
+    pid = _uuid(period_id, "period ID")
+    existing = (
+        (
+            await db.execute(
+                text("SELECT status, fiscal_year_id FROM accounting_periods WHERE id = :pid AND tenant_id = :tid FOR UPDATE"),
+                {"pid": pid, "tid": tenant["id"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Accounting period not found")
+    if existing["status"] == "closed" and payload.status == "open":
+        if not payload.reopen_reason or len(payload.reopen_reason.strip()) < 5:
+            raise HTTPException(status_code=422, detail="reopen_reason (>= 5 chars) is required to reopen a closed period")
+        if existing["fiscal_year_id"]:
+            fy_st = await db.scalar(text("SELECT status FROM fiscal_years WHERE id = :id"), {"id": existing["fiscal_year_id"]})
+            if fy_st == "closed":
+                raise HTTPException(status_code=409, detail="Cannot reopen period in a closed fiscal year")
+
     row = (
         (
             await db.execute(
@@ -989,16 +1348,21 @@ async def update_accounting_period(
                     UPDATE accounting_periods
                     SET status = :period_status,
                         locked_at = CASE WHEN :is_locked THEN now() ELSE NULL END,
-                        locked_by = CASE WHEN :is_locked THEN :actor ELSE NULL END
+                        locked_by = CASE WHEN :is_locked THEN :actor ELSE NULL END,
+                        reopened_at = CASE WHEN :is_open THEN now() ELSE reopened_at END,
+                        reopened_by = CASE WHEN :is_open THEN :actor ELSE reopened_by END,
+                        reopen_reason = COALESCE(:reason, reopen_reason)
                     WHERE id = :period_id AND tenant_id = :tenant_id
                     RETURNING id::text AS id, starts_on::text AS starts_on,
-                              ends_on::text AS ends_on, status, locked_at, locked_by
+                              ends_on::text AS ends_on, status, period_code, locked_at, locked_by
                     """
                 ),
                 {
                     "period_status": payload.status,
                     "is_locked": payload.status == "locked",
-                    "period_id": _uuid(period_id, "period ID"),
+                    "is_open": payload.status == "open",
+                    "reason": payload.reopen_reason.strip() if payload.reopen_reason else None,
+                    "period_id": pid,
                     "tenant_id": tenant["id"],
                     "actor": auth.actor_id,
                 },
@@ -1054,34 +1418,101 @@ async def _counterparty_statement(
     counterparty_ref: str,
     format: Literal["json", "csv"],
 ) -> Response | dict[str, object]:
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
+    lookup_refs = [counterparty_ref]
+    if counterparty_type == "vendor":
+        v_id = await db.scalar(
+            text("SELECT id::text FROM vendors WHERE tenant_id = :tid AND code = :code LIMIT 1"),
+            {"tid": tenant["id"], "code": counterparty_ref.strip().upper()},
+        )
+        if v_id and str(v_id) not in lookup_refs:
+            lookup_refs.append(str(v_id))
+
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
     rows = (
         (
             await db.execute(
                 text(
                     """
                     SELECT e.id::text AS entry_id, e.entry_number, e.entry_date::text AS entry_date,
-                           e.currency, e.description, a.code AS account_code, a.name_en, a.name_ar,
-                           l.debit::text AS debit, l.credit::text AS credit
+                           e.currency,
+                           COALESCE(e.base_currency_code, :base_curr) AS base_currency_code,
+                           COALESCE(e.fx_rate_to_base, 1.00000000)::numeric(18,8)::text AS fx_rate_to_base,
+                           e.description, a.code AS account_code, a.name_en, a.name_ar,
+                           l.debit::text AS debit, l.credit::text AS credit,
+                           COALESCE(l.base_debit, l.debit)::text AS base_debit,
+                           COALESCE(l.base_credit, l.credit)::text AS base_credit
                     FROM accounting_journal_entries e
                     JOIN accounting_journal_lines l ON l.tenant_id = e.tenant_id AND l.journal_entry_id = e.id
                     JOIN accounting_accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
                     WHERE e.tenant_id = :tenant_id
                       AND e.status = 'posted'
                       AND e.counterparty_type = :counterparty_type
-                      AND e.counterparty_ref = :counterparty_ref
+                      AND e.counterparty_ref = ANY(:counterparty_refs)
                     ORDER BY e.entry_date, e.posted_at, l.id
                     """
                 ),
                 {
                     "tenant_id": tenant["id"],
+                    "base_curr": base_curr,
                     "counterparty_type": counterparty_type,
-                    "counterparty_ref": counterparty_ref,
+                    "counterparty_refs": lookup_refs,
                 },
             )
         )
         .mappings()
         .all()
     )
+
+    def _is_partner_account(code: str) -> bool:
+        if counterparty_type == "client":
+            return code.startswith("1121") or code == "212000"
+        return code.startswith("2111") or code == "214112"
+
+    # Group rows by entry_id preserving SQL order so offsetting non-partner legs
+    # do not net balances to 0.00 (DEF-032) and intra-partner reclassifications
+    # (e.g. 212000 -> 1121xxxx or 214112 -> 2111xxxx) emit one statement row.
+    grouped_entries: dict[str, list[Mapping[str, object]]] = {}
+    for row in rows:
+        grouped_entries.setdefault(str(row["entry_id"]), []).append(row)
+
+    running_base = Decimal("0.00")
+    statement_rows: list[dict[str, object]] = []
+    for eid, entry_rows in grouped_entries.items():
+        partner_lines = [r for r in entry_rows if _is_partner_account(str(r["account_code"]))]
+        if partner_lines:
+            primary_prefix = "1121" if counterparty_type == "client" else "2111"
+            primary = next(
+                (r for r in partner_lines if str(r["account_code"]).startswith(primary_prefix)),
+                partner_lines[0],
+            )
+            dr = sum((Decimal(str(r["debit"])) for r in partner_lines), Decimal("0.00"))
+            cr = sum((Decimal(str(r["credit"])) for r in partner_lines), Decimal("0.00"))
+            bdr = sum((Decimal(str(r["base_debit"])) for r in partner_lines), Decimal("0.00"))
+            bcr = sum((Decimal(str(r["base_credit"])) for r in partner_lines), Decimal("0.00"))
+            delta_base = (bdr - bcr) if counterparty_type == "client" else (bcr - bdr)
+            running_base = (running_base + delta_base).quantize(Decimal("0.01"))
+            statement_rows.append(
+                {
+                    **dict(primary),
+                    "debit": f"{dr:.2f}",
+                    "credit": f"{cr:.2f}",
+                    "base_debit": f"{bdr:.2f}",
+                    "base_credit": f"{bcr:.2f}",
+                    "running_balance": f"{running_base:.2f}",
+                    "is_memo_only": False,
+                }
+            )
+        else:
+            for row in entry_rows:
+                statement_rows.append(
+                    {
+                        **dict(row),
+                        "running_balance": f"{running_base:.2f}",
+                        "is_memo_only": True,
+                    }
+                )
+
     if format == "csv":
         return _csv_response(
             f"{counterparty_type}-statement.csv",
@@ -1089,26 +1520,43 @@ async def _counterparty_statement(
                 "entry_id",
                 "entry_number",
                 "entry_date",
+                "currency",
+                "fx_rate_to_base",
                 "description",
                 "account_code",
                 "debit",
                 "credit",
+                "base_debit",
+                "base_credit",
+                "running_balance",
             ],
-            [dict(row) for row in rows],
+            statement_rows,
         )
     return {
         "tenant_slug": tenant["slug"],
         "counterparty_type": counterparty_type,
         "counterparty_ref": counterparty_ref,
-        "entries": [dict(row) for row in rows],
+        "base_currency_code": base_curr,
+        "closing_balance": f"{running_base:.2f}",
+        "entries": statement_rows,
     }
+
+
+def _sanitize_csv_cell(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    if value.startswith(("=", "@", "\t", "\r")):
+        return "'" + value
+    if value.startswith(("+", "-")) and not (len(value) > 1 and (value[1].isdigit() or value[1] == ".")):
+        return "'" + value
+    return value
 
 
 def _csv_response(filename: str, columns: list[str], rows: list[dict[str, object]]) -> Response:
     output = io.StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=columns, extrasaction="ignore")
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows([{k: _sanitize_csv_cell(v) for k, v in r.items()} for r in rows])
     return Response(
         content=output.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -1532,7 +1980,10 @@ async def list_rfqs(
                            r.generator_kva, r.status, r.quote_amount, r.quote_currency,
                            r.quote_notes, r.created_at, r.customer_name, r.customer_phone,
                            r.vin, r.vertical, r.condition_grade, r.notes,
-                           r.linked_order_id::text AS linked_order_id, r.reviewed_by, r.reviewed_at
+                           r.linked_order_id::text AS linked_order_id, r.reviewed_by, r.reviewed_at,
+                           r.base_currency_code,
+                           CASE WHEN r.fx_rate_to_base IS NOT NULL THEN r.fx_rate_to_base::numeric(18,8)::text ELSE NULL END AS fx_rate_to_base,
+                           CASE WHEN r.base_quote_amount IS NOT NULL THEN r.base_quote_amount::numeric(14,2)::text ELSE NULL END AS base_quote_amount
                     FROM rfq_requests r JOIN tenants t ON t.id = r.tenant_id
                     WHERE r.tenant_id = :tenant_id
                       AND (CAST(:rfq_status AS VARCHAR) IS NULL OR r.status = :rfq_status)
@@ -1559,10 +2010,20 @@ async def list_rfqs(
                 "linked_order_id": row["linked_order_id"],
                 "reviewed_by": row["reviewed_by"],
                 "reviewed_at": _format_timestamp(row["reviewed_at"]),
+                "base_currency_code": row["base_currency_code"],
+                "fx_rate_to_base": row["fx_rate_to_base"],
+                "base_quote_amount": row["base_quote_amount"],
             }
         )
         result.append(RfqStaffOut(**public))
     return result
+
+
+class RfqConvertIn(BaseModel):
+    part_id: str | None = None
+    reserved_warehouse_id: str | None = None
+    portal_client_id: str | None = None
+    notes: str | None = Field(default=None, max_length=1000)
 
 
 @router.patch("/rfqs/{rfq_id}", response_model=RfqStaffOut)
@@ -1575,6 +2036,16 @@ async def review_rfq(
 ) -> RfqStaffOut:
     tenant = await _staff_tenant(db, tenant_slug)
     quote_currency = validate_currency(payload.quote_currency) if payload.quote_currency else None
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
+    fx_rate: Decimal | None = None
+    fx_at: datetime | None = None
+    base_quote_amount: Decimal | None = None
+    if quote_currency and payload.quote_amount is not None:
+        fx_rate, fx_at, _ = await resolve_spot_fx_rate(
+            db, tenant_id=tenant["id"], from_currency=quote_currency, to_currency=base_curr
+        )
+        base_quote_amount = convert_money(payload.quote_amount, fx_rate)
+
     row = (
         (
             await db.execute(
@@ -1585,6 +2056,10 @@ async def review_rfq(
                         quote_amount = :quote_amount,
                         quote_currency = :quote_currency,
                         quote_notes = :quote_notes,
+                        base_currency_code = COALESCE(:base_curr, base_currency_code),
+                        fx_rate_to_base = COALESCE(:fx_rate, fx_rate_to_base),
+                        fx_rate_captured_at = COALESCE(:fx_at, fx_rate_captured_at),
+                        base_quote_amount = COALESCE(:base_quote, base_quote_amount),
                         reviewed_by = :actor,
                         reviewed_at = now(),
                         updated_at = now()
@@ -1594,7 +2069,10 @@ async def review_rfq(
                               requested_oem, interchange_number, generator_kva, status,
                               quote_amount, quote_currency, quote_notes, created_at,
                               customer_name, customer_phone, vin, vertical, condition_grade,
-                              notes, linked_order_id::text AS linked_order_id, reviewed_by, reviewed_at
+                              notes, linked_order_id::text AS linked_order_id, reviewed_by, reviewed_at,
+                              base_currency_code,
+                              CASE WHEN fx_rate_to_base IS NOT NULL THEN fx_rate_to_base::numeric(18,8)::text ELSE NULL END AS fx_rate_to_base,
+                              CASE WHEN base_quote_amount IS NOT NULL THEN base_quote_amount::numeric(14,2)::text ELSE NULL END AS base_quote_amount
                     """
                 ),
                 {
@@ -1602,6 +2080,10 @@ async def review_rfq(
                     "quote_amount": payload.quote_amount,
                     "quote_currency": quote_currency,
                     "quote_notes": payload.quote_notes.strip() if payload.quote_notes else None,
+                    "base_curr": base_curr if quote_currency else None,
+                    "fx_rate": fx_rate,
+                    "fx_at": fx_at,
+                    "base_quote": base_quote_amount,
                     "actor": auth.role,
                     "rfq_id": _uuid(rfq_id, "RFQ ID"),
                     "tenant_id": tenant["id"],
@@ -1624,6 +2106,8 @@ async def review_rfq(
         details={
             "quote_amount": str(payload.quote_amount) if payload.quote_amount is not None else None,
             "quote_currency": quote_currency,
+            "fx_rate_to_base": str(fx_rate) if fx_rate is not None else None,
+            "base_quote_amount": str(base_quote_amount) if base_quote_amount is not None else None,
         },
     )
     await emit_notification(
@@ -1651,9 +2135,171 @@ async def review_rfq(
             "linked_order_id": row["linked_order_id"],
             "reviewed_by": row["reviewed_by"],
             "reviewed_at": _format_timestamp(row["reviewed_at"]),
+            "base_currency_code": row["base_currency_code"],
+            "fx_rate_to_base": row["fx_rate_to_base"],
+            "base_quote_amount": row["base_quote_amount"],
         }
     )
     return RfqStaffOut(**public)
+
+
+@router.post("/rfqs/{rfq_id}/convert-to-order", status_code=201)
+async def convert_rfq_to_order(
+    rfq_id: str,
+    payload: RfqConvertIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, object]:
+    tenant = await _staff_tenant(db, tenant_slug)
+    rfq = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM rfq_requests
+                    WHERE id = :rfq_id AND tenant_id = :tid
+                    FOR UPDATE
+                    """
+                ),
+                {"rfq_id": _uuid(rfq_id, "RFQ ID"), "tid": tenant["id"]},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not rfq:
+        raise HTTPException(status_code=404, detail="RFQ not found")
+    if rfq["status"] != "quoted" or rfq["quote_amount"] is None or not rfq["quote_currency"]:
+        raise HTTPException(status_code=409, detail="RFQ must be quoted before conversion to order")
+    if rfq["linked_order_id"] is not None:
+        raise HTTPException(status_code=409, detail="RFQ has already been converted to an order")
+
+    part_id_str = payload.part_id.strip() if payload.part_id else None
+    if part_id_str:
+        part = (
+            await db.execute(
+                text("SELECT id, currency, unit_label FROM spare_parts WHERE id = :pid AND tenant_id = :tid"),
+                {"pid": _uuid(part_id_str, "part ID"), "tid": tenant["id"]},
+            )
+        ).mappings().first()
+    elif rfq["requested_sku"]:
+        part = (
+            await db.execute(
+                text("SELECT id, currency, unit_label FROM spare_parts WHERE tenant_id = :tid AND sku = :sku"),
+                {"tid": tenant["id"], "sku": str(rfq["requested_sku"]).strip().upper()},
+            )
+        ).mappings().first()
+    else:
+        part = None
+
+    if not part:
+        raise HTTPException(status_code=422, detail="Supply a matching part_id to convert RFQ to an order")
+
+    qty = Decimal(str(rfq["requested_qty"])).quantize(Decimal("0.001"))
+    quote_total = Decimal(str(rfq["quote_amount"])).quantize(Decimal("0.01"))
+    unit_price = (quote_total / qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    quote_curr = str(rfq["quote_currency"]).strip().upper()
+    base_curr = str(rfq["base_currency_code"] or await get_tenant_base_currency(db, tenant["id"]))
+    if rfq["fx_rate_to_base"]:
+        fx_rate = Decimal(str(rfq["fx_rate_to_base"]))
+        fx_at = rfq["fx_rate_captured_at"] or datetime.now(UTC)
+    else:
+        fx_rate, fx_at, _ = await resolve_spot_fx_rate(
+            db, tenant_id=tenant["id"], from_currency=quote_curr, to_currency=base_curr
+        )
+    base_total = convert_money(quote_total, fx_rate)
+
+    order_id = uuid.uuid4()
+    order_number = f"SP-RFQ-{uuid.uuid4().hex[:6].upper()}"
+    access_token = secrets.token_urlsafe(24)
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    await db.execute(
+        text(
+            """
+            INSERT INTO orders (
+                id, tenant_id, order_number, status, currency, currency_code,
+                base_currency_code, fx_rate_to_base, fx_rate_captured_at,
+                total_amount, base_total_amount, portal_client_id,
+                customer_name, customer_phone, notes, reserved_warehouse_id,
+                buyer_access_token_hash
+            )
+            VALUES (
+                :oid, :tid, :onum, 'submitted', :curr, :curr,
+                :bcurr, :fx, :fx_at,
+                :tot, :btot, :pcid,
+                :cname, :cphone, :notes, :wh, :th
+            )
+            """
+        ),
+        {
+            "oid": order_id,
+            "tid": tenant["id"],
+            "onum": order_number,
+            "curr": quote_curr,
+            "bcurr": base_curr,
+            "fx": fx_rate,
+            "fx_at": fx_at,
+            "tot": quote_total,
+            "btot": base_total,
+            "pcid": _uuid(payload.portal_client_id, "portal_client_id") if payload.portal_client_id else None,
+            "cname": rfq["customer_name"],
+            "cphone": rfq["customer_phone"],
+            "notes": payload.notes or rfq["quote_notes"] or rfq["notes"],
+            "wh": _uuid(payload.reserved_warehouse_id, "warehouse_id") if payload.reserved_warehouse_id else None,
+            "th": token_hash,
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO order_items (
+                id, order_id, part_id, quantity, unit_price, line_total,
+                unit_label, pack_multiplier, base_quantity, part_currency_code
+            )
+            VALUES (
+                :id, :oid, :pid, :qty, :up, :lt,
+                :ul, 1.000, :qty, :pcurr
+            )
+            """
+        ),
+        {
+            "id": uuid.uuid4(),
+            "oid": order_id,
+            "pid": part["id"],
+            "qty": qty,
+            "up": unit_price,
+            "lt": quote_total,
+            "ul": part["unit_label"] or "piece",
+            "pcurr": part["currency"],
+        },
+    )
+    await db.execute(
+        text(
+            "UPDATE rfq_requests SET linked_order_id = :oid, status = 'closed', updated_at = now() WHERE id = :rid"
+        ),
+        {"oid": order_id, "rid": rfq["id"]},
+    )
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],
+        entity_type="rfq",
+        entity_id=rfq_id,
+        action="rfq_converted_to_order",
+        actor=auth.role,
+        notes=order_number,
+        details={"order_id": str(order_id), "quote_total": str(quote_total), "currency": quote_curr},
+    )
+    await db.commit()
+    return {
+        "rfq_id": rfq_id,
+        "order_id": str(order_id),
+        "order_number": order_number,
+        "currency": quote_curr,
+        "total_amount": str(quote_total),
+        "base_total_amount": str(base_total),
+    }
 
 
 @router.get(

@@ -53,9 +53,9 @@ export function formatDateTimeDdMmYyyy(dateObj: Date = new Date()): string {
 }
 
 export function computeAvailableBucket(
-  bucket: Pick<WarehouseStockBucket, "onHand" | "reserved" | "staged">
+  bucket: Pick<WarehouseStockBucket, "onHand" | "reserved" | "staged" | "damaged">
 ): number {
-  return Math.max(0, bucket.onHand - bucket.reserved - bucket.staged);
+  return Math.max(0, bucket.onHand - bucket.reserved - bucket.staged - (bucket.damaged ?? 0));
 }
 
 export function tr(lang: Language, ar: string, en: string): string {
@@ -158,6 +158,12 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     paymentMethod: "cash",
   },
   {
+    code: "111112",
+    nameAr: "صندوق العهدة النقدية المستديمة",
+    nameEn: "Petty Cash Imprest Fund",
+    category: "asset",
+  },
+  {
     code: "111211",
     nameAr: "بنك الكريمي وإم فلوس (Kuraimi)",
     nameEn: "Kuraimi Bank & M-Floos",
@@ -199,6 +205,12 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     category: "asset",
   },
   {
+    code: "111312",
+    nameAr: "شيكات برسم التحصيل",
+    nameEn: "Cheques Under Collection",
+    category: "asset",
+  },
+  {
     code: "112100",
     nameAr: "حساب مراقبة ذمم العملاء (AR Control)",
     nameEn: "Accounts receivable control",
@@ -211,6 +223,18 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     nameEn: "Merchandise inventory control",
     category: "asset",
     isControlAccount: true,
+  },
+  {
+    code: "115111",
+    nameAr: "ضريبة القيمة المضافة على المدخلات",
+    nameEn: "Input VAT Recoverable",
+    category: "asset",
+  },
+  {
+    code: "115112",
+    nameAr: "رصيد ضريبة الاستقطاع لدى العملاء",
+    nameEn: "WHT Receivable / Tax Credits",
+    category: "asset",
   },
   {
     code: "211100",
@@ -240,6 +264,30 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     category: "liability",
   },
   {
+    code: "214114",
+    nameAr: "شيكات مؤجلة الدفع للموردين (PDC)",
+    nameEn: "Post-Dated Cheques Payable",
+    category: "liability",
+  },
+  {
+    code: "215111",
+    nameAr: "ضريبة القيمة المضافة على المبيعات",
+    nameEn: "Output VAT Payable",
+    category: "liability",
+  },
+  {
+    code: "215112",
+    nameAr: "ضريبة الاستقطاع في المنبع المستحقة",
+    nameEn: "Withholding Tax (WHT) Payable",
+    category: "liability",
+  },
+  {
+    code: "215113",
+    nameAr: "حساب تسوية إقرار ضريبة القيمة المضافة",
+    nameEn: "Net VAT Settlement Clearing",
+    category: "liability",
+  },
+  {
     code: "311111",
     nameAr: "رأس المال والأرصدة الافتتاحية",
     nameEn: "Owner capital & opening equity",
@@ -248,6 +296,12 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
   {
     code: "312111",
     nameAr: "الأرباح المبقاة",
+    nameEn: "Retained Earnings",
+    category: "equity",
+  },
+  {
+    code: "321100",
+    nameAr: "الأرباح المبقاة ونتائج السنوات السابقة",
     nameEn: "Retained Earnings",
     category: "equity",
   },
@@ -264,6 +318,12 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     category: "revenue",
   },
   {
+    code: "421114",
+    nameAr: "فوائد بنكية وإيرادات تسويات مصرفية",
+    nameEn: "Bank Interest & Reconciliation Income",
+    category: "revenue",
+  },
+  {
     code: "511111",
     nameAr: "تكلفة البضاعة المباعة (COGS)",
     nameEn: "Cost of goods sold",
@@ -273,6 +333,12 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     code: "611111",
     nameAr: "المصروفات التشغيلية وتسويات المخزون",
     nameEn: "Operating & stock variance expenses",
+    category: "expense",
+  },
+  {
+    code: "611115",
+    nameAr: "عمولات ومصاريف بنكية ومحافظ إلكترونية",
+    nameEn: "Bank & Wallet Charges & Commissions",
     category: "expense",
   },
 ];

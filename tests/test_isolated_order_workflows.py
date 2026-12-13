@@ -364,7 +364,7 @@ async def test_idempotent_checkout_outbox_delivery_and_reverse_projection(
             await conn.scalar(
                 text("SELECT count(*) FROM ledger_entries WHERE source_type='RMA_REFUND'")
             )
-            == 2
+            == 4
         )
         assert (
             await conn.scalar(

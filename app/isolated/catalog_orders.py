@@ -424,7 +424,11 @@ async def create_split_order(
             for store_id, lines in groups.items():
                 sub_id = uuid4()
                 amount = sum(
-                    (Decimal(x["unit_price"]) * int(x["qty"]) for x in lines), Decimal("0")
+                    (
+                        Decimal(x["unit_price"]) * int(x["qty"]) + Decimal(str(x.get("core_total", "0")))
+                        for x in lines
+                    ),
+                    Decimal("0"),
                 )
                 await db.execute(
                     text(

@@ -159,7 +159,7 @@ export const InboundProcurementView: React.FC = () => {
     const part = storeParts.find((p) => p.id === (poPartId || storeParts[0]?.id));
     if (!vendorId || !warehouseId || !part) return;
 
-    const fallbackCost = part.unitCost || Math.round(part.unitPrice * 0.7 * 100) / 100;
+    const fallbackCost = part.unitCost ?? 0;
     const parsedCost = Number(poUnitCost);
     const effectiveCost = Number.isFinite(parsedCost) && parsedCost > 0 ? parsedCost : fallbackCost;
 

@@ -1547,7 +1547,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       customer_city: newOrder.customerCity,
       notes: input.notes.trim(),
       reserved_warehouse_id: primaryWh?.id,
-      items: storeCart.map((item) => ({ part_id: item.partId, quantity: item.quantity })),
+      items: storeCart.map((item) => {
+        const part = state.parts.find((p) => p.id === item.partId);
+        return {
+          part_id: item.partId,
+          quantity: item.quantity,
+          unit_label: part?.unitLabelEn || undefined,
+        };
+      }),
     }, input.storeSlug).then((remote) => {
       if (!remote?.id) return;
       const localId = newOrder.id;
@@ -1562,7 +1569,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? { ...order, id: remoteId, orderNumber: remoteNumber, status: String(remote.status || order.status) as OrderStatus }
           : order),
       }));
-    }).catch(() => undefined);
+    }).catch((err) => {
+      showToast(
+        `تعذر تثبيت الطلب على الخادم: ${err instanceof Error ? err.message : "خطأ"}`,
+        `Order persistence failed: ${err instanceof Error ? err.message : "error"}`
+      );
+    });
 
     clearStoreCart(input.storeSlug);
     setCartDrawerOpen(false);
@@ -1604,7 +1616,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : [];
 
     const wh = state.warehouses.find((w) => w.id === input.warehouseId);
-    const estCost = input.unitCost || Math.round(input.unitPrice * 0.72 * 100) / 100;
+    const estCost = input.unitCost ?? 0;
     const wholesalePrice = Math.round(input.unitPrice * 0.9 * 100) / 100;
     const packFactor = Math.max(2, input.packSize || 4);
 
@@ -1959,7 +1971,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!bucket) continue;
 
         const partObj = prev.parts.find((p) => p.id === item.partId);
-        const unitCost = partObj?.unitCost || Math.round(item.unitPrice * 0.7 * 100) / 100;
+        const unitCost = partObj?.unitCost ?? 0;
+        const unitFactor = Math.max(1, item.unitFactor ?? 1);
+        const baseOrderQty = item.quantity * unitFactor;
+        const basePickedQty = (item.pickedQuantity ?? item.quantity) * unitFactor;
 
         let dHand = 0;
         let dRes = 0;
@@ -1967,21 +1982,21 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         let mvType: "reserve" | "stage" | "fulfill" | "release" = "reserve";
 
         if (order.status === "submitted" && nextStatus === "confirmed") {
-          dRes = item.quantity;
-          bucket.reserved += item.quantity;
+          dRes = baseOrderQty;
+          bucket.reserved += baseOrderQty;
           mvType = "reserve";
         } else if (order.status === "confirmed" && nextStatus === "staged") {
-          const moveQty = Math.min(bucket.reserved, item.quantity);
+          const moveQty = Math.min(bucket.reserved, baseOrderQty);
           dRes = -moveQty;
-          dStg = item.quantity;
+          dStg = baseOrderQty;
           bucket.reserved = Math.max(0, bucket.reserved - moveQty);
-          bucket.staged += item.quantity;
+          bucket.staged += baseOrderQty;
           mvType = "stage";
         } else if (
           (order.status === "staged" || order.status === "confirmed") &&
           nextStatus === "fulfilled"
         ) {
-          const effQty = item.pickedQuantity ?? item.quantity;
+          const effQty = basePickedQty;
           if (order.status === "staged") {
             const stgRel = Math.min(bucket.staged, effQty);
             dStg = -stgRel;
@@ -1997,11 +2012,11 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           mvType = "fulfill";
         } else if (nextStatus === "cancelled") {
           if (order.status === "confirmed") {
-            const resRel = Math.min(bucket.reserved, item.quantity);
+            const resRel = Math.min(bucket.reserved, baseOrderQty);
             dRes = -resRel;
             bucket.reserved = Math.max(0, bucket.reserved - resRel);
           } else if (order.status === "staged") {
-            const stgRel = Math.min(bucket.staged, item.pickedQuantity ?? item.quantity);
+            const stgRel = Math.min(bucket.staged, basePickedQty);
             dStg = -stgRel;
             bucket.staged = Math.max(0, bucket.staged - stgRel);
           }
@@ -2225,6 +2240,61 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const ts = nowFormatted();
     const treasuryGl = paymentMethodToGlAccount(proof.method);
 
+    if (!isDemoDataEnabled() && proof.scope === "buyer_order" && decision === "approved") {
+      void persistLiveAction(`/api/v1/payments/${encodeURIComponent(proofId)}/settle`, "POST", {
+        notes: reviewerNote.trim() || undefined,
+      }, proof.storeSlug)
+        .then(async () => {
+          const freshJournals = await requestLiveJson<Array<Record<string, unknown>>>(
+            "/api/v1/accounting/journals",
+            "GET",
+            undefined,
+            proof.storeSlug
+          );
+          const hydrated = freshJournals.map((row) =>
+            asJournalEntry(row, proof.storeSlug, proof.currency)
+          );
+          setState((prev) => ({
+            ...prev,
+            journals: [...hydrated, ...prev.journals.filter((j) => j.storeSlug !== proof.storeSlug)],
+            paymentProofs: prev.paymentProofs.map((p) =>
+              p.id === proofId
+                ? {
+                    ...p,
+                    status: "approved",
+                    reviewerNote: reviewerNote.trim() || "Verified",
+                  }
+                : p
+            ),
+            auditLogs: [
+              {
+                id: `aud-${Date.now()}`,
+                scope: "store",
+                storeSlug: proof.storeSlug,
+                actor: currentActorLabel(),
+                actionAr: `اعتماد إشعار السداد ${proof.referenceCode}`,
+                actionEn: `Approved payment proof ${proof.referenceCode}`,
+                target: proof.referenceCode,
+                notes: reviewerNote.trim() || proof.transferReference,
+                timestamp: ts,
+              },
+              ...prev.auditLogs,
+            ],
+          }));
+          showToast(
+            `تم اعتماد إشعار السداد ${proof.referenceCode} وترحيل الأثر المالي`,
+            `Approved ${proof.referenceCode} and posted accounting entry`
+          );
+        })
+        .catch((err) => {
+          showToast(
+            "تعذر تسوية الدفعة محاسبياً",
+            `Payment settlement failed: ${err instanceof Error ? err.message : "error"}`
+          );
+        });
+      return;
+    }
+
     setState((prev) => {
       const nextStores = prev.stores.map((st) => {
         if (
@@ -2243,7 +2313,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       const nextJournals = [...prev.journals];
-      if (decision === "approved" && proof.scope === "buyer_order") {
+      if (isDemoDataEnabled() && decision === "approved" && proof.scope === "buyer_order") {
         nextJournals.unshift({
           id: `jrn-${Date.now()}`,
           entryNumber: `JRN-2026-${Math.floor(110 + Math.random() * 880)}`,
@@ -2327,7 +2397,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (proof.scope === "store_subscription") {
       void persistLiveAction(`/api/v1/saas/payments/${encodeURIComponent(proofId)}/review`, "POST", {
         status: decision, notes: reviewerNote.trim() || undefined,
-      }, proof.storeSlug).catch(() => undefined);
+      }, proof.storeSlug).catch((err) => {
+        showToast("فشل ترحيل مراجعة الدفع", `Payment review failed: ${err instanceof Error ? err.message : "error"}`);
+      });
     }
 
     showToast(
@@ -2346,11 +2418,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const addVendor = (input: AddVendorInput) => {
     if (!canCurrentRole("manage_procurement")) return;
     const ts = nowFormatted();
+    const tempVendorId = `vnd-${Date.now()}`;
     setState((prev) => ({
       ...prev,
       vendors: [
         {
-          id: `vnd-${Date.now()}`,
+          id: tempVendorId,
           code: input.code.trim().toUpperCase(),
           storeSlug: input.storeSlug,
           nameAr: input.nameAr.trim(),
@@ -2380,6 +2453,27 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...prev.auditLogs,
       ],
     }));
+    void persistLiveAction("/api/v1/procurement/vendors", "POST", {
+      code: input.code.trim().toUpperCase(),
+      name_ar: input.nameAr.trim(),
+      name_en: input.nameEn.trim() || input.nameAr.trim(),
+      city_ar: input.cityAr.trim() || "صنعاء",
+      city_en: input.cityEn.trim() || "Sana'a",
+      phone: input.phone.trim() || undefined,
+      currency: input.currency,
+      payment_terms_ar: input.paymentTermsAr.trim() || undefined,
+      payment_terms_en: input.paymentTermsEn.trim() || undefined,
+      specialty_vertical: input.specialtyVertical,
+    }, input.storeSlug).then((remote) => {
+      if (!remote?.id) return;
+      const remoteId = String(remote.id);
+      setState((prev) => ({
+        ...prev,
+        vendors: prev.vendors.map((v) => (v.id === tempVendorId ? { ...v, id: remoteId } : v)),
+      }));
+    }).catch((err) => {
+      showToast("تعذر حفظ المورد في قاعدة البيانات", `Vendor save failed: ${err instanceof Error ? err.message : "error"}`);
+    });
     showToast("تم تسجيل المورد في دليل مشتريات المتجر", "Vendor added to supplier directory");
   };
 
@@ -2397,11 +2491,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cost = Math.max(0.5, input.unitCost);
     const totalAmount = Math.round(qty * cost * 100) / 100;
 
+    const tempPoId = `po-${Date.now()}`;
     setState((prev) => ({
       ...prev,
       purchaseOrders: [
         {
-          id: `po-${Date.now()}`,
+          id: tempPoId,
           poNumber,
           storeSlug: input.storeSlug,
           vendorId: vendor.id,
@@ -2442,6 +2537,26 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...prev.auditLogs,
       ],
     }));
+    void persistLiveAction("/api/v1/procurement/purchase-orders", "POST", {
+      vendor_id: vendor.id,
+      warehouse_id: input.warehouseId,
+      currency: vendor.currency,
+      expected_date: (input.expectedDate || ts.slice(0, 10)).slice(0, 10),
+      notes: input.notes.trim() || undefined,
+      lines: [{ part_id: part.id, unit_label: part.unitLabelEn || undefined, ordered_qty: qty, unit_cost: cost }],
+    }, input.storeSlug).then((remote) => {
+      if (!remote?.id) return;
+      const remoteId = String(remote.id);
+      const remoteNo = String(remote.po_number || poNumber);
+      setState((prev) => ({
+        ...prev,
+        purchaseOrders: prev.purchaseOrders.map((p) =>
+          p.id === tempPoId ? { ...p, id: remoteId, poNumber: remoteNo } : p
+        ),
+      }));
+    }).catch((err) => {
+      showToast("تعذر إنشاء أمر الشراء على الخادم", `PO save failed: ${err instanceof Error ? err.message : "error"}`);
+    });
     showToast(`تم إنشاء أمر الشراء ${poNumber} (مسودة)`, `Created Purchase Order ${poNumber}`);
   };
 
@@ -2450,6 +2565,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const po = state.purchaseOrders.find((p) => p.id === poId);
     if (!po) return;
     const ts = nowFormatted();
+    const backendStatus = nextStatus;
+    if (["po_draft", "po_sent", "grn_receiving", "grn_posted", "cancelled"].includes(backendStatus)) {
+      void persistLiveAction(`/api/v1/procurement/purchase-orders/${encodeURIComponent(poId)}/status`, "PATCH", {
+        status: backendStatus,
+      }, po.storeSlug).catch(() => undefined);
+    }
 
     setState((prev) => ({
       ...prev,
@@ -2507,6 +2628,23 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const billNumber = `BILL-${prefix}-${Math.floor(610 + Math.random() * 380)}`;
     const acceptedValue = Math.round(accepted * firstLine.unitCost * 100) / 100;
     const hasVariance = rejected > 0 || received !== firstLine.orderedQty;
+
+    void persistLiveAction("/api/v1/procurement/grns", "POST", {
+      po_id: po.id,
+      vendor_id: po.vendorId,
+      warehouse_id: po.warehouseId,
+      variance_note: input.varianceNote.trim() || undefined,
+      lines: [
+        {
+          part_id: firstLine.partId,
+          received_qty: received,
+          rejected_qc_qty: rejected,
+          unit_cost: firstLine.unitCost,
+        },
+      ],
+    }, po.storeSlug).catch((err) => {
+      showToast("تعذر ترحيل سند الاستلام على الخادم", `GRN post failed: ${err instanceof Error ? err.message : "error"}`);
+    });
 
     setState((prev) => {
       const nextBuckets = prev.stockBuckets.map((b) => ({ ...b }));
@@ -2673,6 +2811,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const outstanding = Math.max(0, bill.totalAmount - bill.paidAmount);
     const ts = nowFormatted();
     const partnerName = vendor ? vendor.nameAr : "مورد معتمد";
+    void persistLiveAction("/api/v1/procurement/bills/" + encodeURIComponent(billId) + "/payments", "POST", {
+      amount: outstanding,
+      payment_method: method,
+      reference: note.trim() || `PAY-${bill.billNumber}`,
+    }, bill.storeSlug).catch((err) => {
+      showToast("تعذر ترحيل سداد فاتورة المورد", `Vendor payment failed: ${err instanceof Error ? err.message : "error"}`);
+    });
 
     setState((prev) => ({
       ...prev,
@@ -2771,6 +2916,17 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     const newTotal = updatedItems.reduce((s, it) => s + it.lineTotal, 0);
+    void persistLiveAction(`/api/v1/orders/${encodeURIComponent(order.id)}/stage-pick`, "POST", {
+      warehouse_id: order.warehouseId || undefined,
+      pack_box_count: input.packBoxCount,
+      short_pick_note: input.shortPickNote?.trim() || undefined,
+      lines: updatedItems.map((it) => ({
+        part_id: it.partId,
+        picked_qty: (it.pickedQuantity ?? it.quantity) * (it.unitFactor ?? 1),
+      })),
+    }, order.storeSlug).catch((err) => {
+      showToast("تعذر تحديث التحضير على الخادم", `Stage-pick sync failed: ${err instanceof Error ? err.message : "error"}`);
+    });
 
     setState((prev) => {
       const nextBuckets = prev.stockBuckets.map((b) => ({ ...b }));
@@ -2935,9 +3091,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             Math.round((sourcePart.unitPrice / ratio) * 1.08 * 100) / 100
           ),
           unitCost: Math.max(
-            0.5,
-            Math.round(((sourcePart.unitCost || sourcePart.unitPrice * 0.7) / ratio) * 100) /
-              100
+            0,
+            Math.round(((sourcePart.unitCost ?? 0) / ratio) * 100) / 100
           ),
         };
         nextParts.unshift(targetPart);
@@ -3163,6 +3318,20 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const isPartialReturn = input.nextStatus === "partial_return";
     const returnQty = isPartialReturn ? Math.max(1, input.returnedUnits || 1) : 0;
 
+    for (const ordId of trip.orderIds) {
+      const ord = state.orders.find((o) => o.id === ordId);
+      if (!ord) continue;
+      void persistLiveAction(`/api/v1/orders/${encodeURIComponent(ord.id)}/pod`, "POST", {
+        pod_status: isPartialReturn ? "partial_return" : "delivered",
+        receiver_name: input.podReceiverName?.trim() || ord.customerName || "Receiver",
+        note: input.podNote?.trim() || undefined,
+        warehouse_id: trip.warehouseId || ord.warehouseId || undefined,
+        returned_items: isPartialReturn && ord.items[0]
+          ? [{ part_id: ord.items[0].partId, returned_qty: returnQty, restock_sellable: true }]
+          : [],
+      }, ord.storeSlug).catch(() => undefined);
+    }
+
     setState((prev) => {
       const nextBuckets = prev.stockBuckets.map((b) => ({ ...b }));
       const nextMovements = [...prev.stockMovements];
@@ -3175,7 +3344,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         let remainingReturnToApply = returnQty;
 
         const nextItems = ord.items.map((item) => {
-          const stagedQty = item.pickedQuantity ?? item.quantity;
+          const unitFactor = Math.max(1, item.unitFactor ?? 1);
+          const stagedQty = (item.pickedQuantity ?? item.quantity) * unitFactor;
           const retForThisLine = Math.min(stagedQty, remainingReturnToApply);
           remainingReturnToApply = Math.max(0, remainingReturnToApply - retForThisLine);
           const deliveredQty = Math.max(0, stagedQty - retForThisLine);
@@ -3188,7 +3358,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           const partObj = prev.parts.find((p) => p.id === item.partId);
-          const unitCost = partObj?.unitCost || Math.round(item.unitPrice * 0.7 * 100) / 100;
+          const unitCost = partObj?.unitCost ?? 0;
 
           if (bucket) {
             const stgRelease = Math.min(bucket.staged, stagedQty);
@@ -3353,6 +3523,66 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const fromGl = paymentMethodToGlAccount(input.fromMethod);
     const toGl = paymentMethodToGlAccount(input.toMethod);
     const ts = nowFormatted();
+    const postedSourceBalance = state.journals
+      .filter((j) => j.storeSlug === input.storeSlug && j.status === "posted")
+      .flatMap((j) => j.lines)
+      .filter((ln) => ln.accountCode === fromGl.code)
+      .reduce((acc, ln) => acc + (Number(ln.debit) || 0) - (Number(ln.credit) || 0), 0);
+
+    if (!isDemoDataEnabled()) {
+      if (postedSourceBalance + 1e-6 < input.amount) {
+        showToast(
+          "الرصيد المتاح في الحساب المصدر غير كافٍ لتنفيذ التحويل",
+          "Insufficient balance in source cash/wallet account"
+        );
+        return;
+      }
+      void requestLiveJson<Record<string, unknown>>(
+        "/api/v1/accounting/treasury-transfers",
+        "POST",
+        {
+          from_account_code: fromGl.code,
+          to_account_code: toGl.code,
+          amount: input.amount,
+          currency,
+          entry_date: new Date().toISOString().slice(0, 10),
+          description: input.reference.trim() || `Treasury transfer: ${fromGl.code} -> ${toGl.code}`,
+        },
+        input.storeSlug
+      )
+        .then((row) => {
+          const entry = asJournalEntry(row, input.storeSlug, currency);
+          setState((prev) => ({
+            ...prev,
+            journals: [entry, ...prev.journals.filter((j) => j.id !== entry.id)],
+            auditLogs: [
+              {
+                id: `aud-${Date.now()}`,
+                scope: "store",
+                storeSlug: input.storeSlug,
+                actor: currentActorLabel(),
+                actionAr: `تحويل خزينة داخلي بمبلغ ${formatMoney(input.amount, currency)}`,
+                actionEn: `Treasury transfer of ${formatMoney(input.amount, currency)}`,
+                target: `${fromGl.code} -> ${toGl.code}`,
+                notes: input.reference || "Treasury liquidity transfer",
+                timestamp: ts,
+              },
+              ...prev.auditLogs,
+            ],
+          }));
+          showToast(
+            `تم ترحيل تحويل الخزينة (${formatMoney(input.amount, currency)}) بنجاح`,
+            `Posted treasury transfer (${formatMoney(input.amount, currency)})`
+          );
+        })
+        .catch((err) => {
+          showToast(
+            "تعذر تنفيذ التحويل من الخادم",
+            `Treasury transfer rejected: ${err instanceof Error ? err.message : "error"}`
+          );
+        });
+      return;
+    }
 
     setState((prev) => ({
       ...prev,
@@ -3512,7 +3742,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         bucket.updatedAt = ts;
 
         const nextJournals = [...prev.journals];
-        const unitCost = part.unitCost || Math.round(part.unitPrice * 0.7 * 100) / 100;
+        const unitCost = part.unitCost ?? 0;
         const absVal = Math.round(Math.abs(input.quantity) * unitCost * 100) / 100;
         if (input.quantity < 0 && absVal > 0) {
           nextJournals.unshift({
@@ -3758,7 +3988,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
 
           if (item.payload.deltaOnHand < 0) {
-            const unitCost = part.unitCost || Math.round(part.unitPrice * 0.7 * 100) / 100;
+            const unitCost = part.unitCost ?? 0;
             const lossVal =
               Math.round(Math.abs(item.payload.deltaOnHand) * unitCost * 100) / 100;
             if (lossVal > 0) {
@@ -3877,6 +4107,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       primary_color: patch.primaryColor || updatedStore.primaryColor,
       secondary_color: patch.secondaryColor || updatedStore.secondaryColor,
     }, storeSlug).catch(() => undefined);
+    if ("fiscalLockDate" in patch) {
+      void persistLiveAction(
+        "/api/v1/accounting/settings",
+        "PUT",
+        { period_lock_date: patch.fiscalLockDate || null },
+        storeSlug
+      ).catch((err) => {
+        showToast(
+          "تعذر حفظ تاريخ الإقفال المحاسبي",
+          `Failed to save fiscal lock date: ${err instanceof Error ? err.message : "error"}`
+        );
+      });
+    }
     showToast("تم حفظ هوية وإعدادات المتجر", "Store branding & settings saved");
   };
 
@@ -4736,7 +4979,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const partId = `pt-blk-${Date.now()}-${idx}`;
       const retail = Math.max(1, Number(row.unitPrice) || 100);
       const wholesale = Math.max(1, Number(row.wholesalePrice) || Math.round(retail * 0.9));
-      const cost = Math.max(0.5, Number(row.unitCost) || Math.round(retail * 0.72 * 100) / 100);
+      const cost = Math.max(0, Number(row.unitCost) || 0);
       const packFactor = Math.max(2, Number(row.packSize) || 4);
       const qty = Math.max(0, Math.round(Number(row.initialOnHand) || 0));
       const oem = (row.oemNumber || cleanSku).trim().toUpperCase();
@@ -4993,7 +5236,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currency: store.defaultCurrency,
         unitPrice: retailPrice,
         wholesalePrice,
-        unitCost: Math.round(retailPrice * 0.72 * 100) / 100,
+        unitCost: 0,
         minReorderQty: 6,
         maxStockQty: 60,
         portalPublishStatus: "published",
@@ -5075,6 +5318,24 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const grnNumber = `GRN-${prefix}-${Math.floor(520 + Math.random() * 470)}`;
     const billNumber = `BILL-${prefix}-${Math.floor(620 + Math.random() * 370)}`;
     const partnerName = vendor?.nameAr || "توريد مباشر للمستودع";
+
+    void persistLiveAction("/api/v1/procurement/grns", "POST", {
+      vendor_id: vendor?.id,
+      warehouse_id: wh.id,
+      supplier_invoice_number: input.invoiceRef.trim() || undefined,
+      variance_note: input.notes?.trim() || undefined,
+      lines: [
+        {
+          part_id: part.id,
+          unit_label: input.unitCode || undefined,
+          received_qty: input.quantity,
+          rejected_qc_qty: 0,
+          unit_cost: Math.max(0.01, input.unitCost),
+        },
+      ],
+    }, input.storeSlug).catch((err) => {
+      showToast("تعذر ترحيل سند الاستلام الوارد على الخادم", `Direct GRN failed: ${err instanceof Error ? err.message : "error"}`);
+    });
 
     setState((prev) => {
       const nextBuckets = prev.stockBuckets.map((b) => ({ ...b }));
@@ -5343,6 +5604,29 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isPostable: true,
       linkedPartnerId: clientId,
     };
+
+    void persistLiveAction("/api/v1/portal-clients", "POST", {
+      workshop_name: newClient.nameAr,
+      contact_name: newClient.contactPerson,
+      phone: newClient.phone,
+      email: newClient.email,
+      password: newClient.pinCode,
+      credit_status: newClient.status === "active" ? "APPROVED" : "PENDING",
+      credit_limit: newClient.creditLimit,
+      currency: newClient.currency,
+      opening_balance: newClient.openingBalance,
+    }, input.storeSlug).then((remote) => {
+      if (!remote?.id) return;
+      const remoteId = String(remote.id);
+      const remoteCode = String(remote.client_code || newClient.code);
+      const remoteAcc = String(remote.coa_account_code || coaSubAccountCode);
+      setState((prev) => ({
+        ...prev,
+        workshopClients: prev.workshopClients.map((c) =>
+          c.id === clientId ? { ...c, id: remoteId, code: remoteCode, coaSubAccountCode: remoteAcc } : c
+        ),
+      }));
+    }).catch(() => undefined);
 
     setState((prev) => ({
       ...prev,

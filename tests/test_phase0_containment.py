@@ -328,6 +328,12 @@ async def test_public_verify_gl_posted_reflects_real_balanced_unreversed_journal
             assert verify_reversed.json()["gl_posted"] is False
         finally:
             async with SessionLocal() as db:
+                tid = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s"), {"s": slug})
+                if tid is not None:
+                    await db.execute(
+                        text("SELECT set_config('spmp.tenant_teardown', CAST(:tid AS TEXT), true)"),
+                        {"tid": str(tid)},
+                    )
                 await db.execute(
                     text(
                         "DELETE FROM orders WHERE tenant_id IN (SELECT id FROM tenants WHERE slug = :s)"
@@ -413,6 +419,12 @@ async def test_backups_reset_blocked_when_posted_gl_entries_exist() -> None:
                 assert count == 1
         finally:
             async with SessionLocal() as db:
+                tid = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s"), {"s": slug})
+                if tid is not None:
+                    await db.execute(
+                        text("SELECT set_config('spmp.tenant_teardown', CAST(:tid AS TEXT), true)"),
+                        {"tid": str(tid)},
+                    )
                 await db.execute(
                     text("DELETE FROM store_memberships WHERE store_id IN (SELECT store_id FROM stores WHERE slug = :s)"),
                     {"s": slug},

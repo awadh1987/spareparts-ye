@@ -7,8 +7,11 @@ import os
 import re
 import secrets
 import time
+import uuid
 from collections import defaultdict, deque
-from typing import Annotated, Any
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
@@ -16,11 +19,21 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.accounting import provision_subledger_account
-from app.main import get_db
+from app.accounting import (
+    PostingEngine,
+    convert_money,
+    get_account_posted_base_balance,
+    get_tenant_base_currency,
+    provision_subledger_account,
+    resolve_spot_fx_rate,
+)
+from app.governance_audit import write_governance_audit
+from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id, validate_currency
+from app.media import validate_tenant_slug
 from app.routers.identity_and_profiles import hash_password, verify_password
 
 router = APIRouter(prefix="/api/v1/stores/{slug}/portal", tags=["workshop-portal"])
+staff_router = APIRouter(prefix="/api/v1", tags=["portal-clients-staff"])
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,}$")
@@ -81,10 +94,84 @@ async def _require_store(db: AsyncSession, slug: str) -> str:
     return clean
 
 
-def _safe_client(row: Any) -> dict[str, Any]:
+async def compute_portal_client_credit_summary(
+    db: AsyncSession,
+    *,
+    tenant_id: object,
+    client_row: Any,
+) -> dict[str, str]:
+    credit_ok = str(client_row["credit_status"]).upper() == "APPROVED" and str(client_row["status"]).upper() == "ACTIVE"
+    limit_doc = Decimal(str(client_row["credit_limit"] or 0)).quantize(Decimal("0.01"))
+    base_curr = await get_tenant_base_currency(db, tenant_id)
+    client_curr = str(client_row["currency"] or base_curr).strip().upper()
+    fx_to_base, _, _ = await resolve_spot_fx_rate(
+        db, tenant_id=tenant_id, from_currency=client_curr, to_currency=base_curr
+    )
+    limit_base = convert_money(limit_doc, fx_to_base)
+
+    ar_posted_base = Decimal("0.00")
+    if client_row["coa_account_code"]:
+        acc_id = await db.scalar(
+            text("SELECT id FROM accounting_accounts WHERE tenant_id = :tid AND code = :code"),
+            {"tid": tenant_id, "code": str(client_row["coa_account_code"])},
+        )
+        if acc_id:
+            ar_posted_base = await get_account_posted_base_balance(
+                db, tenant_id=tenant_id, account_id=acc_id
+            )
+    uninvoiced_base = Decimal(
+        str(
+            await db.scalar(
+                text(
+                    """
+                    SELECT COALESCE(SUM(
+                        CASE WHEN o.base_total_amount > 0 THEN o.base_total_amount
+                             ELSE ROUND(o.total_amount * COALESCE(o.fx_rate_to_base, 1), 2)
+                        END
+                    ), 0)
+                    FROM orders o
+                    WHERE o.tenant_id = :tid
+                      AND o.portal_client_id = :cid
+                      AND o.invoiced_at IS NULL
+                      AND o.status::text IN ('draft', 'submitted', 'confirmed')
+                    """
+                ),
+                {"tid": tenant_id, "cid": client_row["id"]},
+            )
+            or 0
+        )
+    ).quantize(Decimal("0.01"))
+
+    exposure_base = max(Decimal("0.00"), (ar_posted_base + uninvoiced_base).quantize(Decimal("0.01")))
+    available_base = max(Decimal("0.00"), limit_base - exposure_base) if credit_ok else Decimal("0.00")
+    if client_curr == base_curr:
+        used_doc = exposure_base
+        available_doc = available_base
+    else:
+        inv_fx, _, _ = await resolve_spot_fx_rate(
+            db, tenant_id=tenant_id, from_currency=base_curr, to_currency=client_curr
+        )
+        used_doc = convert_money(exposure_base, inv_fx)
+        available_doc = max(Decimal("0.00"), limit_doc - used_doc) if credit_ok else Decimal("0.00")
+
+    return {
+        "available_credit": f"{available_doc:.2f}",
+        "used_credit": f"{used_doc:.2f}",
+        "open_ar_base": f"{ar_posted_base:.2f}",
+        "uninvoiced_orders_base": f"{uninvoiced_base:.2f}",
+    }
+
+
+def _safe_client(row: Any, credit_summary: dict[str, str] | None = None) -> dict[str, Any]:
     """Portal-safe projection: no password hash, no internal cost/margin fields."""
     credit_ok = row["credit_status"] == "APPROVED"
     limit = row["credit_limit"]
+    summary = credit_summary or {
+        "available_credit": str(limit if credit_ok else 0),
+        "used_credit": "0.00",
+        "open_ar_base": "0.00",
+        "uninvoiced_orders_base": "0.00",
+    }
     return {
         "id": str(row["id"]),
         "store_slug": row["store_slug"],
@@ -96,16 +183,23 @@ def _safe_client(row: Any) -> dict[str, Any]:
         "status": row["status"],
         "credit_status": row["credit_status"],
         "credit_limit": str(limit),
-        "available_credit": str(limit if credit_ok else 0),
+        "available_credit": summary["available_credit"],
+        "used_credit": summary["used_credit"],
+        "open_ar_base": summary["open_ar_base"],
+        "uninvoiced_orders_base": summary["uninvoiced_orders_base"],
         "currency": row["currency"],
         "coa_account_code": row["coa_account_code"],
+        "tax_exempt": bool(row.get("tax_exempt", False)),
+        "tax_exemption_reason": row.get("tax_exemption_reason"),
+        "tax_number": row.get("tax_number"),
         "created_at": row["created_at"].isoformat(),
     }
 
 
 _CLIENT_COLS = (
     "id, store_slug, client_code, workshop_name, contact_name, phone, email, status, credit_status, "
-    "credit_limit, currency, coa_account_code, created_at"
+    "credit_limit, currency, coa_account_code, COALESCE(tax_exempt, FALSE) AS tax_exempt, "
+    "tax_exemption_reason, tax_number, created_at"
 )
 
 
@@ -235,8 +329,9 @@ async def portal_register(
         )
     ).mappings().one()
     session = await _issue_session(db, row["id"], store, request)
+    summary = await compute_portal_client_credit_summary(db, tenant_id=tenant_id, client_row=row)
     await db.commit()
-    return {"ok": True, "client": _safe_client(row), "session": session, **session}
+    return {"ok": True, "client": _safe_client(row, summary), "session": session, **session}
 
 
 async def _login(slug: str, payload: LoginIn, request: Request, db: AsyncSession) -> dict[str, Any]:
@@ -259,9 +354,11 @@ async def _login(slug: str, payload: LoginIn, request: Request, db: AsyncSession
     if not row or not ok or row["status"] != "ACTIVE":
         _record_fail(keys)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid workshop credentials")
+    tenant_id = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s"), {"s": store})
+    summary = await compute_portal_client_credit_summary(db, tenant_id=tenant_id, client_row=row)
     session = await _issue_session(db, row["id"], store, request)
     await db.commit()
-    return {"ok": True, "client": _safe_client(row), "session": session, **session}
+    return {"ok": True, "client": _safe_client(row, summary), "session": session, **session}
 
 
 @router.post("/login")
@@ -310,8 +407,10 @@ async def portal_me(
     db: Annotated[AsyncSession, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
-    row, _ = await _portal_session(slug, db, authorization)
-    return {"client": _safe_client(row)}
+    row, store = await _portal_session(slug, db, authorization)
+    tenant_id = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s"), {"s": store})
+    summary = await compute_portal_client_credit_summary(db, tenant_id=tenant_id, client_row=row)
+    return {"client": _safe_client(row, summary)}
 
 
 @router.post("/logout")
@@ -340,3 +439,313 @@ async def portal_demo_clients(slug: str, db: Annotated[AsyncSession, Depends(get
             {"workshop_name": "Demo Workshop (retail)", "login_hint": "Register a new workshop account to try the portal"},
         ],
     }
+
+
+class PortalOrderLineIn(BaseModel):
+    part_id: str
+    quantity: Decimal = Field(gt=Decimal("0"), allow_inf_nan=False)
+    unit_label: str | None = Field(default=None, max_length=32)
+
+
+class PortalOrderIn(BaseModel):
+    currency: str | None = Field(default=None, max_length=16)
+    notes: str | None = Field(default=None, max_length=2000)
+    reserved_warehouse_id: str | None = Field(default=None, max_length=64)
+    items: list[PortalOrderLineIn] = Field(min_length=1)
+
+
+@router.post("/orders", status_code=status.HTTP_201_CREATED)
+async def portal_create_order(
+    slug: str,
+    payload: PortalOrderIn,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    from app.routers.orders_and_threads import CreateOrderIn, OrderLineIn, create_order
+
+    client_row, store = await _portal_session(slug, db, authorization)
+    order_out = await create_order(
+        CreateOrderIn(
+            currency=payload.currency or str(client_row["currency"] or "YER"),
+            customer_name=str(client_row["workshop_name"]),
+            customer_phone=client_row["phone"],
+            notes=payload.notes,
+            reserved_warehouse_id=payload.reserved_warehouse_id,
+            portal_client_id=str(client_row["id"]),
+            items=[
+                OrderLineIn(part_id=ln.part_id, quantity=ln.quantity, unit_label=ln.unit_label)
+                for ln in payload.items
+            ],
+        ),
+        tenant_slug=store,
+        db=db,
+    )
+    return order_out.model_dump()
+
+
+class StaffClientCreateIn(BaseModel):
+    workshop_name: str = Field(min_length=2, max_length=160)
+    contact_name: str | None = Field(default=None, max_length=160)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=160)
+    password: str | None = Field(default=None, min_length=6, max_length=128)
+    credit_status: Literal["PENDING", "APPROVED", "SUSPENDED", "REJECTED"] = "APPROVED"
+    credit_limit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"), allow_inf_nan=False)
+    currency: str | None = Field(default=None, max_length=8)
+    opening_balance: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"), allow_inf_nan=False)
+    tax_exempt: bool = False
+    tax_exemption_reason: str | None = Field(default=None, max_length=240)
+    tax_number: str | None = Field(default=None, max_length=64)
+
+
+class StaffClientPatchIn(BaseModel):
+    status: Literal["ACTIVE", "INACTIVE", "SUSPENDED"] | None = None
+    credit_status: Literal["PENDING", "APPROVED", "SUSPENDED", "REJECTED"] | None = None
+    credit_limit: Decimal | None = Field(default=None, ge=Decimal("0.00"), allow_inf_nan=False)
+    currency: str | None = Field(default=None, max_length=8)
+    tax_exempt: bool | None = None
+    tax_exemption_reason: str | None = Field(default=None, max_length=240)
+    tax_number: str | None = Field(default=None, max_length=64)
+
+
+@staff_router.get("/portal-clients", dependencies=[Depends(require_staff_token)])
+async def staff_list_portal_clients(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    store = validate_tenant_slug(tenant_slug)
+    tenant_id = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s AND is_active = TRUE"), {"s": store})
+    if not tenant_id:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    rows = (
+        (
+            await db.execute(
+                text(f"SELECT {_CLIENT_COLS} FROM portal_clients WHERE store_slug = :s ORDER BY created_at DESC LIMIT 300"),
+                {"s": store},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    out = []
+    for r in rows:
+        summary = await compute_portal_client_credit_summary(db, tenant_id=tenant_id, client_row=r)
+        out.append(_safe_client(r, summary))
+    return out
+
+
+@staff_router.post(
+    "/portal-clients",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_staff_token)],
+)
+async def staff_create_portal_client(
+    payload: StaffClientCreateIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    store = validate_tenant_slug(tenant_slug)
+    tenant = (
+        (
+            await db.execute(
+                text("SELECT id, default_currency FROM tenants WHERE slug = :s AND is_active = TRUE"),
+                {"s": store},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    curr = validate_currency(payload.currency, fallback=str(tenant["default_currency"] or "YER"))
+    email = (payload.email or "").strip().lower() or None
+    if email and not EMAIL_RE.match(email):
+        raise HTTPException(status_code=422, detail="Invalid email address")
+    phone = norm_phone(payload.phone) if (payload.phone or "").strip() else None
+    if not email and not phone:
+        raise HTTPException(status_code=422, detail="Phone or email is required")
+    pwd_hash = hash_password(payload.password or secrets.token_urlsafe(12))
+
+    seq = (
+        await db.execute(text("SELECT COUNT(*) FROM portal_clients WHERE store_slug = :s"), {"s": store})
+    ).scalar_one() + 1
+    row = (
+        (
+            await db.execute(
+                text(
+                    f"""
+                    INSERT INTO portal_clients(
+                        store_slug, client_code, workshop_name, contact_name,
+                        phone, email, password_hash, status, credit_status, credit_limit, currency,
+                        tax_exempt, tax_exemption_reason, tax_number
+                    )
+                    VALUES (:s, :code, :wn, :cn, :ph, :em, :pw, 'ACTIVE', :cs, :cl, :cur, :tex, :ter, :tno)
+                    RETURNING {_CLIENT_COLS}
+                    """
+                ),
+                {
+                    "s": store,
+                    "code": f"CUS-{seq:05d}",
+                    "wn": payload.workshop_name.strip(),
+                    "cn": (payload.contact_name or "").strip() or None,
+                    "ph": phone,
+                    "em": email,
+                    "pw": pwd_hash,
+                    "cs": payload.credit_status,
+                    "cl": payload.credit_limit.quantize(Decimal("0.01")),
+                    "cur": curr,
+                    "tex": payload.tax_exempt,
+                    "ter": (payload.tax_exemption_reason or "").strip() or None,
+                    "tno": (payload.tax_number or "").strip() or None,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    sub = await provision_subledger_account(
+        db,
+        tenant_id=tenant["id"],
+        subledger_type="customer",
+        partner_ref=str(row["id"]),
+        name_en=f"Customer AR: {payload.workshop_name.strip()}",
+        name_ar=f"ذمة العميل: {payload.workshop_name.strip()}",
+    )
+    row = (
+        (
+            await db.execute(
+                text(f"UPDATE portal_clients SET coa_account_code = :code WHERE id = :cid RETURNING {_CLIENT_COLS}"),
+                {"code": str(sub["code"]), "cid": row["id"]},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    opening_bal = payload.opening_balance.quantize(Decimal("0.01"))
+    if opening_bal > Decimal("0.00"):
+        await PostingEngine.create_journal(
+            db,
+            tenant_id=tenant["id"],
+            actor=auth.actor_id,
+            entry_date=datetime.now(UTC).date(),
+            currency=curr,
+            description=f"Opening AR balance for {payload.workshop_name.strip()} ({row['client_code']})",
+            lines=(
+                {
+                    "account_id": str(sub["id"]),
+                    "debit": opening_bal,
+                    "credit": Decimal("0.00"),
+                    "description": f"Opening AR {row['client_code']}",
+                },
+                {
+                    "account_code": "311111",
+                    "debit": Decimal("0.00"),
+                    "credit": opening_bal,
+                    "description": f"Opening equity offset {row['client_code']}",
+                },
+            ),
+            status_target="posted",
+            allow_control_accounts=True,
+            source_type="customer_opening_balance",
+            source_id=str(row["id"]),
+            counterparty_type="client",
+            counterparty_ref=str(row["client_code"]),
+            idempotency_key=f"customer_open:{row['id']}",
+        )
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],
+        entity_type="portal_client",
+        entity_id=str(row["id"]),
+        action="portal_client_created",
+        actor=auth.role,
+        notes=str(row["client_code"]),
+        details={"credit_limit": str(payload.credit_limit), "opening_balance": str(opening_bal)},
+    )
+    summary = await compute_portal_client_credit_summary(db, tenant_id=tenant["id"], client_row=row)
+    await db.commit()
+    return _safe_client(row, summary)
+
+
+@staff_router.patch("/portal-clients/{client_id}", dependencies=[Depends(require_staff_token)])
+async def staff_update_portal_client(
+    client_id: str,
+    payload: StaffClientPatchIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    store = validate_tenant_slug(tenant_slug)
+    tenant_id = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s AND is_active = TRUE"), {"s": store})
+    if not tenant_id:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    try:
+        cid = uuid.UUID(client_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid client_id") from exc
+
+    existing = (
+        (
+            await db.execute(
+                text(f"SELECT {_CLIENT_COLS} FROM portal_clients WHERE id = :cid AND store_slug = :s FOR UPDATE"),
+                {"cid": cid, "s": store},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Portal client not found")
+
+    next_status = payload.status or str(existing["status"])
+    next_cs = payload.credit_status or str(existing["credit_status"])
+    next_cl = (
+        payload.credit_limit.quantize(Decimal("0.01"))
+        if payload.credit_limit is not None
+        else Decimal(str(existing["credit_limit"]))
+    )
+    next_curr = validate_currency(payload.currency) if payload.currency else str(existing["currency"])
+    next_tex = payload.tax_exempt if payload.tax_exempt is not None else bool(existing["tax_exempt"])
+    next_ter = (
+        (payload.tax_exemption_reason or "").strip() or None
+        if payload.tax_exemption_reason is not None
+        else existing["tax_exemption_reason"]
+    )
+    next_tno = (
+        (payload.tax_number or "").strip() or None
+        if payload.tax_number is not None
+        else existing["tax_number"]
+    )
+
+    updated = (
+        (
+            await db.execute(
+                text(
+                    f"""
+                    UPDATE portal_clients
+                    SET status = :st, credit_status = :cs, credit_limit = :cl, currency = :cur,
+                        tax_exempt = :tex, tax_exemption_reason = :ter, tax_number = :tno, updated_at = now()
+                    WHERE id = :cid
+                    RETURNING {_CLIENT_COLS}
+                    """
+                ),
+                {
+                    "st": next_status,
+                    "cs": next_cs,
+                    "cl": next_cl,
+                    "cur": next_curr,
+                    "tex": next_tex,
+                    "ter": next_ter,
+                    "tno": next_tno,
+                    "cid": cid,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    summary = await compute_portal_client_credit_summary(db, tenant_id=tenant_id, client_row=updated)
+    await db.commit()
+    return _safe_client(updated, summary)

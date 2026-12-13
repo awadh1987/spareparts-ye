@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from fastapi import HTTPException, status
@@ -10,8 +10,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.accounting import (
+    PostingEngine,
+    get_tenant_base_currency,
+    resolve_spot_fx_rate,
+)
 from app.branding import parse_hex_color
 from app.governance_audit import write_governance_audit
+from app.inventory import (
+    apply_wac_receipt,
+    compute_wac_issue_cost,
+    resolve_unit_conversion,
+)
 from app.main import ALLOWED_GRADES, ALLOWED_VERTICALS, AuthVerifyOut, validate_currency
 from app.media import validate_tenant_slug
 from app.notifications import notify_low_stock, notify_payment_reviewed
@@ -45,6 +55,10 @@ class StockAdjustmentPayload(StrictPayload):
         allow_inf_nan=False,
     )
     reason: str = Field(default="manual_adjustment", min_length=2, max_length=120)
+    unit_label: str | None = Field(default=None, max_length=32)
+    unit_cost: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
+    currency: str | None = Field(default=None, max_length=8)
+    bucket: Literal["sellable", "damaged"] = "sellable"
 
 
 class PlanChangePayload(StrictPayload):
@@ -387,12 +401,27 @@ async def _apply_stock_adjustment(
     if not part:
         raise HTTPException(status_code=404, detail="Part not found in tenant")
 
+    raw_qty = delta
+    delta, base_unit_label, _pack_mult, _u_lbl, _t_price = await resolve_unit_conversion(
+        db,
+        tenant_id=tenant_id,
+        part_id=part_id,
+        quantity=abs(raw_qty),
+        unit_label=payload.unit_label,
+    )
+    if raw_qty < Decimal("0.000"):
+        delta = -delta
+
     current = (
         (
             await db.execute(
                 text(
                     """
-                    SELECT id, qty_on_hand, qty_reserved, qty_staged FROM warehouse_stock
+                    SELECT id, qty_on_hand, qty_reserved, qty_staged,
+                           COALESCE(qty_damaged, 0.000) AS qty_damaged,
+                           COALESCE(unit_cost_avg, 0.000000) AS unit_cost_avg,
+                           COALESCE(total_cost_value, 0.00) AS total_cost_value
+                    FROM warehouse_stock
                     WHERE warehouse_id = :warehouse_id AND part_id = :part_id
                     FOR UPDATE
                     """
@@ -406,31 +435,50 @@ async def _apply_stock_adjustment(
     old_qty = Decimal(str(current["qty_on_hand"])) if current else Decimal("0.000")
     reserved_qty = Decimal(str(current["qty_reserved"])) if current else Decimal("0.000")
     staged_qty = Decimal(str(current["qty_staged"])) if current else Decimal("0.000")
-    previous_available = old_qty - reserved_qty - staged_qty if current is not None else None
+    damaged_qty = Decimal(str(current["qty_damaged"])) if current else Decimal("0.000")
+    delta_damaged = delta if payload.bucket == "damaged" else Decimal("0.000")
+    new_damaged = (damaged_qty + delta_damaged).quantize(Decimal("0.001"))
+    previous_available = (
+        max(old_qty - reserved_qty - staged_qty - damaged_qty, Decimal("0.000"))
+        if current is not None
+        else None
+    )
     new_qty = (old_qty + delta).quantize(Decimal("0.001"))
-    if new_qty < 0:
+    if new_qty < 0 or new_damaged < 0:
         raise HTTPException(status_code=409, detail="Adjustment would result in negative stock")
-    if reserved_qty + staged_qty > new_qty:
+    if reserved_qty + staged_qty + new_damaged > new_qty:
         raise HTTPException(
             status_code=409,
-            detail="Adjustment would make stock lower than reserved and staged quantities",
+            detail="Adjustment would make stock lower than reserved, staged, and damaged quantities",
         )
     if new_qty > MAX_STOCK_QTY:
         raise HTTPException(status_code=400, detail="Resulting stock exceeds supported maximum")
+    wac_handles_on_hand = delta > Decimal("0.000") and payload.unit_cost is not None
     if current:
         await db.execute(
             text(
-                "UPDATE warehouse_stock SET qty_on_hand = :qty, updated_at = now() WHERE id = :id"
+                """
+                UPDATE warehouse_stock
+                SET qty_on_hand = CASE WHEN :wac_handles THEN qty_on_hand ELSE :qty END,
+                    qty_damaged = :qty_damaged,
+                    updated_at = now()
+                WHERE id = :id
+                """
             ),
-            {"qty": new_qty, "id": current["id"]},
+            {
+                "wac_handles": wac_handles_on_hand,
+                "qty": new_qty,
+                "qty_damaged": new_damaged,
+                "id": current["id"],
+            },
         )
     else:
         await db.execute(
             text(
                 """
                 INSERT INTO warehouse_stock
-                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved, qty_staged)
-                VALUES (:id, :tenant_id, :warehouse_id, :part_id, :qty, :reserved, :staged)
+                    (id, tenant_id, warehouse_id, part_id, qty_on_hand, qty_reserved, qty_staged, qty_damaged)
+                VALUES (:id, :tenant_id, :warehouse_id, :part_id, :qty, :reserved, :staged, :damaged)
                 """
             ),
             {
@@ -438,11 +486,101 @@ async def _apply_stock_adjustment(
                 "tenant_id": tenant_id,
                 "warehouse_id": warehouse_id,
                 "part_id": part_id,
-                "qty": new_qty,
+                "qty": Decimal("0.000") if wac_handles_on_hand else new_qty,
                 "reserved": reserved_qty,
                 "staged": staged_qty,
+                "damaged": new_damaged,
             },
         )
+    unit_cost_snap = Decimal(str(current["unit_cost_avg"])) if current else Decimal("0.000000")
+    cost_delta = Decimal("0.00")
+    base_curr = await get_tenant_base_currency(db, tenant_id)
+    if wac_handles_on_hand:
+        raw_cost = (abs(raw_qty) * Decimal(str(payload.unit_cost))).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        cost_curr = (payload.currency or base_curr).strip().upper()
+        if cost_curr != base_curr:
+            fx_rate, _cap, _src = await resolve_spot_fx_rate(
+                db, tenant_id=tenant_id, from_currency=cost_curr, to_currency=base_curr
+            )
+            added_cost_base = (raw_cost * fx_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            added_cost_base = raw_cost
+        _q, unit_cost_avg, _tot = await apply_wac_receipt(
+            db,
+            tenant_id=tenant_id,
+            warehouse_id=warehouse_id,
+            part_id=part_id,
+            accepted_base_qty=delta,
+            added_cost_base=added_cost_base,
+        )
+        unit_cost_snap = (
+            (added_cost_base / delta).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+            if delta > 0
+            else unit_cost_avg
+        )
+        cost_delta = added_cost_base
+    elif delta < Decimal("0.000") and current is not None:
+        unit_cost_snap, issue_cost_base, new_total_val = compute_wac_issue_cost(
+            stock_row=current,
+            issue_base_qty=abs(delta),
+            new_qty_on_hand=new_qty,
+        )
+        await db.execute(
+            text("UPDATE warehouse_stock SET total_cost_value = :val, updated_at = now() WHERE id = :id"),
+            {"id": current["id"], "val": new_total_val},
+        )
+        cost_delta = -issue_cost_base
+
+    if cost_delta != Decimal("0.00"):
+        abs_cost = abs(cost_delta).quantize(Decimal("0.01"))
+        lines = (
+            [
+                {
+                    "account_code": "114100",
+                    "debit": abs_cost,
+                    "credit": Decimal("0.00"),
+                    "description": f"Governance stock increase ({part['sku']})",
+                },
+                {
+                    "account_code": "611111",
+                    "debit": Decimal("0.00"),
+                    "credit": abs_cost,
+                    "description": payload.reason.strip(),
+                },
+            ]
+            if cost_delta > 0
+            else [
+                {
+                    "account_code": "611111",
+                    "debit": abs_cost,
+                    "credit": Decimal("0.00"),
+                    "description": payload.reason.strip(),
+                },
+                {
+                    "account_code": "114100",
+                    "debit": Decimal("0.00"),
+                    "credit": abs_cost,
+                    "description": f"Governance stock deduction ({part['sku']})",
+                },
+            ]
+        )
+        await PostingEngine.create_journal(
+            db,
+            tenant_id=tenant_id,
+            source_type="stock_adjustment",
+            source_id=f"{warehouse_id}:{part_id}:{uuid.uuid4()}",
+            entry_date=datetime.now(UTC).date(),
+            currency=base_curr,
+            description=f"Stock adjustment ({part['sku']}): {payload.reason.strip()}",
+            lines=lines,
+            actor=actor,
+            status_target="posted",
+            allow_control_accounts=True,
+            idempotency_key=f"gov_stock_adj:{warehouse_id}:{part_id}:{uuid.uuid4()}",
+        )
+
     reason = payload.reason.strip()
     await db.execute(
         text(
@@ -450,12 +588,14 @@ async def _apply_stock_adjustment(
             INSERT INTO stock_movements (
                 id, tenant_id, warehouse_id, part_id, order_id, movement_type,
                 delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
-                delta_staged, qty_staged_after, reference, actor, reason
+                delta_staged, qty_staged_after, delta_damaged, qty_damaged_after,
+                unit_cost_snapshot, total_cost_delta, reference, actor, reason
             )
             VALUES (
                 :id, :tenant_id, :warehouse_id, :part_id, NULL, 'adjustment',
                 :delta, 0.000, :qty_after, :reserved_after,
-                0.000, :staged_after, :reference, :actor, :reason
+                0.000, :staged_after, :delta_damaged, :damaged_after,
+                :unit_cost_snapshot, :total_cost_delta, :reference, :actor, :reason
             )
             """
         ),
@@ -468,6 +608,10 @@ async def _apply_stock_adjustment(
             "qty_after": new_qty,
             "reserved_after": reserved_qty,
             "staged_after": staged_qty,
+            "delta_damaged": delta_damaged,
+            "damaged_after": new_damaged,
+            "unit_cost_snapshot": unit_cost_snap,
+            "total_cost_delta": cost_delta,
             "reference": reason,
             "actor": actor,
             "reason": reason,
@@ -485,7 +629,10 @@ async def _apply_stock_adjustment(
             "warehouse_id": str(warehouse_id),
             "part_id": str(part_id),
             "delta_qty": str(delta),
+            "base_unit_label": base_unit_label,
+            "bucket": payload.bucket,
             "qty_on_hand_after": str(new_qty),
+            "cost_delta": str(cost_delta),
         },
     )
     await notify_low_stock(
@@ -493,7 +640,7 @@ async def _apply_stock_adjustment(
         tenant_id=tenant_id,
         part_id=part_id,
         sku=str(part["sku"]),
-        available_qty=new_qty - reserved_qty - staged_qty,
+        available_qty=max(new_qty - reserved_qty - staged_qty - new_damaged, Decimal("0.000")),
         reorder_qty=Decimal(str(part["reorder_qty"])),
         previous_available_qty=previous_available,
     )
@@ -503,6 +650,7 @@ async def _apply_stock_adjustment(
         "sku": part["sku"],
         "delta_qty": str(delta),
         "qty_on_hand": str(new_qty),
+        "qty_damaged": str(new_damaged),
     }
 
 

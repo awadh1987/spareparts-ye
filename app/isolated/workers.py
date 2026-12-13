@@ -479,7 +479,7 @@ async def expire_core_deposits(platform_factory, store_router) -> int:
                         (
                             await store.execute(
                                 text(
-                                    "SELECT core_record_id,core_deposit_amount,currency_code,base_currency_code,fx_rate_to_base,base_deposit_amount FROM core_deposit_records WHERE core_status='AWAITING_CORE_RETURN' AND return_due_at<now() FOR UPDATE SKIP LOCKED LIMIT 50"
+                                    "SELECT core_record_id,core_deposit_amount,COALESCE(qty_cores,1) AS qty_cores,currency_code,base_currency_code,fx_rate_to_base,base_deposit_amount FROM core_deposit_records WHERE core_status='AWAITING_CORE_RETURN' AND return_due_at<now() FOR UPDATE SKIP LOCKED LIMIT 50"
                                 )
                             )
                         )
@@ -493,9 +493,12 @@ async def expire_core_deposits(platform_factory, store_router) -> int:
                             ),
                             {"id": row["core_record_id"]},
                         )
-                        amount = Decimal(str(row["core_deposit_amount"]))
-                        base = Decimal(str(row["base_deposit_amount"]))
+                        qty_cores = int(row["qty_cores"] or 1)
+                        amount = (Decimal(str(row["core_deposit_amount"])) * qty_cores).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
                         fx = Decimal(str(row["fx_rate_to_base"]))
+                        base = (amount * fx).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                         for side, account in (
                             ("DEBIT", "2110_CORE_DEPOSIT_LIABILITY"),
                             ("CREDIT", "4090_FORFEITED_CORE_INCOME"),

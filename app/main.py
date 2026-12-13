@@ -286,6 +286,30 @@ def _required_permissions_for_request(method: str, path: str) -> set[str]:
     is_read = method.upper() in {"GET", "HEAD", "OPTIONS"}
     if path.startswith("/api/v1/accounting") or path.startswith("/api/v1/documents/ledger-audit"):
         return {"treasury:read", "treasury:post", "store:manage"} if is_read else {"treasury:post", "store:manage"}
+    if path.startswith("/api/v1/treasury") or path.startswith("/api/v1/tax") or path.startswith("/api/v1/fiscal-years"):
+        return {"treasury:read", "treasury:post", "store:manage"} if is_read else {"treasury:post", "store:manage"}
+    if path.startswith("/api/v1/procurement"):
+        return (
+            {"inventory:read", "treasury:read", "procurement:receive", "store:manage"}
+            if is_read
+            else {"procurement:receive", "treasury:post", "inventory:write", "store:manage"}
+        )
+    if (
+        path.startswith("/api/v1/rmas")
+        or path.startswith("/api/v1/core-deposits")
+        or ("/rmas" in path and path.startswith("/api/v1/orders"))
+    ):
+        return (
+            {"sales:write", "inventory:read", "treasury:read", "store:manage"}
+            if is_read
+            else {"sales:write", "inventory:write", "treasury:post", "store:manage"}
+        )
+    if path.startswith("/api/v1/portal-clients"):
+        return (
+            {"sales:write", "treasury:read", "store:manage"}
+            if is_read
+            else {"sales:write", "treasury:post", "store:manage"}
+        )
     if path.startswith("/api/v1/stock") or path.startswith("/api/v1/inventory"):
         return (
             {"inventory:read", "inventory:write", "catalog:read", "treasury:read"}
@@ -573,12 +597,20 @@ class PartOut(BaseModel):
     vertical: str
     condition_grade: str
     unit_label: str = Field(default="piece")
+    base_unit_label: str = Field(default="piece")
+    pack_multiplier: str = Field(default="1.000")
     currency: str = Field(default="YER")
     unit_price: str
+    unit_cost: str = Field(default="0.000000")
+    core_deposit_amount: str = Field(default="0.00")
+    tax_code: str | None = None
+    tax_exempt: bool = False
     warranty_notes: str | None = None
     is_published: bool = True
     on_hand_qty: str
     qty_reserved: str = Field(default="0.000")
+    qty_staged: str = Field(default="0.000")
+    qty_damaged: str = Field(default="0.000")
     available_qty: str = Field(default="0.000")
     fitments_summary: str | None = None
     cross_refs: list[str] = Field(default_factory=list)
@@ -989,14 +1021,25 @@ async def list_parts(
             p.vertical::text AS vertical,
             p.condition_grade::text AS condition_grade,
             p.unit_label,
+            COALESCE(p.base_unit_label, 'piece') AS base_unit_label,
+            COALESCE(p.pack_multiplier, 1.000)::numeric(14,3)::text AS pack_multiplier,
             p.currency,
             p.unit_price::text AS unit_price,
+            COALESCE(p.unit_cost, 0.000000)::numeric(18,6)::text AS unit_cost,
+            COALESCE(p.core_deposit_amount, 0.00)::numeric(14,2)::text AS core_deposit_amount,
+            p.tax_code,
+            COALESCE(p.tax_exempt, FALSE) AS tax_exempt,
             p.warranty_notes,
             p.is_published,
             COALESCE(st.on_hand_qty, 0.000)::numeric(14,3)::text AS on_hand_qty,
             COALESCE(st.qty_reserved, 0.000)::numeric(14,3)::text AS qty_reserved,
+            COALESCE(st.qty_staged, 0.000)::numeric(14,3)::text AS qty_staged,
+            COALESCE(st.qty_damaged, 0.000)::numeric(14,3)::text AS qty_damaged,
             GREATEST(
-                COALESCE(st.on_hand_qty, 0.000) - COALESCE(st.qty_reserved, 0.000),
+                COALESCE(st.on_hand_qty, 0.000)
+                - COALESCE(st.qty_reserved, 0.000)
+                - COALESCE(st.qty_staged, 0.000)
+                - COALESCE(st.qty_damaged, 0.000),
                 0.000
             )::numeric(14,3)::text AS available_qty,
             (
@@ -1038,7 +1081,9 @@ async def list_parts(
                 part_id,
                 tenant_id,
                 SUM(qty_on_hand) AS on_hand_qty,
-                SUM(qty_reserved) AS qty_reserved
+                SUM(qty_reserved) AS qty_reserved,
+                SUM(qty_staged) AS qty_staged,
+                SUM(qty_damaged) AS qty_damaged
             FROM warehouse_stock
             GROUP BY part_id, tenant_id
         ) st ON st.part_id = p.id AND st.tenant_id = p.tenant_id
@@ -1158,11 +1203,15 @@ from app.routers import (  # noqa: E402
     orders_and_threads,
     parts_and_media,
     portal_clients,
+    procurement,
+    rma_and_cores,
     saas_admin,
     session_config_verify,
     stock_and_fitment,
     store_backups,
     store_self_registration,
+    tax_and_closing,
+    treasury,
 )
 
 APP_STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -1223,6 +1272,10 @@ if settings.platform_database_url:
 app.include_router(orders_and_threads.router)
 app.include_router(stock_and_fitment.router)
 app.include_router(erp_and_marketplace.router)
+app.include_router(procurement.router)
+app.include_router(rma_and_cores.router)
+app.include_router(treasury.router)
+app.include_router(tax_and_closing.router)
 app.include_router(saas_admin.router)
 app.include_router(governance.router)
 app.include_router(notifications.router)
@@ -1230,6 +1283,7 @@ app.include_router(inventory_payments.router)
 app.include_router(accounting_and_rfq.router)
 app.include_router(session_config_verify.router)
 app.include_router(portal_clients.router)
+app.include_router(portal_clients.staff_router)
 app.include_router(store_backups.router)
 app.include_router(store_self_registration.router)
 app.include_router(brand_assets.router)

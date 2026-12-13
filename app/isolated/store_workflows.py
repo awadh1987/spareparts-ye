@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID, uuid4
 
@@ -250,25 +251,46 @@ async def accept_quote(
                     "h": __import__("hashlib").sha256(idem.encode()).hexdigest(),
                 },
             )
+            qty_needed = max(1, int(row["request_json"].get("quantity_needed", 1) or 1))
+            quote_unit = Decimal(str(row["quote_json"]["unit_price"]))
+            grand_total = (quote_unit * qty_needed).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            quote_curr = str(row["quote_json"].get("currency_code") or "YER").strip().upper()
+            fx_rate = Decimal("1")
+            fx_captured = datetime.now(UTC)
+            if quote_curr != "YER":
+                fx_row = (
+                    await db.execute(
+                        text(
+                            "SELECT rate,effective_at FROM fx_rates WHERE from_currency=:c AND to_currency='YER' AND effective_at<=now() ORDER BY effective_at DESC LIMIT 1"
+                        ),
+                        {"c": quote_curr},
+                    )
+                ).first()
+                if not fx_row:
+                    raise HTTPException(409, "No current FX rate is available for quote currency")
+                fx_rate, fx_captured = Decimal(str(fx_row[0])), fx_row[1]
+            base_grand_total = (grand_total * fx_rate).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
             await db.execute(
                 text(
-                    "INSERT INTO parent_orders(parent_order_id,order_reference,idempotency_key,buyer_user_id,buyer_contact_json,items_subtotal,delivery_total,commission_total,grand_total,base_grand_total,composite_status,order_lines_json) VALUES (:p,:ref,:k,:u,'{}',:amt,0,0,:amt,:amt,'PENDING_STORE',CAST(:lines AS jsonb))"
+                    "INSERT INTO parent_orders(parent_order_id,order_reference,idempotency_key,buyer_user_id,buyer_contact_json,currency_code,base_currency_code,fx_rate_to_base,fx_rate_captured_at,items_subtotal,delivery_total,commission_total,grand_total,base_grand_total,composite_status,order_lines_json) VALUES (:p,:ref,:k,:u,'{}',:curr,'YER',:fx,:cap,:amt,0,0,:amt,:bamt,'PENDING_STORE',CAST(:lines AS jsonb))"
                 ),
                 {
                     "p": parent,
                     "ref": ref,
                     "k": idem,
                     "u": user_id,
-                    "amt": row["quote_json"]["unit_price"],
+                    "curr": quote_curr,
+                    "fx": fx_rate,
+                    "cap": fx_captured,
+                    "amt": grand_total,
+                    "bamt": base_grand_total,
                     "lines": _dump([row["quote_json"]]),
                 },
             )
-            await db.execute(
-                text(
-                    "INSERT INTO rfq_requests(rfq_id,buyer_user_id,request_reference,request_json,status) SELECT rfq_id,buyer_user_id,request_reference,request_json,'ACCEPTED' FROM rfq_requests WHERE rfq_id=:id"
-                ),
-                {"id": rfq_id},
-            ) if False else None
             await db.execute(
                 text("UPDATE rfq_requests SET status='ACCEPTED' WHERE rfq_id=:id"), {"id": rfq_id}
             )
@@ -288,15 +310,15 @@ async def accept_quote(
                     "p": parent,
                     "r": ref,
                     "store": row["store_id"],
-                    "amt": row["quote_json"]["unit_price"],
+                    "amt": grand_total,
                 },
             )
             quote_line = {
                 "part_id": str(offered_part),
                 "condition_grade": row["quote_json"]["condition_grade"],
-                "qty": int(row["request_json"].get("quantity_needed", 1)),
-                "unit_price": str(row["quote_json"]["unit_price"]),
-                "currency": row["quote_json"]["currency_code"],
+                "qty": qty_needed,
+                "unit_price": str(quote_unit),
+                "currency": quote_curr,
             }
             await db.execute(
                 text(
@@ -313,8 +335,8 @@ async def accept_quote(
                             "sub_order_id": str(sub),
                             "order_reference": ref,
                             "buyer_user_id": str(user_id),
-                            "currency_code": row["quote_json"]["currency_code"],
-                            "fx_rate_to_base": "1",
+                            "currency_code": quote_curr,
+                            "fx_rate_to_base": str(fx_rate),
                             "lines": [quote_line],
                             "rfq_id": str(rfq_id),
                         }
@@ -519,7 +541,7 @@ async def resolve_rma(
                 "actor": membership["user_id"],
             },
         )
-        if payload.disposition != "RESTOCK_SELLABLE" and payload.refund_amount > 0:
+        if payload.refund_amount > 0:
             base = (payload.refund_amount * Decimal(str(row["fx_rate_to_base"]))).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
@@ -768,7 +790,7 @@ async def credit_core_return(
         row = (
             await store.execute(
                 text(
-                    "SELECT core_status,core_deposit_amount,currency_code,base_currency_code,fx_rate_to_base,base_deposit_amount FROM core_deposit_records WHERE core_record_id=:id FOR UPDATE"
+                    "SELECT core_status,core_deposit_amount,currency_code,base_currency_code,fx_rate_to_base,base_deposit_amount,COALESCE(qty_cores,1) FROM core_deposit_records WHERE core_record_id=:id FOR UPDATE"
                 ),
                 {"id": core_record_id},
             )
@@ -786,9 +808,10 @@ async def credit_core_return(
             state = "REJECTED_NON_REBUILDABLE"
             debit = "2110_CORE_DEPOSIT_LIABILITY"
             credit = "4090_FORFEITED_CORE_INCOME"
-        amount = Decimal(str(row[1]))
-        base = Decimal(str(row[5]))
+        qty_cores = int(row[6] or 1)
         fx = Decimal(str(row[4]))
+        amount = (Decimal(str(row[1])) * qty_cores).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        base = (amount * fx).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         await store.execute(
             text(
                 "UPDATE core_deposit_records SET core_status=:state,inspected_at=now(),resolved_at=now(),credited_at=CASE WHEN :state='CREDITED_REFUNDED' THEN now() END,rejected_at=CASE WHEN :state='REJECTED_NON_REBUILDABLE' THEN now() END,last_transition_idem_key=:key,disposition_notes=:notes,updated_at=now() WHERE core_record_id=:id"

@@ -4,17 +4,22 @@ import type {
   Coa6AccountNode,
   DispatchTripRecord,
   GlAccountCategory,
+  GrnRecord,
   JournalEntry,
   JournalLine,
   OrderRecord,
   PartRecord,
   PaymentProofRecord,
+  PurchaseOrderRecord,
   RfqRecord,
   SaasPlanDefinition,
   StockMovementEntry,
   StoreRecord,
+  VendorBillRecord,
+  VendorRecord,
   WarehouseRecord,
   WarehouseStockBucket,
+  WorkshopClientAccount,
 } from "../types/spmp.ts";
 import { getAuthToken } from "../utils/authSession.ts";
 import { normalizeIdentityTheme } from "../utils/identityThemes.ts";
@@ -213,8 +218,11 @@ function asPart(row: Row): PartRecord {
     condition: condition as PartRecord["condition"],
     unitLabelAr: str(row.unit_label, "قطعة"),
     unitLabelEn: str(row.unit_label, "piece"),
+    packSize: num(row.pack_multiplier, 1),
     currency: str(row.currency, "YER") as PartRecord["currency"],
     unitPrice: num(row.unit_price),
+    unitCost: num(row.unit_cost),
+    coreDepositAmount: num(row.core_deposit_amount),
     warrantyAr: str(row.warranty_notes),
     warrantyEn: str(row.warranty_notes),
     schematic: "gear",
@@ -277,6 +285,8 @@ export function asJournalEntry(row: Row, storeSlug: string, fallbackCurrency: Jo
     description: str(ln.description) || undefined,
     debit: num(ln.debit),
     credit: num(ln.credit),
+    baseDebit: ln.base_debit !== undefined ? num(ln.base_debit) : num(ln.debit),
+    baseCredit: ln.base_credit !== undefined ? num(ln.base_credit) : num(ln.credit),
   }));
   const rawStatus = str(row.status, "posted");
   const status = (
@@ -294,6 +304,11 @@ export function asJournalEntry(row: Row, storeSlug: string, fallbackCurrency: Jo
     descriptionAr: str(row.description),
     descriptionEn: str(row.description),
     currency: str(row.currency, fallbackCurrency) as JournalEntry["currency"],
+    baseCurrency: (str(row.base_currency_code) || fallbackCurrency) as JournalEntry["currency"],
+    fxRateToBase: row.fx_rate_to_base !== undefined ? num(row.fx_rate_to_base, 1) : 1,
+    revaluedCurrency: (str(row.revalued_currency) || undefined) as JournalEntry["revaluedCurrency"],
+    baseDebitTotal: row.base_debit_total !== undefined ? num(row.base_debit_total) : undefined,
+    baseCreditTotal: row.base_credit_total !== undefined ? num(row.base_credit_total) : undefined,
     status,
     partnerType: counterpartyType === "client" || counterpartyType === "vendor" ? counterpartyType : undefined,
     partnerName: str(row.counterparty_ref) || undefined,
@@ -353,6 +368,11 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
   const paymentProofs: PaymentProofRecord[] = [];
   const auditLogs: AuditLogEntry[] = [];
   const notifications: AppNotification[] = [];
+  const vendors: VendorRecord[] = [];
+  const purchaseOrders: PurchaseOrderRecord[] = [];
+  const grns: GrnRecord[] = [];
+  const vendorBills: VendorBillRecord[] = [];
+  const workshopClients: WorkshopClientAccount[] = [];
 
   for (const store of stores) {
     const [partRows, warehouseRows, bucketRows, movementRows] = await Promise.all([
@@ -385,6 +405,7 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
           onHand: num(row.on_hand_qty),
           reserved: num(row.reserved_qty),
           staged: num(row.staged_qty),
+          damaged: num(row.damaged_qty),
           updatedAt: "",
         }))
       );
@@ -401,7 +422,10 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
           deltaStaged: num(row.delta_staged),
           availableAfter: Math.max(
             0,
-            num(row.qty_on_hand_after) - num(row.qty_reserved_after) - num(row.qty_staged_after)
+            num(row.qty_on_hand_after)
+              - num(row.qty_reserved_after)
+              - num(row.qty_staged_after)
+              - num(row.qty_damaged_after)
           ),
           reference: str(row.reference),
           actor: str(row.actor),
@@ -409,17 +433,40 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
         }))
       );
     if (token()) {
-      const [orderRows, rfqRows, accountRows, journalRows, paymentRows, saasPaymentRows, auditRows, notificationRows] =
-        await Promise.all([
-          get("/api/v1/orders", store.slug, true),
-          get("/api/v1/rfqs", store.slug, true),
-          get("/api/v1/accounting/accounts", store.slug, true),
-          get("/api/v1/accounting/journals", store.slug, true),
-          get("/api/v1/payments?limit=500", store.slug, true),
-          get("/api/v1/saas/payments", store.slug, true),
-          get("/api/v1/governance/audit?limit=500", store.slug, true),
-          get("/api/v1/notifications", store.slug, true),
-        ]);
+      const [
+        orderRows,
+        rfqRows,
+        accountRows,
+        journalRows,
+        paymentRows,
+        saasPaymentRows,
+        auditRows,
+        notificationRows,
+        vendorRows,
+        poRows,
+        grnRows,
+        billRows,
+        clientRows,
+        settingsRows,
+      ] = await Promise.all([
+        get("/api/v1/orders", store.slug, true),
+        get("/api/v1/rfqs", store.slug, true),
+        get("/api/v1/accounting/accounts", store.slug, true),
+        get("/api/v1/accounting/journals", store.slug, true),
+        get("/api/v1/payments?limit=500", store.slug, true),
+        get("/api/v1/saas/payments", store.slug, true),
+        get("/api/v1/governance/audit?limit=500", store.slug, true),
+        get("/api/v1/notifications", store.slug, true),
+        get("/api/v1/procurement/vendors", store.slug, true),
+        get("/api/v1/procurement/purchase-orders", store.slug, true),
+        get("/api/v1/procurement/grns", store.slug, true),
+        get("/api/v1/procurement/bills", store.slug, true),
+        get("/api/v1/portal-clients", store.slug, true),
+        get("/api/v1/accounting/settings", store.slug, true),
+      ]);
+      if (settingsRows?.[0]) {
+        store.fiscalLockDate = str(settingsRows[0].period_lock_date) || undefined;
+      }
       if (orderRows) {
         const detailedOrders = await Promise.all(
           orderRows.map(async (row) => {
@@ -439,8 +486,17 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
               customerCity: str(detail.customer_city),
               status: (rawStatus === "draft" ? "submitted" : rawStatus) as OrderRecord["status"],
               currency: str(detail.currency, store.defaultCurrency) as OrderRecord["currency"],
+              baseCurrency: (str(detail.base_currency_code) || store.defaultCurrency) as OrderRecord["currency"],
+              fxRateToBase: detail.fx_rate_to_base !== undefined ? num(detail.fx_rate_to_base, 1) : 1,
               totalAmount: num(detail.total_amount),
+              baseTotalAmount: detail.base_total_amount !== undefined ? num(detail.base_total_amount) : num(detail.total_amount),
               warehouseId: str(detail.reserved_warehouse_id),
+              customerAccountId: str(detail.portal_client_id) || undefined,
+              shortPickFlag: Boolean(detail.short_pick_flag),
+              shortPickNote: str(detail.short_pick_note) || undefined,
+              packBoxCount: detail.pack_box_count !== null && detail.pack_box_count !== undefined ? num(detail.pack_box_count) : undefined,
+              podStatus: (str(detail.pod_status) || undefined) as OrderRecord["podStatus"],
+              podNote: str(detail.pod_note) || undefined,
               notes: str(detail.notes),
               createdAt: str(detail.created_at),
               items: list(detail.items).map((item) => ({
@@ -450,8 +506,12 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
                 nameAr: str(item.part_name),
                 nameEn: str(item.part_name),
                 quantity: num(item.quantity),
+                pickedQuantity: item.picked_quantity !== null && item.picked_quantity !== undefined ? num(item.picked_quantity) : undefined,
+                deliveredQuantity: item.delivered_quantity !== null && item.delivered_quantity !== undefined ? num(item.delivered_quantity) : undefined,
                 unitPrice: num(item.unit_price),
                 lineTotal: num(item.line_total),
+                unitLabel: str(item.unit_label) || undefined,
+                unitFactor: item.pack_multiplier !== undefined ? num(item.pack_multiplier, 1) : 1,
               })),
               messages: (threadRows || []).map((message) => ({
                 id: str(message.id),
@@ -563,6 +623,115 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
             createdAt: str(row.created_at),
           }))
         );
+      if (vendorRows)
+        vendors.push(
+          ...vendorRows.map((row) => ({
+            id: str(row.id),
+            code: str(row.code),
+            storeSlug: store.slug,
+            nameAr: str(row.name_ar, str(row.name_en)),
+            nameEn: str(row.name_en, str(row.name_ar)),
+            cityAr: str(row.city_ar),
+            cityEn: str(row.city_en),
+            phone: str(row.phone),
+            currency: str(row.currency, store.defaultCurrency) as VendorRecord["currency"],
+            paymentTermsAr: str(row.payment_terms_ar),
+            paymentTermsEn: str(row.payment_terms_en),
+            specialtyVertical: str(row.specialty_vertical, "auto_vehicle") as VendorRecord["specialtyVertical"],
+          }))
+        );
+      if (poRows)
+        purchaseOrders.push(
+          ...poRows.map((row) => ({
+            id: str(row.id),
+            poNumber: str(row.po_number),
+            storeSlug: store.slug,
+            vendorId: str(row.vendor_id),
+            warehouseId: str(row.warehouse_id),
+            status: str(row.status, "sent_to_vendor") as PurchaseOrderRecord["status"],
+            currency: str(row.currency, store.defaultCurrency) as PurchaseOrderRecord["currency"],
+            totalAmount: num(row.total_amount),
+            expectedDate: str(row.expected_date),
+            notes: str(row.notes),
+            createdAt: str(row.created_at),
+            lines: list(row.lines).map((ln) => ({
+              partId: str(ln.part_id),
+              sku: str(ln.sku),
+              nameAr: str(ln.part_name, str(ln.sku)),
+              nameEn: str(ln.part_name, str(ln.sku)),
+              orderedQty: num(ln.ordered_qty),
+              receivedQty: num(ln.received_accepted_qty),
+              rejectedQcQty: num(ln.rejected_qc_qty),
+              unitCost: num(ln.unit_cost),
+            })),
+          }))
+        );
+      if (grnRows)
+        grns.push(
+          ...grnRows.map((row) => ({
+            id: str(row.id),
+            grnNumber: str(row.grn_number),
+            poNumber: str(row.po_number),
+            storeSlug: store.slug,
+            vendorId: str(row.vendor_id),
+            warehouseId: str(row.warehouse_id),
+            receivedAcceptedQty: num(row.total_accepted_qty),
+            rejectedQcQty: num(row.total_rejected_qc_qty),
+            qcStatus: (str(row.qc_status) === "variance_noted" ? "variance_noted" : "passed") as GrnRecord["qcStatus"],
+            varianceNote: str(row.variance_note),
+            receivedBy: str(row.received_by),
+            createdAt: str(row.created_at),
+          }))
+        );
+      if (billRows)
+        vendorBills.push(
+          ...billRows.map((row) => ({
+            id: str(row.id),
+            billNumber: str(row.bill_number),
+            poNumber: str(row.po_number),
+            grnNumber: str(row.grn_number) || undefined,
+            storeSlug: store.slug,
+            vendorId: str(row.vendor_id),
+            currency: str(row.currency, store.defaultCurrency) as VendorBillRecord["currency"],
+            totalAmount: num(row.total_amount),
+            paidAmount: num(row.paid_amount),
+            status: (str(row.status) === "paid" ? "paid" : str(row.status) === "partial" ? "partial" : "unpaid") as VendorBillRecord["status"],
+            dueDate: str(row.due_date),
+            createdAt: str(row.created_at),
+          }))
+        );
+      if (clientRows)
+        workshopClients.push(
+          ...clientRows.map((row) => ({
+            id: str(row.id),
+            code: str(row.client_code),
+            storeSlug: store.slug,
+            coaSubAccountCode: str(row.coa_account_code),
+            nameAr: str(row.workshop_name),
+            nameEn: str(row.workshop_name),
+            contactPerson: str(row.contact_name, str(row.workshop_name)),
+            phone: str(row.phone),
+            email: str(row.email),
+            cityAr: "",
+            cityEn: "",
+            pinCode: "",
+            status: (
+              str(row.status).toUpperCase() === "SUSPENDED"
+                ? "suspended"
+                : str(row.credit_status).toUpperCase() === "APPROVED"
+                  ? "active"
+                  : "pending"
+            ) as WorkshopClientAccount["status"],
+            currency: str(row.currency, store.defaultCurrency) as WorkshopClientAccount["currency"],
+            creditLimit: num(row.credit_limit),
+            availableCredit: row.available_credit !== undefined ? num(row.available_credit) : undefined,
+            usedCredit: row.used_credit !== undefined ? num(row.used_credit) : undefined,
+            openingBalance: 0,
+            repeatPartIds: [],
+            fleetAssets: [],
+            createdAt: str(row.created_at),
+          }))
+        );
     }
   }
 
@@ -593,12 +762,12 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
     paymentProofs: serverAuthoritative && authed ? paymentProofs : mergeById(keep(seed.paymentProofs), paymentProofs),
     auditLogs: serverAuthoritative && authed ? auditLogs : mergeById(keep(seed.auditLogs), auditLogs),
     notifications: serverAuthoritative && authed ? notifications : mergeById(keep(seed.notifications), notifications),
-    vendors: keep(seed.vendors),
-    purchaseOrders: keep(seed.purchaseOrders),
-    grns: keep(seed.grns),
-    vendorBills: keep(seed.vendorBills),
+    vendors: serverAuthoritative && authed ? vendors : mergeById(keep(seed.vendors), vendors),
+    purchaseOrders: serverAuthoritative && authed ? purchaseOrders : mergeById(keep(seed.purchaseOrders), purchaseOrders),
+    grns: serverAuthoritative && authed ? grns : mergeById(keep(seed.grns), grns),
+    vendorBills: serverAuthoritative && authed ? vendorBills : mergeById(keep(seed.vendorBills), vendorBills),
     governanceItems: keep(seed.governanceItems),
-    workshopClients: keep(seed.workshopClients),
+    workshopClients: serverAuthoritative && authed ? workshopClients : mergeById(keep(seed.workshopClients), workshopClients),
     backupSnapshots: keep(seed.backupSnapshots),
   };
 }

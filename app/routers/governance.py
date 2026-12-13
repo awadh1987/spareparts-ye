@@ -136,7 +136,7 @@ async def create_governance_request(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
     request_id = uuid.uuid4()
-    actor = "platform_admin" if auth.is_admin else "tenant_staff"
+    actor = auth.actor_id if auth.auth_source == "session" else ("platform_admin" if auth.is_admin else "tenant_staff")
     row = (
         (
             await db.execute(
@@ -346,7 +346,12 @@ async def review_governance_request(
             status_code=status.HTTP_409_CONFLICT,
             detail="Request is not awaiting approval",
         )
-    actor = "platform_admin" if auth.is_admin else auth.role
+    actor = auth.actor_id if auth.auth_source == "session" else ("platform_admin" if auth.is_admin else auth.role)
+    if actor == str(row["submitted_by"] or ""):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Maker-Checker Segregation of Duties violation: reviewer must differ from submitter",
+        )
     review_notes = payload.notes.strip()
     if payload.decision == "rejected":
         reviewed = (

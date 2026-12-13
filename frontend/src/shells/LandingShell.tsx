@@ -151,7 +151,7 @@ export const LandingShell: React.FC = () => {
     for (const b of state.stockBuckets) {
       const part = state.parts.find((p) => p.id === b.partId);
       if (!part) continue;
-      const cost = part.unitCost || part.unitPrice * 0.72;
+      const cost = part.unitCost ?? 0;
       const fxToYer = part.currency === "USD" ? 535 : part.currency === "SAR" ? 142 : 1;
       total += b.onHand * cost * fxToYer;
     }

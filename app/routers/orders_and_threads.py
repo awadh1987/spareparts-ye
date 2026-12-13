@@ -5,7 +5,7 @@ import secrets
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -14,9 +14,12 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.accounting import convert_money, get_account_posted_base_balance, resolve_spot_fx_rate
+from app.inventory import resolve_unit_conversion
 from app.main import get_db, require_staff_token, require_tenant_id, validate_currency
 from app.media import validate_tenant_slug
 from app.notifications import notify_order_created
+from app.tax_engine import compute_line_vat
 
 router = APIRouter(prefix="/api/v1", tags=["orders-and-threads"])
 
@@ -27,6 +30,8 @@ MAX_ORDER_QTY = Decimal("999999999.999")
 class OrderLineIn(BaseModel):
     part_id: str
     quantity: Decimal = Field(gt=Decimal("0"), le=MAX_ORDER_QTY, allow_inf_nan=False)
+    unit_label: str | None = Field(default=None, max_length=32)
+    tax_code: str | None = Field(default=None, max_length=32)
 
 
 class CreateOrderIn(BaseModel):
@@ -36,6 +41,8 @@ class CreateOrderIn(BaseModel):
     customer_city: str | None = Field(default=None, max_length=100)
     notes: str | None = Field(default=None, max_length=2000)
     reserved_warehouse_id: str | None = Field(default=None, max_length=64)
+    portal_client_id: str | None = Field(default=None, max_length=64)
+    tax_code: str | None = Field(default=None, max_length=32)
     items: list[OrderLineIn] = Field(min_length=1)
 
 
@@ -45,12 +52,28 @@ class OrderOut(BaseModel):
     order_number: str
     status: str
     currency: str
+    base_currency_code: str = "YER"
+    fx_rate_to_base: str = "1.00000000"
+    subtotal_amount: str = "0.00"
+    tax_amount: str = "0.00"
+    base_tax_amount: str = "0.00"
+    tax_code: str | None = None
     total_amount: str
+    base_total_amount: str = "0.00"
+    core_deposit_total: str = "0.00"
     customer_name: str | None = None
     customer_phone: str | None = None
     customer_city: str | None = None
+    portal_client_id: str | None = None
     notes: str | None = None
     reserved_warehouse_id: str | None = None
+    invoiced_at: str | None = None
+    short_pick_flag: bool = False
+    short_pick_note: str | None = None
+    pack_box_count: int | None = None
+    pod_status: str | None = None
+    pod_receiver_name: str | None = None
+    pod_note: str | None = None
     item_count: int = 0
     created_at: str | None = None
     buyer_access_token: str | None = None
@@ -63,6 +86,18 @@ class OrderItemDetailOut(BaseModel):
     oem_part_number: str
     part_name: str
     unit_label: str
+    pack_multiplier: str = "1.000"
+    base_quantity: str = "0.000"
+    picked_quantity: str | None = None
+    delivered_quantity: str | None = None
+    part_currency_code: str = "YER"
+    fx_rate_part_to_order: str = "1.00000000"
+    unit_cost_snapshot: str = "0.000000"
+    core_deposit_unit: str = "0.00"
+    core_deposit_total: str = "0.00"
+    tax_code: str | None = None
+    tax_rate_percent: str = "0.0000"
+    tax_amount: str = "0.00"
     image_url: str | None = None
     quantity: str
     unit_price: str
@@ -148,12 +183,30 @@ async def list_orders(
                     o.order_number,
                     o.status::text AS status,
                     o.currency,
+                    COALESCE(o.base_currency_code, t.default_currency, 'YER') AS base_currency_code,
+                    COALESCE(o.fx_rate_to_base, 1.00000000)::numeric(18,8)::text AS fx_rate_to_base,
+                    COALESCE(o.subtotal_amount, o.total_amount - COALESCE(o.core_deposit_total, 0.00))::numeric(14,2)::text AS subtotal_amount,
+                    COALESCE(o.tax_amount, 0.00)::numeric(14,2)::text AS tax_amount,
+                    COALESCE(o.base_tax_amount, 0.00)::numeric(14,2)::text AS base_tax_amount,
+                    o.tax_code,
                     o.total_amount::text AS total_amount,
+                    COALESCE(o.base_total_amount, o.total_amount)::numeric(14,2)::text AS base_total_amount,
+                    COALESCE(o.core_deposit_total, 0.00)::numeric(14,2)::text AS core_deposit_total,
                     o.customer_name,
                     o.customer_phone,
                     o.customer_city,
+                    o.portal_client_id::text AS portal_client_id,
                     o.notes,
                     o.reserved_warehouse_id::text AS reserved_warehouse_id,
+                    CASE WHEN o.invoiced_at IS NOT NULL THEN
+                        to_char(o.invoiced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                    ELSE NULL END AS invoiced_at,
+                    COALESCE(o.short_pick_flag, FALSE) AS short_pick_flag,
+                    o.short_pick_note,
+                    o.pack_box_count,
+                    o.pod_status,
+                    o.pod_receiver_name,
+                    o.pod_note,
                     (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
                     to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                 FROM orders o
@@ -195,13 +248,31 @@ async def get_order_detail(
                     o.order_number,
                     o.status::text AS status,
                     o.currency,
+                    COALESCE(o.base_currency_code, t.default_currency, 'YER') AS base_currency_code,
+                    COALESCE(o.fx_rate_to_base, 1.00000000)::numeric(18,8)::text AS fx_rate_to_base,
+                    COALESCE(o.subtotal_amount, o.total_amount - COALESCE(o.core_deposit_total, 0.00))::numeric(14,2)::text AS subtotal_amount,
+                    COALESCE(o.tax_amount, 0.00)::numeric(14,2)::text AS tax_amount,
+                    COALESCE(o.base_tax_amount, 0.00)::numeric(14,2)::text AS base_tax_amount,
+                    o.tax_code,
                     o.total_amount::text AS total_amount,
+                    COALESCE(o.base_total_amount, o.total_amount)::numeric(14,2)::text AS base_total_amount,
+                    COALESCE(o.core_deposit_total, 0.00)::numeric(14,2)::text AS core_deposit_total,
                     o.customer_name,
                     o.customer_phone,
                     o.customer_city,
+                    o.portal_client_id::text AS portal_client_id,
                     o.notes,
                     o.reserved_warehouse_id::text AS reserved_warehouse_id,
                     w.code AS reserved_warehouse_code,
+                    CASE WHEN o.invoiced_at IS NOT NULL THEN
+                        to_char(o.invoiced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                    ELSE NULL END AS invoiced_at,
+                    COALESCE(o.short_pick_flag, FALSE) AS short_pick_flag,
+                    o.short_pick_note,
+                    o.pack_box_count,
+                    o.pod_status,
+                    o.pod_receiver_name,
+                    o.pod_note,
                     to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                 FROM orders o
                 JOIN tenants t ON t.id = o.tenant_id
@@ -234,7 +305,19 @@ async def get_order_detail(
                     p.sku,
                     p.oem_part_number,
                     p.name AS part_name,
-                    p.unit_label,
+                    COALESCE(NULLIF(oi.unit_label, ''), p.unit_label) AS unit_label,
+                    COALESCE(oi.pack_multiplier, 1.000)::numeric(14,3)::text AS pack_multiplier,
+                    COALESCE(NULLIF(oi.base_quantity, 0), oi.quantity)::numeric(14,3)::text AS base_quantity,
+                    CASE WHEN oi.picked_quantity IS NOT NULL THEN oi.picked_quantity::numeric(14,3)::text ELSE NULL END AS picked_quantity,
+                    CASE WHEN oi.delivered_quantity IS NOT NULL THEN oi.delivered_quantity::numeric(14,3)::text ELSE NULL END AS delivered_quantity,
+                    COALESCE(oi.part_currency_code, p.currency) AS part_currency_code,
+                    COALESCE(oi.fx_rate_part_to_order, 1.00000000)::numeric(18,8)::text AS fx_rate_part_to_order,
+                    COALESCE(oi.unit_cost_snapshot, 0.000000)::numeric(18,6)::text AS unit_cost_snapshot,
+                    COALESCE(oi.core_deposit_unit, 0.00)::numeric(14,2)::text AS core_deposit_unit,
+                    COALESCE(oi.core_deposit_total, 0.00)::numeric(14,2)::text AS core_deposit_total,
+                    oi.tax_code,
+                    COALESCE(oi.tax_rate_percent, 0.0000)::numeric(8,4)::text AS tax_rate_percent,
+                    COALESCE(oi.tax_amount, 0.00)::numeric(14,2)::text AS tax_amount,
                     p.image_url,
                     oi.quantity::numeric(14,3)::text AS quantity,
                     oi.unit_price::numeric(14,2)::text AS unit_price,
@@ -258,13 +341,29 @@ async def get_order_detail(
         order_number=order_row["order_number"],
         status=order_row["status"],
         currency=order_row["currency"],
+        base_currency_code=order_row["base_currency_code"],
+        fx_rate_to_base=order_row["fx_rate_to_base"],
+        subtotal_amount=order_row["subtotal_amount"],
+        tax_amount=order_row["tax_amount"],
+        base_tax_amount=order_row["base_tax_amount"],
+        tax_code=order_row["tax_code"],
         total_amount=order_row["total_amount"],
+        base_total_amount=order_row["base_total_amount"],
+        core_deposit_total=order_row["core_deposit_total"],
         customer_name=order_row["customer_name"],
         customer_phone=order_row["customer_phone"],
         customer_city=order_row["customer_city"],
+        portal_client_id=order_row["portal_client_id"],
         notes=order_row["notes"],
         reserved_warehouse_id=order_row["reserved_warehouse_id"],
         reserved_warehouse_code=order_row["reserved_warehouse_code"],
+        invoiced_at=order_row["invoiced_at"],
+        short_pick_flag=order_row["short_pick_flag"],
+        short_pick_note=order_row["short_pick_note"],
+        pack_box_count=order_row["pack_box_count"],
+        pod_status=order_row["pod_status"],
+        pod_receiver_name=order_row["pod_receiver_name"],
+        pod_note=order_row["pod_note"],
         item_count=len(items),
         created_at=order_row["created_at"],
         items=items,
@@ -394,29 +493,86 @@ async def create_order(
             )
         reserved_wh_uuid = wh_row["id"]
 
-    # Consolidate duplicate part_ids in cart while preserving order
-    merged_quantities: dict[str, Decimal] = {}
+    # Consolidate duplicate (part_id, unit_label) lines in cart while preserving order
+    merged_lines: dict[tuple[str, str], tuple[str | None, Decimal, str | None]] = {}
     for line in payload.items:
         pid = line.part_id.strip()
+        raw_ul = line.unit_label.strip() if line.unit_label and line.unit_label.strip() else None
+        raw_tc = line.tax_code.strip().upper() if line.tax_code and line.tax_code.strip() else None
+        key = (pid, (raw_ul or "").lower())
         qty = line.quantity.quantize(Decimal("0.001"))
-        next_qty = merged_quantities.get(pid, Decimal("0.000")) + qty
+        prev_ul, prev_qty, prev_tc = merged_lines.get(key, (raw_ul, Decimal("0.000"), raw_tc))
+        next_qty = prev_qty + qty
         if next_qty > MAX_ORDER_QTY:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Line item quantity exceeds maximum supported quantity",
             )
-        merged_quantities[pid] = next_qty
+        merged_lines[key] = (prev_ul or raw_ul, next_qty, prev_tc or raw_tc)
 
-    computed_total = Decimal("0.00")
-    line_records: list[tuple[str, Decimal, Decimal, Decimal]] = []
+    portal_client_uuid: uuid.UUID | None = None
+    client_row: Mapping[str, object] | None = None
+    client_tax_exempt = False
+    if payload.portal_client_id and payload.portal_client_id.strip():
+        try:
+            portal_client_uuid = uuid.UUID(payload.portal_client_id.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid portal_client_id") from exc
+        client_row = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT id, status, credit_status, credit_limit, currency,
+                               coa_account_code, workshop_name, phone,
+                               COALESCE(tax_exempt, FALSE) AS tax_exempt
+                        FROM portal_clients
+                        WHERE id = :cid AND store_slug = :slug
+                        FOR UPDATE
+                        """
+                    ),
+                    {"cid": portal_client_uuid, "slug": safe_tenant},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not client_row:
+            raise HTTPException(status_code=404, detail="Portal client not found in tenant")
+        if str(client_row["status"]).upper() != "ACTIVE":
+            raise HTTPException(status_code=409, detail="Portal client account is inactive")
+        if str(client_row["credit_status"]).upper() != "APPROVED":
+            raise HTTPException(status_code=409, detail="Portal client credit is not approved")
+        client_tax_exempt = bool(client_row["tax_exempt"])
 
-    for part_id_key, qty in merged_quantities.items():
+    default_sales_tax_code = await db.scalar(
+        text("SELECT default_sales_tax_code FROM tenant_accounting_settings WHERE tenant_id = :tid"),
+        {"tid": tenant_uuid},
+    )
+
+    base_curr = (tenant_row["default_currency"] or "YER").strip().upper()
+    fx_order_to_base, fx_captured_at, _fx_src = await resolve_spot_fx_rate(
+        db,
+        tenant_id=tenant_uuid,
+        from_currency=currency,
+        to_currency=base_curr,
+    )
+
+    today_utc = datetime.now(UTC).date()
+    computed_subtotal = Decimal("0.00")
+    computed_tax = Decimal("0.00")
+    total_core_deposit = Decimal("0.00")
+    line_records: list[dict[str, object]] = []
+
+    for (part_id_key, _ukey), (unit_lbl_in, qty, line_tax_in) in merged_lines.items():
         part = (
             (
                 await db.execute(
                     text(
                         """
-                    SELECT id, unit_price
+                    SELECT id, unit_price, currency,
+                           COALESCE(core_deposit_amount, 0.00) AS core_deposit_amount,
+                           tax_code, COALESCE(tax_exempt, FALSE) AS tax_exempt
                     FROM spare_parts
                     WHERE id::text = :part_id
                       AND tenant_id = :tenant_id
@@ -436,15 +592,149 @@ async def create_order(
                 detail=f"Part {part_id_key} not found in tenant catalog",
             )
 
-        unit_price = Decimal(str(part["unit_price"]))
-        line_total = (qty * unit_price).quantize(Decimal("0.01"))
-        computed_total += line_total
+        base_qty, _base_unit, pack_mult, resolved_unit_lbl, tier_unit_price = (
+            await resolve_unit_conversion(
+                db,
+                tenant_id=tenant_uuid,
+                part_id=part["id"],
+                quantity=qty,
+                unit_label=unit_lbl_in,
+            )
+        )
+        part_curr = str(part["currency"] or base_curr).strip().upper()
+        fx_part_to_order, _p_cap, _p_src = await resolve_spot_fx_rate(
+            db,
+            tenant_id=tenant_uuid,
+            from_currency=part_curr,
+            to_currency=currency,
+        )
+        raw_part_unit_price = (
+            Decimal(str(tier_unit_price))
+            if tier_unit_price is not None
+            else (Decimal(str(part["unit_price"])) * pack_mult).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        )
+        unit_price = convert_money(raw_part_unit_price, fx_part_to_order)
+        line_total = (qty * unit_price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        res_tax_code, tax_rate_pct, line_tax_amt = await compute_line_vat(
+            db,
+            tenant_id=tenant_uuid,
+            line_subtotal=line_total,
+            as_of_date=today_utc,
+            line_tax_code=line_tax_in,
+            doc_tax_code=payload.tax_code,
+            part_tax_code=part["tax_code"],
+            default_tax_code=default_sales_tax_code,
+            is_exempt=client_tax_exempt or bool(part["tax_exempt"]),
+        )
+
+        raw_core_unit = Decimal(str(part["core_deposit_amount"] or 0))
+        core_deposit_unit = (
+            convert_money(raw_core_unit, fx_part_to_order)
+            if raw_core_unit > 0
+            else Decimal("0.00")
+        )
+        core_deposit_line = (
+            (base_qty * core_deposit_unit).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if core_deposit_unit > 0
+            else Decimal("0.00")
+        )
+
+        computed_subtotal += line_total
+        computed_tax += line_tax_amt
+        total_core_deposit += core_deposit_line
+        computed_total = computed_subtotal + computed_tax + total_core_deposit
         if line_total > MAX_MONEY_AMOUNT or computed_total > MAX_MONEY_AMOUNT:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Order total exceeds maximum supported amount",
             )
-        line_records.append((str(part["id"]), qty, unit_price, line_total))
+        line_records.append(
+            {
+                "part_id": part["id"],
+                "quantity": qty,
+                "unit_price": unit_price,
+                "line_total": line_total,
+                "unit_label": resolved_unit_lbl,
+                "pack_multiplier": pack_mult,
+                "base_quantity": base_qty,
+                "part_currency_code": part_curr,
+                "fx_rate_part_to_order": fx_part_to_order,
+                "core_deposit_unit": core_deposit_unit,
+                "core_deposit_total": core_deposit_line,
+                "tax_code": res_tax_code,
+                "tax_rate_percent": tax_rate_pct,
+                "tax_amount": line_tax_amt,
+            }
+        )
+
+    computed_total = (computed_subtotal + computed_tax + total_core_deposit).quantize(Decimal("0.01"))
+    base_tax_amount = convert_money(computed_tax, fx_order_to_base)
+    base_total_amount = convert_money(computed_total, fx_order_to_base)
+    doc_tax_code = (
+        payload.tax_code.strip().upper()
+        if payload.tax_code and payload.tax_code.strip()
+        else (str(default_sales_tax_code).strip().upper() if default_sales_tax_code else None)
+    )
+
+    if portal_client_uuid is not None and client_row is not None:
+
+        limit_raw = Decimal(str(client_row["credit_limit"] or 0))
+        client_curr = str(client_row["currency"] or base_curr).strip().upper()
+        fx_client_to_base, _c_cap, _c_src = await resolve_spot_fx_rate(
+            db,
+            tenant_id=tenant_uuid,
+            from_currency=client_curr,
+            to_currency=base_curr,
+        )
+        limit_base = convert_money(limit_raw, fx_client_to_base)
+        ar_posted_base = Decimal("0.00")
+        if client_row["coa_account_code"]:
+            ar_acc_id = await db.scalar(
+                text(
+                    "SELECT id FROM accounting_accounts WHERE tenant_id = :tid AND code = :code"
+                ),
+                {"tid": tenant_uuid, "code": str(client_row["coa_account_code"])},
+            )
+            if ar_acc_id:
+                ar_posted_base = await get_account_posted_base_balance(
+                    db, tenant_id=tenant_uuid, account_id=ar_acc_id
+                )
+        uninvoiced_open_base = Decimal(
+            str(
+                await db.scalar(
+                    text(
+                        """
+                        SELECT COALESCE(SUM(
+                            CASE WHEN o.base_total_amount > 0 THEN o.base_total_amount
+                                 ELSE ROUND(o.total_amount * COALESCE(o.fx_rate_to_base, 1), 2)
+                            END
+                        ), 0)
+                        FROM orders o
+                        WHERE o.tenant_id = :tid
+                          AND o.portal_client_id = :cid
+                          AND o.invoiced_at IS NULL
+                          AND o.status::text IN ('draft', 'submitted', 'confirmed')
+                        """
+                    ),
+                    {"tid": tenant_uuid, "cid": portal_client_uuid},
+                )
+                or 0
+            )
+        )
+        exposure_base = max(Decimal("0.00"), ar_posted_base + uninvoiced_open_base)
+        if exposure_base + base_total_amount > limit_base:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "credit_limit_exceeded",
+                    "credit_limit_base": str(limit_base),
+                    "current_exposure_base": str(exposure_base),
+                    "order_base_amount": str(base_total_amount),
+                },
+            )
 
     order_id = uuid.uuid4()
     order_number = f"SP-{uuid.uuid4().hex[:8].upper()}"
@@ -460,14 +750,20 @@ async def create_order(
                 text(
                     """
                 INSERT INTO orders (
-                    id, tenant_id, order_number, status, currency, total_amount,
+                    id, tenant_id, order_number, status, currency, currency_code,
+                    base_currency_code, fx_rate_to_base, fx_rate_captured_at,
+                    subtotal_amount, tax_amount, base_tax_amount, tax_code,
+                    total_amount, base_total_amount, core_deposit_total, portal_client_id,
                     customer_name, customer_phone, customer_city, notes, reserved_warehouse_id,
-                    buyer_access_token_hash
+                    buyer_access_token_hash, accounting_date
                 )
                 VALUES (
-                    :id, :tenant_id, :order_number, 'submitted', :currency, :total_amount,
+                    :id, :tenant_id, :order_number, 'submitted', :currency, :currency_code,
+                    :base_currency_code, :fx_rate_to_base, :fx_rate_captured_at,
+                    :subtotal_amount, :tax_amount, :base_tax_amount, :tax_code,
+                    :total_amount, :base_total_amount, :core_deposit_total, :portal_client_id,
                     :customer_name, :customer_phone, :customer_city, :notes, :reserved_warehouse_id,
-                    :buyer_access_token_hash
+                    :buyer_access_token_hash, :accounting_date
                 )
                 RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                 """
@@ -477,13 +773,25 @@ async def create_order(
                     "tenant_id": tenant_uuid,
                     "order_number": order_number,
                     "currency": currency,
-                    "total_amount": computed_total.quantize(Decimal("0.01")),
+                    "currency_code": currency,
+                    "base_currency_code": base_curr,
+                    "fx_rate_to_base": fx_order_to_base,
+                    "fx_rate_captured_at": fx_captured_at,
+                    "subtotal_amount": computed_subtotal.quantize(Decimal("0.01")),
+                    "tax_amount": computed_tax.quantize(Decimal("0.01")),
+                    "base_tax_amount": base_tax_amount,
+                    "tax_code": doc_tax_code,
+                    "total_amount": computed_total,
+                    "base_total_amount": base_total_amount,
+                    "core_deposit_total": total_core_deposit.quantize(Decimal("0.01")),
+                    "portal_client_id": portal_client_uuid,
                     "customer_name": customer_name,
                     "customer_phone": customer_phone,
                     "customer_city": customer_city,
                     "notes": notes,
                     "reserved_warehouse_id": reserved_wh_uuid,
                     "buyer_access_token_hash": access_token_hash,
+                    "accounting_date": today_utc,
                 },
             )
         )
@@ -491,21 +799,30 @@ async def create_order(
         .one()
     )
 
-    for part_uuid_str, qty, price, line_total in line_records:
+    for rec in line_records:
         await db.execute(
             text(
                 """
-                INSERT INTO order_items (id, order_id, part_id, quantity, unit_price, line_total)
-                VALUES (:id, :order_id, :part_id, :quantity, :unit_price, :line_total)
+                INSERT INTO order_items (
+                    id, order_id, part_id, quantity, unit_price, line_total,
+                    unit_label, pack_multiplier, base_quantity,
+                    part_currency_code, fx_rate_part_to_order,
+                    core_deposit_unit, core_deposit_total,
+                    tax_code, tax_rate_percent, tax_amount
+                )
+                VALUES (
+                    :id, :order_id, :part_id, :quantity, :unit_price, :line_total,
+                    :unit_label, :pack_multiplier, :base_quantity,
+                    :part_currency_code, :fx_rate_part_to_order,
+                    :core_deposit_unit, :core_deposit_total,
+                    :tax_code, :tax_rate_percent, :tax_amount
+                )
                 """
             ),
             {
                 "id": uuid.uuid4(),
                 "order_id": order_id,
-                "part_id": uuid.UUID(part_uuid_str),
-                "quantity": qty,
-                "unit_price": price,
-                "line_total": line_total,
+                **rec,
             },
         )
 
@@ -522,10 +839,19 @@ async def create_order(
         order_number=order_number,
         status="submitted",
         currency=currency,
-        total_amount=f"{computed_total.quantize(Decimal('0.01'))}",
+        base_currency_code=base_curr,
+        fx_rate_to_base=f"{fx_order_to_base}",
+        subtotal_amount=f"{computed_subtotal.quantize(Decimal('0.01'))}",
+        tax_amount=f"{computed_tax.quantize(Decimal('0.01'))}",
+        base_tax_amount=f"{base_tax_amount}",
+        tax_code=doc_tax_code,
+        total_amount=f"{computed_total}",
+        base_total_amount=f"{base_total_amount}",
+        core_deposit_total=f"{total_core_deposit.quantize(Decimal('0.01'))}",
         customer_name=customer_name,
         customer_phone=customer_phone,
         customer_city=customer_city,
+        portal_client_id=str(portal_client_uuid) if portal_client_uuid else None,
         notes=notes,
         reserved_warehouse_id=str(reserved_wh_uuid) if reserved_wh_uuid else None,
         item_count=len(line_records),

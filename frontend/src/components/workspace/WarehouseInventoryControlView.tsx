@@ -262,7 +262,7 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
         storeWarehouses.find((w) => w.id === primaryBucket?.warehouseId) || storeWarehouses[0];
       const binLocation = primaryBucket?.binLocation || part.binLocation || "A-01-R1";
       const minReorder = part.minReorderQty ?? 5;
-      const unitCost = part.unitCost ?? Math.round(part.unitPrice * 0.72 * 100) / 100;
+      const unitCost = part.unitCost ?? 0;
       const inClientPortal = isPartInClientPortal(part);
       const inStoreMkt = isPartInStoreMarketplace(part);
       const inPlatformMkt = isPartInPlatformMarketplace(part);
@@ -947,7 +947,7 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
 
   return (
     <div className="space-y-6">
-      {!canEditInventory && <RbacReadOnlyBanner permission="manage_warehouse_stock" />}
+      <RbacReadOnlyBanner permission="manage_warehouse_stock" />
 
       {/* 1. EXECUTIVE WAREHOUSE & 3-CHANNEL INVENTORY CONTROL HEADER */}
       <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-5">

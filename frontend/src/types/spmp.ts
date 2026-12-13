@@ -307,6 +307,7 @@ export interface PartRecord {
   unitPrice: number;
   wholesalePrice?: number;
   unitCost?: number;
+  coreDepositAmount?: number;
   minReorderQty?: number;
   maxStockQty?: number;
   portalPublishStatus?: "published" | "draft" | "hidden";
@@ -433,7 +434,10 @@ export interface OrderRecord {
   customerCity: string;
   status: OrderStatus;
   currency: Currency;
+  baseCurrency?: Currency;
+  fxRateToBase?: number;
   totalAmount: number;
+  baseTotalAmount?: number;
   isEstimatedTotal?: boolean;
   deliveryMode?: "pickup" | "delivery";
   preferredWindow?: string;
@@ -520,6 +524,8 @@ export interface WorkshopClientAccount {
   status: "active" | "pending" | "suspended";
   currency: Currency;
   creditLimit: number;
+  availableCredit?: number;
+  usedCredit?: number;
   openingBalance: number;
   repeatPartIds: string[];
   fleetAssets: WorkshopFleetAsset[];
@@ -654,6 +660,8 @@ export interface JournalLine {
   description?: string;
   debit: number;
   credit: number;
+  baseDebit?: number;
+  baseCredit?: number;
 }
 
 export interface JournalEntry {
@@ -665,6 +673,11 @@ export interface JournalEntry {
   descriptionAr: string;
   descriptionEn: string;
   currency: Currency;
+  baseCurrency?: Currency;
+  fxRateToBase?: number;
+  revaluedCurrency?: Currency;
+  baseDebitTotal?: number;
+  baseCreditTotal?: number;
   status: "draft" | "pending_approval" | "posted" | "rejected";
   partnerType?: "client" | "vendor";
   partnerName?: string;

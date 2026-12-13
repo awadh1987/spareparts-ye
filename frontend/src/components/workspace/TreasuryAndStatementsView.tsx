@@ -31,8 +31,15 @@ import { useStoreBranding } from "../../utils/storeBranding.tsx";
 import { buildReceiptWhatsAppUrl } from "../../utils/whatsappShare.ts";
 import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
+import { TreasuryTaxAndClosingTabs } from "./TreasuryTaxAndClosingTabs.tsx";
 
-type TreasurySubTab = "statements" | "settlements" | "journals";
+type TreasurySubTab =
+  | "statements"
+  | "settlements"
+  | "journals"
+  | "banking_pdc_petty"
+  | "tax_vat_wht"
+  | "fiscal_closing";
 type FinancialReportKind =
   | "trial_balance"
   | "income_statement"
@@ -232,17 +239,19 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
 
     for (const jrn of storeJournals) {
       for (const line of jrn.lines) {
+        const lineDr = line.baseDebit ?? line.debit;
+        const lineCr = line.baseCredit ?? line.credit;
         const existing = map.get(line.accountCode);
         if (existing) {
-          existing.debit = Math.round((existing.debit + line.debit) * 100) / 100;
-          existing.credit = Math.round((existing.credit + line.credit) * 100) / 100;
+          existing.debit = Math.round((existing.debit + lineDr) * 100) / 100;
+          existing.credit = Math.round((existing.credit + lineCr) * 100) / 100;
         } else {
           map.set(line.accountCode, {
             code: line.accountCode,
             nameAr: line.accountNameAr,
             nameEn: line.accountNameEn,
-            debit: line.debit,
-            credit: line.credit,
+            debit: lineDr,
+            credit: lineCr,
           });
         }
       }
@@ -757,6 +766,39 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
             }`}
           >
             {tr(lang, "دفتر اليومية المزدوجة", "Double-Entry Journal")} ({allStoreJournals.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("banking_pdc_petty")}
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              subTab === "banking_pdc_petty"
+                ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {tr(lang, "التسوية البنكية والشيكات والعهد", "Bank Recon, PDC & Petty Cash")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("tax_vat_wht")}
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              subTab === "tax_vat_wht"
+                ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {tr(lang, "ضريبة القيمة المضافة والاستقطاع", "VAT & WHT Returns")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("fiscal_closing")}
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+              subTab === "fiscal_closing"
+                ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {tr(lang, "الفترات المالية والإقفال السنوي", "Fiscal Periods & Year-End Close")}
           </button>
         </div>
       </section>
@@ -1898,6 +1940,10 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
           </div>
         </section>
       )}
+
+      {(subTab === "banking_pdc_petty" ||
+        subTab === "tax_vat_wht" ||
+        subTab === "fiscal_closing") && <TreasuryTaxAndClosingTabs activeTab={subTab} />}
 
       {/* MODAL 1: CSV Preview & Download */}
       {csvPreviewOpen && (

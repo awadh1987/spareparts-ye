@@ -92,7 +92,18 @@ async def workspace_context(
                 (
                     await db.execute(
                         text(
-                            "SELECT DISTINCT to_char(starts_on, 'YYYY-MM') FROM accounting_periods WHERE tenant_id = :id AND status = 'locked' ORDER BY 1"
+                            """
+                            SELECT DISTINCT to_char(gs::date, 'YYYY-MM') AS ym
+                            FROM accounting_periods p,
+                                 generate_series(date_trunc('month', p.starts_on), date_trunc('month', p.ends_on), interval '1 month') gs
+                            WHERE p.tenant_id = :id AND p.status IN ('locked', 'closed')
+                            UNION
+                            SELECT DISTINCT to_char(gs::date, 'YYYY-MM') AS ym
+                            FROM fiscal_years fy,
+                                 generate_series(date_trunc('month', fy.starts_on), date_trunc('month', fy.ends_on), interval '1 month') gs
+                            WHERE fy.tenant_id = :id AND fy.status = 'closed'
+                            ORDER BY 1
+                            """
                         ),
                         {"id": store_id},
                     )

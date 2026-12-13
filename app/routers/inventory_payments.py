@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -11,9 +12,22 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.accounting import post_payment_journal
+from app.accounting import (
+    PostingEngine,
+    account_ids_by_code,
+    convert_money,
+    ensure_default_accounts,
+    get_tenant_base_currency,
+    post_payment_journal,
+    provision_subledger_account,
+    resolve_spot_fx_rate,
+)
 from app.governance_audit import write_governance_audit
-from app.inventory import quantity_in_base_units
+from app.inventory import (
+    apply_wac_receipt,
+    compute_wac_issue_cost,
+    quantity_in_base_units,
+)
 from app.main import (
     AuthVerifyOut,
     get_db,
@@ -55,13 +69,17 @@ class InventoryBucketOut(BaseModel):
     on_hand_qty: str
     reserved_qty: str
     staged_qty: str
+    damaged_qty: str = "0.000"
     available_qty: str
+    unit_cost_avg: str = "0.000000"
+    total_cost_value: str = "0.00"
 
 
 class UnitTierIn(BaseModel):
     unit_label: str = Field(min_length=1, max_length=32)
     base_unit_label: str = Field(min_length=1, max_length=32)
     pack_multiplier: Decimal = Field(gt=Decimal("0"), le=MAX_STOCK_QTY, allow_inf_nan=False)
+    unit_price: Decimal | None = Field(default=None, ge=Decimal("0"), le=MAX_PAYMENT_AMOUNT, allow_inf_nan=False)
 
 
 class UnitTierOut(BaseModel):
@@ -70,6 +88,7 @@ class UnitTierOut(BaseModel):
     unit_label: str
     base_unit_label: str
     pack_multiplier: str
+    unit_price: str | None = None
     is_default: bool
 
 
@@ -106,9 +125,13 @@ class StockMovementOut(BaseModel):
     delta_on_hand: str
     delta_reserved: str
     delta_staged: str
+    delta_damaged: str = "0.000"
     qty_on_hand_after: str
     qty_reserved_after: str
     qty_staged_after: str
+    qty_damaged_after: str = "0.000"
+    unit_cost_snapshot: str = "0.000000"
+    total_cost_delta: str = "0.00"
     from_bin: str | None
     to_bin: str | None
     reference: str | None
@@ -171,6 +194,10 @@ class PaymentOut(BaseModel):
     subscription_ref: str | None
     amount: str
     currency: str
+    base_currency_code: str = "YER"
+    fx_rate_to_base: str = "1.00000000"
+    base_amount: str = "0.00"
+    realized_fx_gain_loss_base: str = "0.00"
     payment_method: str
     transaction_ref: str
     proof_url: str | None
@@ -284,7 +311,10 @@ async def _locked_stock(
             await db.execute(
                 text(
                     """
-                    SELECT id, qty_on_hand, qty_reserved, qty_staged
+                    SELECT id, qty_on_hand, qty_reserved, qty_staged,
+                           COALESCE(qty_damaged, 0.000) AS qty_damaged,
+                           COALESCE(unit_cost_avg, 0.000000) AS unit_cost_avg,
+                           COALESCE(total_cost_value, 0.00) AS total_cost_value
                     FROM warehouse_stock
                     WHERE tenant_id = :tenant_id AND warehouse_id = :warehouse_id AND part_id = :part_id
                     FOR UPDATE
@@ -317,29 +347,36 @@ async def _insert_movement(
     after_reserved: Decimal,
     after_staged: Decimal,
     actor: str,
+    damaged: Decimal = Decimal("0.000"),
+    after_damaged: Decimal = Decimal("0.000"),
+    unit_cost_snapshot: Decimal = Decimal("0.000000"),
+    total_cost_delta: Decimal = Decimal("0.00"),
     order_id: object | None = None,
     from_bin: str | None = None,
     to_bin: str | None = None,
     reference: str | None = None,
     reason: str | None = None,
-) -> None:
+) -> uuid.UUID:
+    mv_id = uuid.uuid4()
     await db.execute(
         text(
             """
             INSERT INTO stock_movements (
                 id, tenant_id, warehouse_id, part_id, order_id, movement_type,
                 delta_on_hand, delta_reserved, qty_on_hand_after, qty_reserved_after,
-                delta_staged, qty_staged_after, from_bin, to_bin, reference, actor, reason
+                delta_staged, qty_staged_after, delta_damaged, qty_damaged_after,
+                unit_cost_snapshot, total_cost_delta, from_bin, to_bin, reference, actor, reason
             )
             VALUES (
                 :id, :tenant_id, :warehouse_id, :part_id, :order_id, :movement_type,
                 :on_hand, :reserved, :after_on_hand, :after_reserved,
-                :staged, :after_staged, :from_bin, :to_bin, :reference, :actor, :reason
+                :staged, :after_staged, :damaged, :after_damaged,
+                :unit_cost_snapshot, :total_cost_delta, :from_bin, :to_bin, :reference, :actor, :reason
             )
             """
         ),
         {
-            "id": uuid.uuid4(),
+            "id": mv_id,
             "tenant_id": tenant_id,
             "warehouse_id": warehouse_id,
             "part_id": part_id,
@@ -351,6 +388,10 @@ async def _insert_movement(
             "after_reserved": after_reserved,
             "staged": staged,
             "after_staged": after_staged,
+            "damaged": damaged,
+            "after_damaged": after_damaged,
+            "unit_cost_snapshot": unit_cost_snapshot,
+            "total_cost_delta": total_cost_delta,
             "from_bin": from_bin,
             "to_bin": to_bin,
             "reference": reference,
@@ -358,6 +399,7 @@ async def _insert_movement(
             "reason": reason,
         },
     )
+    return mv_id
 
 
 async def _emit_stock_alert(
@@ -402,7 +444,13 @@ async def list_inventory(
                            s.qty_on_hand::text AS on_hand_qty,
                            s.qty_reserved::text AS reserved_qty,
                            s.qty_staged::text AS staged_qty,
-                           (s.qty_on_hand - s.qty_reserved - s.qty_staged)::text AS available_qty
+                           COALESCE(s.qty_damaged, 0.000)::text AS damaged_qty,
+                           GREATEST(
+                               s.qty_on_hand - s.qty_reserved - s.qty_staged - COALESCE(s.qty_damaged, 0.000),
+                               0.000
+                           )::text AS available_qty,
+                           COALESCE(s.unit_cost_avg, 0.000000)::text AS unit_cost_avg,
+                           COALESCE(s.total_cost_value, 0.00)::text AS total_cost_value
                     FROM warehouse_stock s
                     JOIN warehouses w ON w.id = s.warehouse_id
                     JOIN spare_parts p ON p.id = s.part_id
@@ -441,7 +489,9 @@ async def list_part_unit_tiers(
                 text(
                     """
                     SELECT id::text AS id, part_id::text AS part_id, unit_label,
-                           base_unit_label, pack_multiplier::text AS pack_multiplier, is_default
+                           base_unit_label, pack_multiplier::text AS pack_multiplier,
+                           CASE WHEN unit_price IS NOT NULL THEN unit_price::text ELSE NULL END AS unit_price,
+                           is_default
                     FROM part_unit_tiers WHERE tenant_id = :tenant_id AND part_id::text = :part_id
                     ORDER BY is_default DESC, pack_multiplier, unit_label
                     """
@@ -481,12 +531,14 @@ async def create_part_unit_tier(
                 text(
                     """
                     INSERT INTO part_unit_tiers
-                        (id, tenant_id, part_id, unit_label, base_unit_label, pack_multiplier)
+                        (id, tenant_id, part_id, unit_label, base_unit_label, pack_multiplier, unit_price)
                     VALUES
-                        (:id, :tenant_id, :part_id, :unit_label, :base_unit_label, :multiplier)
+                        (:id, :tenant_id, :part_id, :unit_label, :base_unit_label, :multiplier, :unit_price)
                     ON CONFLICT (part_id, unit_label) DO NOTHING
                     RETURNING id::text AS id, part_id::text AS part_id, unit_label,
-                              base_unit_label, pack_multiplier::text AS pack_multiplier, is_default
+                              base_unit_label, pack_multiplier::text AS pack_multiplier,
+                              CASE WHEN unit_price IS NOT NULL THEN unit_price::text ELSE NULL END AS unit_price,
+                              is_default
                     """
                 ),
                 {
@@ -496,6 +548,9 @@ async def create_part_unit_tier(
                     "unit_label": payload.unit_label.strip(),
                     "base_unit_label": payload.base_unit_label.strip(),
                     "multiplier": multiplier,
+                    "unit_price": payload.unit_price.quantize(Decimal("0.01"))
+                    if payload.unit_price is not None
+                    else None,
                 },
             )
         )
@@ -543,9 +598,13 @@ async def list_stock_movements(
                            m.movement_type, m.delta_on_hand::text AS delta_on_hand,
                            m.delta_reserved::text AS delta_reserved,
                            m.delta_staged::text AS delta_staged,
+                           COALESCE(m.delta_damaged, 0.000)::text AS delta_damaged,
                            m.qty_on_hand_after::text AS qty_on_hand_after,
                            m.qty_reserved_after::text AS qty_reserved_after,
                            m.qty_staged_after::text AS qty_staged_after,
+                           COALESCE(m.qty_damaged_after, 0.000)::text AS qty_damaged_after,
+                           COALESCE(m.unit_cost_snapshot, 0.000000)::text AS unit_cost_snapshot,
+                           COALESCE(m.total_cost_delta, 0.00)::text AS total_cost_delta,
                            m.from_bin, m.to_bin, m.reference, m.actor, m.reason,
                            to_char(m.created_at AT TIME ZONE 'UTC',
                                    'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
@@ -619,25 +678,48 @@ async def transfer_stock(
     source_on_hand = Decimal(str(source_stock["qty_on_hand"]))
     source_reserved = Decimal(str(source_stock["qty_reserved"]))
     source_staged = Decimal(str(source_stock["qty_staged"]))
-    source_available = source_on_hand - source_reserved - source_staged
+    source_damaged = Decimal(str(source_stock["qty_damaged"] or 0))
+    source_available = source_on_hand - source_reserved - source_staged - source_damaged
     if quantity > source_available:
         raise HTTPException(status_code=409, detail="Insufficient available stock to transfer")
     destination_stock = buckets[destination["id"]]
     destination_on_hand = Decimal(str(destination_stock["qty_on_hand"]))
     destination_reserved = Decimal(str(destination_stock["qty_reserved"]))
     destination_staged = Decimal(str(destination_stock["qty_staged"]))
+    destination_damaged = Decimal(str(destination_stock["qty_damaged"] or 0))
     new_source = source_on_hand - quantity
     new_destination = destination_on_hand + quantity
     if new_destination > MAX_STOCK_QTY:
         raise HTTPException(status_code=422, detail="Destination stock exceeds supported maximum")
-    await db.execute(
-        text("UPDATE warehouse_stock SET qty_on_hand = :qty, updated_at = now() WHERE id = :id"),
-        {"qty": new_source, "id": source_stock["id"]},
+    unit_cost_snap, transfer_cost_base, new_source_val = compute_wac_issue_cost(
+        stock_row=source_stock,
+        issue_base_qty=quantity,
+        new_qty_on_hand=new_source,
     )
     await db.execute(
-        text("UPDATE warehouse_stock SET qty_on_hand = :qty, updated_at = now() WHERE id = :id"),
-        {"qty": new_destination, "id": destination_stock["id"]},
+        text(
+            "UPDATE warehouse_stock SET qty_on_hand = :qty, total_cost_value = :val, updated_at = now() WHERE id = :id"
+        ),
+        {"qty": new_source, "val": new_source_val, "id": source_stock["id"]},
     )
+    if transfer_cost_base > Decimal("0.00"):
+        await db.execute(
+            text("UPDATE warehouse_stock SET qty_on_hand = qty_on_hand, updated_at = now() WHERE id = :id"),
+            {"id": destination_stock["id"]},
+        )
+        await apply_wac_receipt(
+            db,
+            tenant_id=tenant["id"],
+            warehouse_id=destination["id"],
+            part_id=part["id"],
+            accepted_base_qty=quantity,
+            added_cost_base=transfer_cost_base,
+        )
+    else:
+        await db.execute(
+            text("UPDATE warehouse_stock SET qty_on_hand = :qty, updated_at = now() WHERE id = :id"),
+            {"qty": new_destination, "id": destination_stock["id"]},
+        )
     reference = (payload.reference or f"transfer:{uuid.uuid4().hex[:12]}").strip()
     common = {
         "tenant_id": tenant["id"],
@@ -658,6 +740,9 @@ async def transfer_stock(
         after_on_hand=new_source,
         after_reserved=source_reserved,
         after_staged=source_staged,
+        after_damaged=source_damaged,
+        unit_cost_snapshot=unit_cost_snap,
+        total_cost_delta=-transfer_cost_base,
         **common,
     )
     await _insert_movement(
@@ -670,6 +755,9 @@ async def transfer_stock(
         after_on_hand=new_destination,
         after_reserved=destination_reserved,
         after_staged=destination_staged,
+        after_damaged=destination_damaged,
+        unit_cost_snapshot=unit_cost_snap,
+        total_cost_delta=transfer_cost_base,
         **common,
     )
     await _emit_stock_alert(
@@ -677,7 +765,7 @@ async def transfer_stock(
         tenant_id=tenant["id"],
         part=part,
         before=source_available,
-        after=new_source - source_reserved - source_staged,
+        after=new_source - source_reserved - source_staged - source_damaged,
     )
     await write_governance_audit(
         db,
@@ -783,22 +871,44 @@ async def _order_stock_movement(
     )
     order_reserved = Decimal(str(reserved_for_order or 0))
     order_staged = Decimal(str(staged_for_order or 0))
+    damaged = Decimal(str(stock["qty_damaged"] or 0))
     reference = (payload.reference or f"{order['order_number']}").strip()
+    unit_cost_snap = Decimal(str(stock["unit_cost_avg"] or 0))
+    issue_cost_base = Decimal("0.00")
     if dispatch:
-        if quantity > order_staged or quantity > staged or quantity > on_hand:
+        if quantity > order_staged or quantity > staged or (on_hand - quantity) < (reserved + damaged):
             raise HTTPException(status_code=409, detail="Dispatch quantity exceeds staged stock")
         new_on_hand = on_hand - quantity
         new_staged = staged - quantity
+        unit_cost_snap, issue_cost_base, new_total_val = compute_wac_issue_cost(
+            stock_row=stock,
+            issue_base_qty=quantity,
+            new_qty_on_hand=new_on_hand,
+        )
         await db.execute(
             text(
                 """
                 UPDATE warehouse_stock
-                SET qty_on_hand = :on_hand, qty_staged = :staged, updated_at = now()
+                SET qty_on_hand = :on_hand,
+                    qty_staged = :staged,
+                    total_cost_value = :total_val,
+                    updated_at = now()
                 WHERE id = :id
                 """
             ),
-            {"on_hand": new_on_hand, "staged": new_staged, "id": stock["id"]},
+            {"on_hand": new_on_hand, "staged": new_staged, "total_val": new_total_val, "id": stock["id"]},
         )
+        if unit_cost_snap > Decimal("0.000000"):
+            await db.execute(
+                text(
+                    """
+                    UPDATE order_items
+                    SET unit_cost_snapshot = :ucs
+                    WHERE order_id = :order_id AND part_id = :part_id
+                    """
+                ),
+                {"ucs": unit_cost_snap, "order_id": order_id, "part_id": part_id},
+            )
         movement_type = "dispatch"
         delta_on_hand, delta_reserved, delta_staged = -quantity, Decimal("0"), -quantity
     else:
@@ -823,7 +933,7 @@ async def _order_stock_movement(
             -quantity,
             quantity,
         )
-    await _insert_movement(
+    mv_id = await _insert_movement(
         db,
         tenant_id=tenant["id"],
         warehouse_id=warehouse["id"],
@@ -836,12 +946,44 @@ async def _order_stock_movement(
         after_on_hand=new_on_hand,
         after_reserved=reserved - quantity if not dispatch else reserved,
         after_staged=new_staged,
+        after_damaged=damaged,
+        unit_cost_snapshot=unit_cost_snap,
+        total_cost_delta=-issue_cost_base if dispatch else Decimal("0.00"),
         from_bin=payload.bin_code if dispatch else None,
         to_bin=payload.bin_code if not dispatch else None,
         reference=reference,
         actor=auth.role,
         reason="outbound_dispatch" if dispatch else "outbound_stage",
     )
+    if dispatch and issue_cost_base > Decimal("0.00"):
+        base_curr = await get_tenant_base_currency(db, tenant["id"])
+        await PostingEngine.create_journal(
+            db,
+            tenant_id=tenant["id"],
+            actor=auth.role,
+            entry_date=datetime.now(UTC).date(),
+            currency=base_curr,
+            description=f"COGS dispatch for {order['order_number']}",
+            lines=(
+                {
+                    "account_code": "511111",
+                    "debit": issue_cost_base,
+                    "credit": Decimal("0.00"),
+                    "description": f"COGS for order {order['order_number']}",
+                },
+                {
+                    "account_code": "114100",
+                    "debit": Decimal("0.00"),
+                    "credit": issue_cost_base,
+                    "description": f"Inventory issued for {order['order_number']}",
+                },
+            ),
+            status_target="posted",
+            allow_control_accounts=True,
+            source_type="stock_dispatch",
+            source_id=f"{order_id}:{part_id}:{mv_id}",
+            idempotency_key=f"dispatch_cogs:{order_id}:{part_id}:{mv_id}",
+        )
     await write_governance_audit(
         db,
         tenant_id=tenant["id"],
@@ -935,6 +1077,10 @@ async def _order_for_payment(
                 text(
                     f"""
                     SELECT id, order_number, currency, total_amount, customer_phone,
+                           portal_client_id, invoiced_at,
+                           COALESCE(fx_rate_to_base, 1.00000000) AS fx_rate_to_base,
+                           COALESCE(base_currency_code, 'YER') AS base_currency_code,
+                           COALESCE(base_total_amount, total_amount) AS base_total_amount,
                            status::text AS status
                     FROM orders WHERE id::text = :order_id AND tenant_id = :tenant_id
                     {lock_clause}
@@ -1013,7 +1159,12 @@ async def _payment_out(db: AsyncSession, payment_id: object) -> PaymentOut:
                            p.order_id::text AS order_id, o.order_number,
                            p.parent_payment_id::text AS parent_payment_id, p.kind,
                            p.invoice_ref, p.subscription_ref, p.amount::text AS amount,
-                           p.currency, p.payment_method, p.transaction_ref, p.proof_url,
+                           p.currency,
+                           COALESCE(p.base_currency_code, t.default_currency, 'YER') AS base_currency_code,
+                           COALESCE(p.fx_rate_to_base, 1.00000000)::numeric(18,8)::text AS fx_rate_to_base,
+                           COALESCE(p.base_amount, p.amount)::numeric(14,2)::text AS base_amount,
+                           COALESCE(p.realized_fx_gain_loss_base, 0.00)::numeric(14,2)::text AS realized_fx_gain_loss_base,
+                           p.payment_method, p.transaction_ref, p.proof_url,
                            p.status, p.notes, p.created_by,
                            to_char(p.created_at AT TIME ZONE 'UTC',
                                    'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
@@ -1103,6 +1254,11 @@ async def _record_payment(
                     "balance_due": str(max(due, Decimal("0"))),
                 },
             )
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
+    fx_rate, fx_captured_at, _fx_src = await resolve_spot_fx_rate(
+        db, tenant_id=tenant["id"], from_currency=currency, to_currency=base_curr
+    )
+    base_amount = convert_money(amount, fx_rate)
     payment_id = uuid.uuid4()
     actor_value = "portal_buyer" if portal else actor
     row = (
@@ -1112,12 +1268,16 @@ async def _record_payment(
                     """
                     INSERT INTO payment_transactions (
                         id, tenant_id, order_id, kind, invoice_ref, subscription_ref,
-                        amount, currency, payment_method, transaction_ref, proof_url,
+                        amount, currency, base_currency_code, fx_rate_to_base,
+                        fx_rate_captured_at, base_amount,
+                        payment_method, transaction_ref, proof_url,
                         status, notes, created_by
                     )
                     VALUES (
                         :id, :tenant_id, :order_id, 'payment', :invoice_ref, :subscription_ref,
-                        :amount, :currency, :payment_method, :transaction_ref, :proof_url,
+                        :amount, :currency, :base_currency_code, :fx_rate_to_base,
+                        :fx_rate_captured_at, :base_amount,
+                        :payment_method, :transaction_ref, :proof_url,
                         'pending', :notes, :created_by
                     )
                     ON CONFLICT (tenant_id, transaction_ref) DO NOTHING
@@ -1132,6 +1292,10 @@ async def _record_payment(
                     "subscription_ref": subscription_ref.strip() if subscription_ref else None,
                     "amount": amount,
                     "currency": currency,
+                    "base_currency_code": base_curr,
+                    "fx_rate_to_base": fx_rate,
+                    "fx_rate_captured_at": fx_captured_at,
+                    "base_amount": base_amount,
                     "payment_method": method,
                     "transaction_ref": transaction_ref,
                     "proof_url": proof_url,
@@ -1324,18 +1488,40 @@ async def settle_payment(
             raise HTTPException(
                 status_code=409, detail="Settling this payment would overpay the order"
             )
+    base_curr = await get_tenant_base_currency(db, tenant["id"])
+    pay_curr = str(payment["currency"]).strip().upper()
+    settle_fx, settle_fx_at, _fx_src = await resolve_spot_fx_rate(
+        db, tenant_id=tenant["id"], from_currency=pay_curr, to_currency=base_curr
+    )
+    pay_amount = Decimal(str(payment["amount"]))
+    settle_base_amount = convert_money(pay_amount, settle_fx)
+
     row = (
         (
             await db.execute(
                 text(
                     """
                     UPDATE payment_transactions
-                    SET status = 'settled', settled_by = :actor, settled_at = now()
+                    SET status = 'settled',
+                        settled_by = :actor,
+                        settled_at = now(),
+                        base_currency_code = :base_curr,
+                        fx_rate_to_base = :fx_rate,
+                        fx_rate_captured_at = :fx_at,
+                        base_amount = :base_amt
                     WHERE id = :payment_id AND tenant_id = :tenant_id AND status = 'pending'
                     RETURNING id
                     """
                 ),
-                {"actor": auth.role, "payment_id": parsed_id, "tenant_id": tenant["id"]},
+                {
+                    "actor": auth.role,
+                    "payment_id": parsed_id,
+                    "tenant_id": tenant["id"],
+                    "base_curr": base_curr,
+                    "fx_rate": settle_fx,
+                    "fx_at": settle_fx_at,
+                    "base_amt": settle_base_amount,
+                },
             )
         )
         .mappings()
@@ -1352,18 +1538,100 @@ async def settle_payment(
         actor=auth.role,
         notes=notes,
     )
+
+    target_code = "212000"
+    target_account_id: uuid.UUID | None = None
+    counterparty_ref = (
+        str(order["customer_phone"]) if order and order["customer_phone"] else None
+    )
+    is_order_invoiced = bool(
+        order is not None
+        and (order["invoiced_at"] is not None or order["status"] == "fulfilled")
+    )
+    if is_order_invoiced:
+        target_code = "112100"
+        if order["portal_client_id"]:
+            c_row = (
+                (
+                    await db.execute(
+                        text(
+                            "SELECT id, workshop_name, client_code, coa_account_code FROM portal_clients WHERE id = :cid"
+                        ),
+                        {"cid": order["portal_client_id"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if c_row:
+                if c_row["coa_account_code"]:
+                    found_acc = await account_ids_by_code(
+                        db, tenant["id"], [str(c_row["coa_account_code"])]
+                    )
+                    if str(c_row["coa_account_code"]) in found_acc:
+                        target_account_id = found_acc[str(c_row["coa_account_code"])]
+                if target_account_id is None:
+                    sub = await provision_subledger_account(
+                        db,
+                        tenant_id=tenant["id"],
+                        subledger_type="customer",
+                        partner_ref=str(c_row["id"]),
+                        name_en=str(c_row["workshop_name"]),
+                        name_ar=str(c_row["workshop_name"]),
+                    )
+                    target_account_id = uuid.UUID(str(sub["id"]))
+                    await db.execute(
+                        text("UPDATE portal_clients SET coa_account_code = :c WHERE id = :cid"),
+                        {"c": str(sub["code"]), "cid": c_row["id"]},
+                    )
+                if not counterparty_ref:
+                    counterparty_ref = str(c_row["client_code"])
+
     await post_payment_journal(
         db,
         tenant_id=tenant["id"],
         payment_id=parsed_id,
-        amount=Decimal(str(payment["amount"])),
-        currency=str(payment["currency"]),
+        amount=pay_amount,
+        currency=pay_curr,
         payment_method=str(payment["payment_method"]),
         actor=auth.role,
-        counterparty_ref=str(order["customer_phone"])
-        if order and order["customer_phone"]
-        else None,
+        counterparty_ref=counterparty_ref,
+        target_account_code=target_code,
+        target_account_id=target_account_id,
+        fx_rate_to_base=settle_fx,
+        entry_date=datetime.now(UTC).date(),
     )
+
+    if is_order_invoiced and pay_curr != base_curr:
+        order_fx = Decimal(str(order["fx_rate_to_base"] or 1))
+        hist_base = convert_money(pay_amount, order_fx)
+        if settle_base_amount != hist_base:
+            partner_acc_uuid = target_account_id
+            if partner_acc_uuid is None:
+                await ensure_default_accounts(db, tenant["id"])
+                ar_map = await account_ids_by_code(db, tenant["id"], ["112100"])
+                partner_acc_uuid = ar_map["112100"]
+            _rfx_jid, signed_fx = await PostingEngine.post_realized_fx_adjustment(
+                db,
+                tenant_id=tenant["id"],
+                partner_account_id=partner_acc_uuid,
+                source_type="payment_settlement_fx",
+                source_id=str(parsed_id),
+                entry_date=datetime.now(UTC).date(),
+                doc_currency=pay_curr,
+                historical_base_amount=hist_base,
+                settlement_base_amount=settle_base_amount,
+                is_receivable=True,
+                counterparty_type="client" if counterparty_ref else None,
+                counterparty_ref=counterparty_ref,
+                actor=auth.role,
+            )
+            await db.execute(
+                text(
+                    "UPDATE payment_transactions SET realized_fx_gain_loss_base = :rfx WHERE id = :pid"
+                ),
+                {"rfx": signed_fx, "pid": parsed_id},
+            )
     await write_governance_audit(
         db,
         tenant_id=tenant["id"],
@@ -1407,8 +1675,11 @@ async def refund_payment(
             await db.execute(
                 text(
                     """
-                    SELECT id, order_id, kind, amount, currency, payment_method,
-                           invoice_ref, subscription_ref, status
+                    SELECT id, order_id, kind, amount, currency,
+                           COALESCE(base_currency_code, 'YER') AS base_currency_code,
+                           COALESCE(fx_rate_to_base, 1.00000000) AS fx_rate_to_base,
+                           fx_rate_captured_at,
+                           payment_method, invoice_ref, subscription_ref, status
                     FROM payment_transactions
                     WHERE id = :payment_id AND tenant_id = :tenant_id
                     FOR UPDATE
@@ -1448,6 +1719,8 @@ async def refund_payment(
             status_code=409,
             detail={"code": "refund_exceeds_remaining", "remaining_refundable": str(remaining)},
         )
+    orig_fx = Decimal(str(original["fx_rate_to_base"] or 1))
+    refund_base_amount = convert_money(amount, orig_fx)
     refund_id = uuid.uuid4()
     refund_row = (
         (
@@ -1456,12 +1729,16 @@ async def refund_payment(
                     """
                     INSERT INTO payment_transactions (
                         id, tenant_id, order_id, parent_payment_id, kind, invoice_ref,
-                        subscription_ref, amount, currency, payment_method, transaction_ref,
+                        subscription_ref, amount, currency, base_currency_code, fx_rate_to_base,
+                        fx_rate_captured_at, base_amount,
+                        payment_method, transaction_ref,
                         status, notes, created_by, settled_by, settled_at
                     )
                     VALUES (
                         :id, :tenant_id, :order_id, :parent_id, 'refund', :invoice_ref,
-                        :subscription_ref, :amount, :currency, :payment_method, :transaction_ref,
+                        :subscription_ref, :amount, :currency, :base_curr, :fx_rate,
+                        COALESCE(:fx_at, now()), :base_amt,
+                        :payment_method, :transaction_ref,
                         'settled', :notes, :actor, :actor, now()
                     )
                     ON CONFLICT (tenant_id, transaction_ref) DO NOTHING
@@ -1477,6 +1754,10 @@ async def refund_payment(
                     "subscription_ref": original["subscription_ref"],
                     "amount": amount,
                     "currency": original["currency"],
+                    "base_curr": original["base_currency_code"],
+                    "fx_rate": orig_fx,
+                    "fx_at": original["fx_rate_captured_at"],
+                    "base_amt": refund_base_amount,
                     "payment_method": original["payment_method"],
                     "transaction_ref": transaction_ref,
                     "notes": notes,
@@ -1500,8 +1781,20 @@ async def refund_payment(
         notes=notes,
     )
     refund_order = None
+    refund_target_code = "212000"
+    refund_target_id: uuid.UUID | None = None
     if original["order_id"] is not None:
         refund_order = await _order_for_payment(db, tenant["id"], str(original["order_id"]))
+        if refund_order["invoiced_at"] is not None or refund_order["status"] == "fulfilled":
+            refund_target_code = "112100"
+            if refund_order["portal_client_id"]:
+                c_acc = await db.scalar(
+                    text("SELECT coa_account_code FROM portal_clients WHERE id = :cid"),
+                    {"cid": refund_order["portal_client_id"]},
+                )
+                if c_acc:
+                    found_acc = await account_ids_by_code(db, tenant["id"], [str(c_acc)])
+                    refund_target_id = found_acc.get(str(c_acc))
     await post_payment_journal(
         db,
         tenant_id=tenant["id"],
@@ -1511,6 +1804,10 @@ async def refund_payment(
         payment_method=str(original["payment_method"]),
         actor=auth.role,
         refund=True,
+        target_account_code=refund_target_code,
+        target_account_id=refund_target_id,
+        fx_rate_to_base=orig_fx,
+        entry_date=datetime.now(UTC).date(),
         counterparty_ref=(
             str(refund_order["customer_phone"])
             if refund_order and refund_order["customer_phone"]

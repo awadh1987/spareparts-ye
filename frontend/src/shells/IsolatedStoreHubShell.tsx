@@ -103,7 +103,7 @@ export const IsolatedStoreHubShell: React.FC = () => {
       if (b.storeSlug !== activeStore.slug) continue;
       const part = storeParts.find((p) => p.id === b.partId);
       if (!part) continue;
-      sum += b.onHand * (part.unitCost || part.unitPrice * 0.72);
+      sum += b.onHand * (part.unitCost ?? 0);
     }
     return Math.round(sum);
   }, [state.stockBuckets, activeStore.slug, storeParts]);
@@ -113,8 +113,8 @@ export const IsolatedStoreHubShell: React.FC = () => {
     let cr = 0;
     for (const j of storeJournals) {
       for (const l of j.lines) {
-        dr += l.debit;
-        cr += l.credit;
+        dr += l.baseDebit ?? l.debit;
+        cr += l.baseCredit ?? l.credit;
       }
     }
     return {
