@@ -27,6 +27,51 @@ import type {
 import { createStoreCoa6Nodes } from "../utils/coa6Engine.ts";
 import { buildDocumentQrCode } from "../utils/qrVerify.tsx";
 
+export const DEFAULT_SAAS_PLANS: SaasPlanDefinition[] = [
+  {
+    id: "starter",
+    nameAr: "باقة البداية (Starter)",
+    nameEn: "Starter Store",
+    audienceAr: "لمتاجر التجزئة الفردية ومراكز الصيانة المحلية",
+    audienceEn: "For single-counter spare parts shops and local workshops",
+    prices: { YER: 15000, USD: 29, SAR: 110 },
+    maxParts: 500,
+    maxWarehouses: 1,
+    maxStaffSeats: 3,
+    marketplaceIncluded: true,
+    doubleEntryIncluded: false,
+    governanceIncluded: false,
+  },
+  {
+    id: "pro",
+    nameAr: "الباقة الاحترافية (Pro)",
+    nameEn: "Pro Operations",
+    audienceAr: "لموزعي قطع الغيار متعددي المستودعات والسوق المفتوح",
+    audienceEn: "For multi-warehouse parts distributors and active marketplace sellers",
+    prices: { YER: 35000, USD: 69, SAR: 260 },
+    maxParts: 5000,
+    maxWarehouses: 5,
+    maxStaffSeats: 12,
+    marketplaceIncluded: true,
+    doubleEntryIncluded: true,
+    governanceIncluded: true,
+  },
+  {
+    id: "enterprise",
+    nameAr: "باقة المؤسسات والوكالات (Enterprise)",
+    nameEn: "Enterprise & Agencies",
+    audienceAr: "لوكالات السيارات وموردي المولدات الصناعية متعددي الفروع",
+    audienceEn: "For regional automotive agencies and heavy industrial genset suppliers",
+    prices: { YER: 75000, USD: 149, SAR: 560 },
+    maxParts: 50000,
+    maxWarehouses: 25,
+    maxStaffSeats: 50,
+    marketplaceIncluded: true,
+    doubleEntryIncluded: true,
+    governanceIncluded: true,
+  },
+];
+
 export const DEFAULT_PLATFORM_STUDIO_CONFIG: PlatformStudioConfig = {
   platformBrandAr: "منصة قطع الغيار والمستودعات الموحدة (SPMP)",
   platformBrandEn: "SPMP Unified Spare Parts Platform",
@@ -311,50 +356,7 @@ export function createDemoSpmpState(): SpmpSeedState {
       },
     ],
 
-    plans: [
-      {
-        id: "starter",
-        nameAr: "باقة البداية (Starter)",
-        nameEn: "Starter Store",
-        audienceAr: "لمتاجر التجزئة الفردية ومراكز الصيانة المحلية",
-        audienceEn: "For single-counter spare parts shops and local workshops",
-        prices: { YER: 15000, USD: 29, SAR: 110 },
-        maxParts: 500,
-        maxWarehouses: 1,
-        maxStaffSeats: 3,
-        marketplaceIncluded: true,
-        doubleEntryIncluded: false,
-        governanceIncluded: false,
-      },
-      {
-        id: "pro",
-        nameAr: "الباقة الاحترافية (Pro)",
-        nameEn: "Pro Operations",
-        audienceAr: "لموزعي قطع الغيار متعددي المستودعات والسوق المفتوح",
-        audienceEn: "For multi-warehouse parts distributors and active marketplace sellers",
-        prices: { YER: 35000, USD: 69, SAR: 260 },
-        maxParts: 5000,
-        maxWarehouses: 5,
-        maxStaffSeats: 12,
-        marketplaceIncluded: true,
-        doubleEntryIncluded: true,
-        governanceIncluded: true,
-      },
-      {
-        id: "enterprise",
-        nameAr: "باقة المؤسسات والوكالات (Enterprise)",
-        nameEn: "Enterprise & Agencies",
-        audienceAr: "لوكالات السيارات وموردي المولدات الصناعية متعددي الفروع",
-        audienceEn: "For regional automotive agencies and heavy industrial genset suppliers",
-        prices: { YER: 75000, USD: 149, SAR: 560 },
-        maxParts: 50000,
-        maxWarehouses: 25,
-        maxStaffSeats: 50,
-        marketplaceIncluded: true,
-        doubleEntryIncluded: true,
-        governanceIncluded: true,
-      },
-    ],
+    plans: DEFAULT_SAAS_PLANS.map((p) => ({ ...p, prices: { ...p.prices } })),
 
     warehouses: [
       {
@@ -1511,56 +1513,56 @@ export function createDemoSpmpState(): SpmpSeedState {
         status: "posted",
         lines: [
           {
-            accountCode: "1110",
+            accountCode: "111111",
             accountNameAr: "خزينة النقد الرئيسية (Cash Vault)",
             accountNameEn: "Main Cash Vault",
             debit: 850000,
             credit: 0,
           },
           {
-            accountCode: "1111",
+            accountCode: "111211",
             accountNameAr: "بنك الكريمي وام فلوس (Kuraimi)",
             accountNameEn: "Kuraimi Bank & M-Floos",
             debit: 1650000,
             credit: 0,
           },
           {
-            accountCode: "1112",
+            accountCode: "111212",
             accountNameAr: "محفظة جوالي الإلكترونية (Jawali)",
             accountNameEn: "Jawali Mobile Wallet",
             debit: 420000,
             credit: 0,
           },
           {
-            accountCode: "1113",
+            accountCode: "111213",
             accountNameAr: "محفظة ون كاش (OneCash)",
             accountNameEn: "OneCash Digital Wallet",
             debit: 310000,
             credit: 0,
           },
           {
-            accountCode: "1114",
+            accountCode: "111214",
             accountNameAr: "محفظة جيب (Jeeb)",
             accountNameEn: "Jeeb Wallet",
             debit: 190000,
             credit: 0,
           },
           {
-            accountCode: "1115",
+            accountCode: "111215",
             accountNameAr: "الحساب البنكي التجاري (Corporate Bank)",
             accountNameEn: "Corporate Bank Account",
             debit: 2400000,
             credit: 0,
           },
           {
-            accountCode: "1130",
+            accountCode: "114100",
             accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
             accountNameEn: "Spare Parts Merchandise Inventory",
             debit: 3770000,
             credit: 0,
           },
           {
-            accountCode: "3110",
+            accountCode: "311111",
             accountNameAr: "رأس مال المتجر والأرباح المبقاة",
             accountNameEn: "Store Capital & Opening Equity",
             debit: 0,
@@ -1582,14 +1584,14 @@ export function createDemoSpmpState(): SpmpSeedState {
         partnerName: "مؤسسة الخليج لتوزيع الفلاتر الألمانية",
         lines: [
           {
-            accountCode: "1130",
+            accountCode: "114100",
             accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
             accountNameEn: "Spare Parts Merchandise Inventory",
             debit: 201600,
             credit: 0,
           },
           {
-            accountCode: "2110",
+            accountCode: "211100",
             accountNameAr: "ذمم الموردين التجارية (Accounts Payable)",
             accountNameEn: "Vendor Accounts Payable",
             debit: 0,
@@ -1611,14 +1613,14 @@ export function createDemoSpmpState(): SpmpSeedState {
         partnerName: "مركز سبأ لخدمة الفلاتر والزيوت",
         lines: [
           {
-            accountCode: "1112",
+            accountCode: "111212",
             accountNameAr: "محفظة جوالي الإلكترونية (Jawali)",
             accountNameEn: "Jawali Mobile Wallet",
             debit: 39000,
             credit: 0,
           },
           {
-            accountCode: "4110",
+            accountCode: "411111",
             accountNameAr: "إيرادات مبيعات قطع الغيار والمولدات",
             accountNameEn: "Spare Parts & Genset Sales Revenue",
             debit: 0,
@@ -1640,14 +1642,14 @@ export function createDemoSpmpState(): SpmpSeedState {
         partnerName: "مركز النخبة لصيانة السيارات الحديثة",
         lines: [
           {
-            accountCode: "1120",
+            accountCode: "112100",
             accountNameAr: "ذمم العملاء التجارية (Accounts Receivable)",
             accountNameEn: "Client Accounts Receivable",
             debit: 168000,
             credit: 0,
           },
           {
-            accountCode: "4110",
+            accountCode: "411111",
             accountNameAr: "إيرادات مبيعات قطع الغيار والمولدات",
             accountNameEn: "Spare Parts & Genset Sales Revenue",
             debit: 0,
@@ -1668,35 +1670,35 @@ export function createDemoSpmpState(): SpmpSeedState {
         status: "posted",
         lines: [
           {
-            accountCode: "1110",
+            accountCode: "111111",
             accountNameAr: "خزينة النقد الرئيسية (Cash Vault)",
             accountNameEn: "Main Cash Vault",
             debit: 2400,
             credit: 0,
           },
           {
-            accountCode: "1111",
+            accountCode: "111211",
             accountNameAr: "بنك الكريمي وام فلوس (Kuraimi)",
             accountNameEn: "Kuraimi Bank & M-Floos",
             debit: 4800,
             credit: 0,
           },
           {
-            accountCode: "1115",
+            accountCode: "111215",
             accountNameAr: "الحساب البنكي التجاري (Corporate Bank)",
             accountNameEn: "Corporate Bank Account",
             debit: 14500,
             credit: 0,
           },
           {
-            accountCode: "1130",
+            accountCode: "114100",
             accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
             accountNameEn: "Spare Parts Merchandise Inventory",
             debit: 5195,
             credit: 0,
           },
           {
-            accountCode: "3110",
+            accountCode: "311111",
             accountNameAr: "رأس مال المتجر والأرباح المبقاة",
             accountNameEn: "Store Capital & Opening Equity",
             debit: 0,
@@ -1718,14 +1720,14 @@ export function createDemoSpmpState(): SpmpSeedState {
         partnerName: "مستشفى السلام التخصصي — وحدة الطاقة",
         lines: [
           {
-            accountCode: "1115",
+            accountCode: "111215",
             accountNameAr: "الحساب البنكي التجاري (Corporate Bank)",
             accountNameEn: "Corporate Bank Account",
             debit: 250.5,
             credit: 0,
           },
           {
-            accountCode: "4110",
+            accountCode: "411111",
             accountNameAr: "إيرادات مبيعات قطع الغيار والمولدات",
             accountNameEn: "Spare Parts & Genset Sales Revenue",
             debit: 0,
@@ -1746,42 +1748,42 @@ export function createDemoSpmpState(): SpmpSeedState {
         status: "posted",
         lines: [
           {
-            accountCode: "1110",
+            accountCode: "111111",
             accountNameAr: "خزينة النقد الرئيسية (Cash Vault)",
             accountNameEn: "Main Cash Vault",
             debit: 6500,
             credit: 0,
           },
           {
-            accountCode: "1111",
+            accountCode: "111211",
             accountNameAr: "بنك الكريمي وام فلوس (Kuraimi)",
             accountNameEn: "Kuraimi Bank & M-Floos",
             debit: 12000,
             credit: 0,
           },
           {
-            accountCode: "1113",
+            accountCode: "111213",
             accountNameAr: "محفظة ون كاش (OneCash)",
             accountNameEn: "OneCash Digital Wallet",
             debit: 4400,
             credit: 0,
           },
           {
-            accountCode: "1115",
+            accountCode: "111215",
             accountNameAr: "الحساب البنكي التجاري (Corporate Bank)",
             accountNameEn: "Corporate Bank Account",
             debit: 28000,
             credit: 0,
           },
           {
-            accountCode: "1130",
+            accountCode: "114100",
             accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
             accountNameEn: "Spare Parts Merchandise Inventory",
             debit: 15260,
             credit: 0,
           },
           {
-            accountCode: "3110",
+            accountCode: "311111",
             accountNameAr: "رأس مال المتجر والأرباح المبقاة",
             accountNameEn: "Store Capital & Opening Equity",
             debit: 0,
@@ -1803,14 +1805,14 @@ export function createDemoSpmpState(): SpmpSeedState {
         partnerName: "الشركة الوطنية للخدمات الملاحية — ميناء عدن",
         lines: [
           {
-            accountCode: "1120",
+            accountCode: "112100",
             accountNameAr: "ذمم العملاء التجارية (Accounts Receivable)",
             accountNameEn: "Client Accounts Receivable",
             debit: 840,
             credit: 0,
           },
           {
-            accountCode: "4110",
+            accountCode: "411111",
             accountNameAr: "إيرادات مبيعات قطع الغيار والمولدات",
             accountNameEn: "Spare Parts & Genset Sales Revenue",
             debit: 0,
@@ -2245,10 +2247,10 @@ export function isDemoDataEnabled(): boolean {
  * demo stores/parts/orders exist only when the explicit demo flag is set.
  */
 export function createInitialSpmpState(): SpmpSeedState {
-  const demo = createDemoSpmpState();
-  if (isDemoDataEnabled()) return demo;
+  if (import.meta.env.VITE_ENABLE_DEMO_DATA === "true") return createDemoSpmpState();
   return {
-    ...demo,
+    plans: DEFAULT_SAAS_PLANS.map((p) => ({ ...p, prices: { ...p.prices } })),
+    platformConfig: { ...DEFAULT_PLATFORM_STUDIO_CONFIG },
     stores: [],
     warehouses: [],
     parts: [],

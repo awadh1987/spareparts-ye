@@ -17,8 +17,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounting import (
+    PostingEngine,
     ensure_default_accounts,
-    post_journal_entry,
+    provision_subledger_account,
 )
 from app.governance_audit import write_governance_audit
 from app.main import (
@@ -37,24 +38,57 @@ MAX_QTY = Decimal("999999999.999")
 
 
 class AccountCreateIn(BaseModel):
-    code: str = Field(min_length=1, max_length=24)
+    code: str = Field(pattern=r"^[1-6][0-9]{5}([0-9]{2})?$", min_length=6, max_length=24)
+    parent_code: str | None = Field(default=None, max_length=24)
+    level: int | None = Field(default=None, ge=1, le=6)
     name_en: str = Field(min_length=1, max_length=120)
     name_ar: str = Field(min_length=1, max_length=120)
     category: Literal["asset", "liability", "equity", "revenue", "cogs", "expense"]
     normal_balance: Literal["debit", "credit"]
+    is_postable: bool = True
+    is_control_account: bool = False
 
 
-class AccountOut(AccountCreateIn):
+class AccountOut(BaseModel):
     id: str
+    code: str
+    parent_code: str | None = None
+    level: int = 6
+    name_en: str
+    name_ar: str
+    category: Literal["asset", "liability", "equity", "revenue", "cogs", "expense"]
+    normal_balance: Literal["debit", "credit"]
+    account_nature: Literal["DEBIT", "CREDIT"] = "DEBIT"
     is_system: bool
     is_active: bool
+    is_postable: bool = True
+    is_control_account: bool = False
+    subledger_type: str | None = None
+    partner_ref: str | None = None
+    legacy_code: str | None = None
+
+
+class SubledgerProvisionIn(BaseModel):
+    subledger_type: Literal["customer", "vendor"]
+    partner_ref: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    name_ar: str = Field(min_length=1, max_length=120)
 
 
 class JournalLineIn(BaseModel):
-    account_id: str
+    account_id: str | None = None
+    account_code: str | None = None
     debit: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
     credit: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
     description: str | None = Field(default=None, max_length=240)
+
+    @model_validator(mode="after")
+    def require_account_ref(self) -> JournalLineIn:
+        if not (self.account_id and self.account_id.strip()) and not (
+            self.account_code and self.account_code.strip()
+        ):
+            raise ValueError("Either account_id or account_code must be provided")
+        return self
 
 
 class JournalLineOut(BaseModel):
@@ -75,6 +109,7 @@ class JournalCreateIn(BaseModel):
     counterparty_type: Literal["client", "vendor"] | None = None
     counterparty_ref: str | None = Field(default=None, max_length=120)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=120)
+    mode: Literal["draft", "submit", "direct_post"] = "direct_post"
 
     @model_validator(mode="after")
     def require_counterparty_pair(self) -> JournalCreateIn:
@@ -93,16 +128,31 @@ class JournalOut(BaseModel):
     entry_date: str
     currency: str
     description: str
+    status: str = "posted"
     source_type: str | None
     source_id: str | None
     counterparty_type: str | None
     counterparty_ref: str | None
     reverses_entry_id: str | None
-    posted_by: str
-    posted_at: str
+    is_reversed: bool = False
+    created_by: str | None = None
+    created_at: str | None = None
+    submitted_by: str | None = None
+    submitted_at: str | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
+    rejected_by: str | None = None
+    rejected_at: str | None = None
+    rejection_reason: str | None = None
+    posted_by: str | None = None
+    posted_at: str | None = None
     lines: list[JournalLineOut]
     debit_total: str
     credit_total: str
+
+
+class RejectJournalIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=300)
 
 
 class ReverseJournalIn(BaseModel):
@@ -244,12 +294,21 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
             await db.execute(
                 text(
                     """
-                    SELECT id::text AS id, entry_number, entry_date::text AS entry_date,
-                           currency, description, source_type, source_id, counterparty_type,
-                           counterparty_ref, reverses_entry_id::text AS reverses_entry_id,
-                           posted_by, posted_at
-                    FROM accounting_journal_entries
-                    WHERE tenant_id = :tenant_id AND id = :entry_id
+                    SELECT e.id::text AS id, e.entry_number, e.entry_date::text AS entry_date,
+                           e.currency, e.description, e.status, e.source_type, e.source_id,
+                           e.counterparty_type, e.counterparty_ref,
+                           e.reverses_entry_id::text AS reverses_entry_id,
+                           EXISTS(
+                               SELECT 1 FROM accounting_journal_entries rev
+                               WHERE rev.tenant_id = e.tenant_id AND rev.reverses_entry_id = e.id
+                           ) AS is_reversed,
+                           e.created_by, e.created_at,
+                           e.submitted_by, e.submitted_at,
+                           e.approved_by, e.approved_at,
+                           e.rejected_by, e.rejected_at, e.rejection_reason,
+                           e.posted_by, e.posted_at
+                    FROM accounting_journal_entries e
+                    WHERE e.tenant_id = :tenant_id AND e.id = :entry_id
                     """
                 ),
                 {"tenant_id": tenant_id, "entry_id": entry_id},
@@ -284,7 +343,14 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
     debit = sum((Decimal(line["debit"]) for line in lines), Decimal("0"))
     credit = sum((Decimal(line["credit"]) for line in lines), Decimal("0"))
     return JournalOut(
-        **{**row, "posted_at": _format_timestamp(row["posted_at"])},
+        **{
+            **row,
+            "created_at": _format_timestamp(row["created_at"]),
+            "submitted_at": _format_timestamp(row["submitted_at"]),
+            "approved_at": _format_timestamp(row["approved_at"]),
+            "rejected_at": _format_timestamp(row["rejected_at"]),
+            "posted_at": _format_timestamp(row["posted_at"]),
+        },
         lines=[JournalLineOut(**line) for line in lines],
         debit_total=str(debit),
         credit_total=str(credit),
@@ -304,8 +370,9 @@ async def list_accounts(
             await db.execute(
                 text(
                     """
-                    SELECT id::text AS id, code, name_en, name_ar, category,
-                           normal_balance, is_system, is_active
+                    SELECT id::text AS id, code, parent_code, level, name_en, name_ar, category,
+                           normal_balance, account_nature, is_system, is_active,
+                           is_postable, is_control_account, subledger_type, partner_ref, legacy_code
                     FROM accounting_accounts WHERE tenant_id = :tenant_id
                     ORDER BY code
                     """
@@ -320,6 +387,130 @@ async def list_accounts(
     return [AccountOut(**row) for row in rows]
 
 
+@router.get("/accounting/coa-tree")
+async def get_coa_tree(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    _: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, object]:
+    tenant = await _staff_tenant(db, tenant_slug)
+    await ensure_default_accounts(db, tenant["id"])
+    accounts = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT a.id::text AS id, a.code, a.parent_code, a.level,
+                           a.name_en, a.name_ar, a.category, a.normal_balance, a.account_nature,
+                           a.is_system, a.is_active, a.is_postable, a.is_control_account,
+                           a.subledger_type, a.partner_ref, a.legacy_code,
+                           COALESCE(SUM(l.debit) FILTER (WHERE e.status = 'posted'), 0)::numeric(14,2) AS direct_debit,
+                           COALESCE(SUM(l.credit) FILTER (WHERE e.status = 'posted'), 0)::numeric(14,2) AS direct_credit
+                    FROM accounting_accounts a
+                    LEFT JOIN accounting_journal_lines l
+                      ON l.tenant_id = a.tenant_id AND l.account_id = a.id
+                    LEFT JOIN accounting_journal_entries e
+                      ON e.tenant_id = l.tenant_id AND e.id = l.journal_entry_id
+                    WHERE a.tenant_id = :tenant_id
+                    GROUP BY a.id
+                    ORDER BY a.code
+                    """
+                ),
+                {"tenant_id": tenant["id"]},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    await db.commit()
+
+    children: dict[str | None, list[str]] = {}
+    node_map: dict[str, dict[str, object]] = {}
+    for row in accounts:
+        code = str(row["code"])
+        parent = str(row["parent_code"]) if row["parent_code"] else None
+        children.setdefault(parent, []).append(code)
+        node_map[code] = {
+            **row,
+            "direct_debit": Decimal(str(row["direct_debit"])),
+            "direct_credit": Decimal(str(row["direct_credit"])),
+        }
+
+    roll_cache: dict[str, tuple[Decimal, Decimal]] = {}
+
+    def rollup(code: str) -> tuple[Decimal, Decimal]:
+        if code in roll_cache:
+            return roll_cache[code]
+        n = node_map[code]
+        dr = Decimal(str(n["direct_debit"]))
+        cr = Decimal(str(n["direct_credit"]))
+        for child_code in children.get(code, []):
+            cdr, ccr = rollup(child_code)
+            dr += cdr
+            cr += ccr
+        roll_cache[code] = (dr, cr)
+        return dr, cr
+
+    total_dr = Decimal("0.00")
+    total_cr = Decimal("0.00")
+    result_nodes = []
+    for row in accounts:
+        code = str(row["code"])
+        n = node_map[code]
+        dr, cr = rollup(code)
+        total_dr += Decimal(str(n["direct_debit"]))
+        total_cr += Decimal(str(n["direct_credit"]))
+        net = dr - cr if str(n["account_nature"]) == "DEBIT" else cr - dr
+        result_nodes.append(
+            {
+                **row,
+                "direct_debit": f"{n['direct_debit']:.2f}",
+                "direct_credit": f"{n['direct_credit']:.2f}",
+                "rolled_debit": f"{dr:.2f}",
+                "rolled_credit": f"{cr:.2f}",
+                "net_balance": f"{net:.2f}",
+                "children_count": len(children.get(code, [])),
+            }
+        )
+    return {
+        "tenant_slug": tenant["slug"],
+        "total_debit": f"{total_dr:.2f}",
+        "total_credit": f"{total_cr:.2f}",
+        "is_balanced": total_dr == total_cr,
+        "nodes": result_nodes,
+    }
+
+
+@router.post("/accounting/subledgers/provision", response_model=AccountOut, status_code=201)
+async def provision_partner_subledger(
+    payload: SubledgerProvisionIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AccountOut:
+    tenant = await _staff_tenant(db, tenant_slug)
+    row = await provision_subledger_account(
+        db,
+        tenant_id=tenant["id"],
+        subledger_type=payload.subledger_type,
+        partner_ref=payload.partner_ref,
+        name_en=payload.name_en,
+        name_ar=payload.name_ar,
+    )
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],
+        entity_type="accounting_account",
+        entity_id=str(row["id"]),
+        action="subledger_provisioned",
+        actor=auth.actor_id,
+        notes=f"{payload.subledger_type}:{payload.partner_ref}",
+        details={"code": row["code"], "parent_code": row["parent_code"]},
+    )
+    await db.commit()
+    return AccountOut(**row)
+
+
 @router.post("/accounting/accounts", response_model=AccountOut, status_code=201)
 async def create_account(
     payload: AccountCreateIn,
@@ -328,21 +519,74 @@ async def create_account(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AccountOut:
     tenant = await _staff_tenant(db, tenant_slug)
+    await ensure_default_accounts(db, tenant["id"])
+    parent_code = (payload.parent_code or "").strip() or None
+    if parent_code:
+        parent = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT code, level, category, normal_balance, is_postable, is_control_account
+                        FROM accounting_accounts
+                        WHERE tenant_id = :tenant_id AND code = :code
+                        """
+                    ),
+                    {"tenant_id": tenant["id"], "code": parent_code},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not parent:
+            raise HTTPException(status_code=422, detail=f"Parent COA-6 account {parent_code} not found")
+        if int(parent["level"]) >= 6:
+            raise HTTPException(status_code=422, detail="Cannot create child account under a Level-6 leaf")
+        resolved_level = payload.level or min(6, int(parent["level"]) + 1)
+    else:
+        resolved_level = payload.level or 6
+        if resolved_level > 1:
+            prefix_guess = f"{payload.code[0]}10000" if resolved_level >= 3 else f"{payload.code[0]}00000"
+            if prefix_guess != payload.code:
+                parent_code = prefix_guess
+    if resolved_level > 1 and not parent_code:
+        raise HTTPException(status_code=422, detail="parent_code is required for Level 2–6 COA-6 accounts")
+
+    account_nature = payload.normal_balance.upper()
     try:
         row = (
             (
                 await db.execute(
                     text(
                         """
-                        INSERT INTO accounting_accounts
-                            (tenant_id, code, name_en, name_ar, category, normal_balance)
-                        VALUES
-                            (:tenant_id, :code, :name_en, :name_ar, :category, :normal_balance)
-                        RETURNING id::text AS id, code, name_en, name_ar, category,
-                                  normal_balance, is_system, is_active
+                        INSERT INTO accounting_accounts (
+                            tenant_id, code, parent_code, level, name_en, name_ar,
+                            category, normal_balance, account_nature,
+                            is_postable, is_control_account
+                        )
+                        VALUES (
+                            :tenant_id, :code, :parent_code, :level, :name_en, :name_ar,
+                            :category, :normal_balance, :account_nature,
+                            :is_postable, :is_control_account
+                        )
+                        RETURNING id::text AS id, code, parent_code, level, name_en, name_ar,
+                                  category, normal_balance, account_nature, is_system, is_active,
+                                  is_postable, is_control_account, subledger_type, partner_ref, legacy_code
                         """
                     ),
-                    {"tenant_id": tenant["id"], **payload.model_dump()},
+                    {
+                        "tenant_id": tenant["id"],
+                        "code": payload.code.strip(),
+                        "parent_code": parent_code,
+                        "level": resolved_level,
+                        "name_en": payload.name_en.strip(),
+                        "name_ar": payload.name_ar.strip(),
+                        "category": payload.category,
+                        "normal_balance": payload.normal_balance,
+                        "account_nature": account_nature,
+                        "is_postable": payload.is_postable,
+                        "is_control_account": payload.is_control_account,
+                    },
                 )
             )
             .mappings()
@@ -359,7 +603,7 @@ async def create_account(
         entity_type="accounting_account",
         entity_id=row["id"],
         action="account_created",
-        actor=auth.role,
+        actor=auth.actor_id,
         notes=payload.name_en,
         details=payload.model_dump(),
     )
@@ -376,14 +620,24 @@ async def create_journal(
 ) -> JournalOut:
     tenant = await _staff_tenant(db, tenant_slug)
     await ensure_default_accounts(db, tenant["id"])
-    entry_id = await post_journal_entry(
+    status_target: Literal["draft", "pending_approval", "posted"] = (
+        "draft"
+        if payload.mode == "draft"
+        else "pending_approval"
+        if payload.mode == "submit"
+        else "posted"
+    )
+    entry_id = await PostingEngine.create_journal(
         db,
         tenant_id=tenant["id"],
-        actor=auth.role,
+        actor=auth.actor_id,
         entry_date=payload.entry_date,
         currency=validate_currency(payload.currency),
         description=payload.description.strip(),
         lines=[line.model_dump() for line in payload.lines],
+        status_target=status_target,
+        allow_control_accounts=False,
+        source_type="manual" if status_target != "posted" else None,
         counterparty_type=payload.counterparty_type,
         counterparty_ref=payload.counterparty_ref.strip() if payload.counterparty_ref else None,
         idempotency_key=payload.idempotency_key,
@@ -399,6 +653,7 @@ async def list_journals(
     db: Annotated[AsyncSession, Depends(get_db)],
     from_date: date | None = None,
     to_date: date | None = None,
+    status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[JournalOut]:
     tenant = await _staff_tenant(db, tenant_slug)
@@ -411,13 +666,15 @@ async def list_journals(
                     WHERE tenant_id = :tenant_id
                       AND (CAST(:from_date AS DATE) IS NULL OR entry_date >= :from_date)
                       AND (CAST(:to_date AS DATE) IS NULL OR entry_date <= :to_date)
-                    ORDER BY entry_date DESC, posted_at DESC LIMIT :limit
+                      AND (CAST(:status_filter AS VARCHAR) IS NULL OR status = :status_filter)
+                    ORDER BY entry_date DESC, COALESCE(posted_at, created_at) DESC LIMIT :limit
                     """
                 ),
                 {
                     "tenant_id": tenant["id"],
                     "from_date": from_date,
                     "to_date": to_date,
+                    "status_filter": status_filter,
                     "limit": limit,
                 },
             )
@@ -426,6 +683,62 @@ async def list_journals(
         .all()
     )
     return [await _journal_out(db, tenant["id"], row["id"]) for row in rows]
+
+
+@router.post("/accounting/journals/{entry_id}/submit", response_model=JournalOut)
+async def submit_journal(
+    entry_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JournalOut:
+    tenant = await _staff_tenant(db, tenant_slug)
+    jid = await PostingEngine.submit_journal(
+        db,
+        tenant_id=tenant["id"],
+        entry_id=_uuid(entry_id, "journal entry ID"),
+        actor=auth.actor_id,
+    )
+    await db.commit()
+    return await _journal_out(db, tenant["id"], jid)
+
+
+@router.post("/accounting/journals/{entry_id}/approve", response_model=JournalOut)
+async def approve_journal(
+    entry_id: str,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JournalOut:
+    tenant = await _staff_tenant(db, tenant_slug)
+    jid = await PostingEngine.approve_and_post_journal(
+        db,
+        tenant_id=tenant["id"],
+        entry_id=_uuid(entry_id, "journal entry ID"),
+        actor=auth.actor_id,
+    )
+    await db.commit()
+    return await _journal_out(db, tenant["id"], jid)
+
+
+@router.post("/accounting/journals/{entry_id}/reject", response_model=JournalOut)
+async def reject_journal(
+    entry_id: str,
+    payload: RejectJournalIn,
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JournalOut:
+    tenant = await _staff_tenant(db, tenant_slug)
+    jid = await PostingEngine.reject_journal(
+        db,
+        tenant_id=tenant["id"],
+        entry_id=_uuid(entry_id, "journal entry ID"),
+        actor=auth.actor_id,
+        reason=payload.reason,
+    )
+    await db.commit()
+    return await _journal_out(db, tenant["id"], jid)
 
 
 @router.post("/accounting/journals/{entry_id}/reverse", response_model=JournalOut, status_code=201)
@@ -437,73 +750,13 @@ async def reverse_journal(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JournalOut:
     tenant = await _staff_tenant(db, tenant_slug)
-    original_id = _uuid(entry_id, "journal entry ID")
-    original = (
-        (
-            await db.execute(
-                text(
-                    """
-                    SELECT id, entry_number, currency, description, counterparty_type, counterparty_ref
-                    FROM accounting_journal_entries
-                    WHERE id = :entry_id AND tenant_id = :tenant_id
-                    FOR UPDATE
-                    """
-                ),
-                {"entry_id": original_id, "tenant_id": tenant["id"]},
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if not original:
-        raise HTTPException(status_code=404, detail="Journal entry not found")
-    if await db.scalar(
-        text(
-            "SELECT EXISTS(SELECT 1 FROM accounting_journal_entries "
-            "WHERE tenant_id = :tenant_id AND reverses_entry_id = :entry_id)"
-        ),
-        {"tenant_id": tenant["id"], "entry_id": original_id},
-    ):
-        raise HTTPException(status_code=409, detail="Journal entry has already been reversed")
-    original_lines = (
-        (
-            await db.execute(
-                text(
-                    """
-                    SELECT account_id, description, debit, credit
-                    FROM accounting_journal_lines
-                    WHERE tenant_id = :tenant_id AND journal_entry_id = :entry_id
-                    ORDER BY id
-                    """
-                ),
-                {"tenant_id": tenant["id"], "entry_id": original_id},
-            )
-        )
-        .mappings()
-        .all()
-    )
-    entry = await post_journal_entry(
+    entry = await PostingEngine.reverse_journal(
         db,
         tenant_id=tenant["id"],
-        actor=auth.role,
+        entry_id=_uuid(entry_id, "journal entry ID"),
+        actor=auth.actor_id,
         entry_date=payload.entry_date,
-        currency=str(original["currency"]),
-        description=payload.description or f"Reversal of {original['entry_number']}",
-        lines=[
-            {
-                "account_id": line["account_id"],
-                "description": line["description"],
-                "debit": line["credit"],
-                "credit": line["debit"],
-            }
-            for line in original_lines
-        ],
-        source_type="reversal",
-        source_id=str(original_id),
-        counterparty_type=original["counterparty_type"],
-        counterparty_ref=original["counterparty_ref"],
-        idempotency_key=f"reversal:{original_id}",
-        reverses_entry_id=original_id,
+        description=payload.description,
     )
     await db.commit()
     return await _journal_out(db, tenant["id"], entry)
@@ -532,8 +785,10 @@ async def trial_balance(
                       ON l.tenant_id = a.tenant_id AND l.account_id = a.id
                     LEFT JOIN accounting_journal_entries e
                       ON e.tenant_id = l.tenant_id AND e.id = l.journal_entry_id
+                     AND e.status = 'posted'
                      AND (CAST(:as_of AS DATE) IS NULL OR e.entry_date <= :as_of)
                     WHERE a.tenant_id = :tenant_id AND a.is_active = TRUE
+                      AND a.is_postable = TRUE
                     GROUP BY a.id, a.code, a.name_en, a.name_ar, a.category, a.normal_balance, e.currency
                     ORDER BY a.code, e.currency
                     """
@@ -614,7 +869,7 @@ async def update_accounting_settings(
         {
             "tenant_id": tenant["id"],
             "period_lock_date": payload.period_lock_date,
-            "actor": auth.role,
+            "actor": auth.actor_id,
         },
     )
     await write_governance_audit(
@@ -623,7 +878,7 @@ async def update_accounting_settings(
         entity_type="accounting_settings",
         entity_id=str(tenant["id"]),
         action="period_lock_date_updated",
-        actor=auth.role,
+        actor=auth.actor_id,
         notes=None,
         details={
             "period_lock_date": payload.period_lock_date.isoformat()
@@ -706,7 +961,7 @@ async def create_accounting_period(
         entity_type="accounting_period",
         entity_id=row["id"],
         action="period_created",
-        actor=auth.role,
+        actor=auth.actor_id,
         notes=None,
         details={
             "starts_on": payload.starts_on.isoformat(),
@@ -745,7 +1000,7 @@ async def update_accounting_period(
                     "is_locked": payload.status == "locked",
                     "period_id": _uuid(period_id, "period ID"),
                     "tenant_id": tenant["id"],
-                    "actor": auth.role,
+                    "actor": auth.actor_id,
                 },
             )
         )
@@ -760,7 +1015,7 @@ async def update_accounting_period(
         entity_type="accounting_period",
         entity_id=period_id,
         action=f"period_{payload.status}",
-        actor=auth.role,
+        actor=auth.actor_id,
         notes=None,
         details={"starts_on": row["starts_on"], "ends_on": row["ends_on"]},
     )
@@ -811,6 +1066,7 @@ async def _counterparty_statement(
                     JOIN accounting_journal_lines l ON l.tenant_id = e.tenant_id AND l.journal_entry_id = e.id
                     JOIN accounting_accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
                     WHERE e.tenant_id = :tenant_id
+                      AND e.status = 'posted'
                       AND e.counterparty_type = :counterparty_type
                       AND e.counterparty_ref = :counterparty_ref
                     ORDER BY e.entry_date, e.posted_at, l.id
@@ -1030,7 +1286,7 @@ async def export_ledger_audit(
                       ON l.tenant_id = e.tenant_id AND l.journal_entry_id = e.id
                     JOIN accounting_accounts a
                       ON a.tenant_id = l.tenant_id AND a.id = l.account_id
-                    WHERE e.tenant_id = :tenant_id
+                    WHERE e.tenant_id = :tenant_id AND e.status = 'posted'
                     ORDER BY e.entry_date DESC, e.posted_at DESC, l.id
                     LIMIT 2000
                     """

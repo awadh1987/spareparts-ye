@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.accounting import provision_subledger_account
 from app.main import get_db
 from app.routers.identity_and_profiles import hash_password, verify_password
 
@@ -175,9 +176,14 @@ async def portal_register(
     if not email and not phone:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Phone or email is required")
     pwd_hash = hash_password(payload.password)
-    currency = (
-        await db.execute(text("SELECT default_currency FROM tenants WHERE slug = :s"), {"s": store})
-    ).scalar_one()
+    tenant_row = (
+        await db.execute(
+            text("SELECT id, default_currency FROM tenants WHERE slug = :s"),
+            {"s": store},
+        )
+    ).mappings().one()
+    tenant_id = tenant_row["id"]
+    currency = tenant_row["default_currency"]
 
     for _ in range(5):
         seq = (
@@ -214,6 +220,20 @@ async def portal_register(
                 raise
     else:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Could not allocate client code, retry")
+    sub_account = await provision_subledger_account(
+        db,
+        tenant_id=tenant_id,
+        subledger_type="customer",
+        partner_ref=str(row["id"]),
+        name_en=f"Customer AR: {payload.workshop_name.strip()}",
+        name_ar=f"ذمة العميل: {payload.workshop_name.strip()}",
+    )
+    row = (
+        await db.execute(
+            text(f"UPDATE portal_clients SET coa_account_code = :code WHERE id = :cid RETURNING {_CLIENT_COLS}"),
+            {"code": str(sub_account["code"]), "cid": row["id"]},
+        )
+    ).mappings().one()
     session = await _issue_session(db, row["id"], store, request)
     await db.commit()
     return {"ok": True, "client": _safe_client(row), "session": session, **session}

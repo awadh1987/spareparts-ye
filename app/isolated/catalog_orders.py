@@ -211,6 +211,7 @@ async def create_split_order(
             request.headers.get("X-Admin-Key"),
             request.headers.get("X-Admin-Token"),
             request.headers.get("Authorization"),
+            request=request,
         )
         legacy_payload = (
             payload
@@ -510,10 +511,11 @@ async def list_buyer_orders(
             request.headers.get("X-Admin-Key"),
             request.headers.get("X-Admin-Token"),
             request.headers.get("Authorization"),
+            request=request,
         )
         return await legacy_list_orders(x_tenant_slug, legacy_db, limit=min(page_size, 200))
     user_id = await require_platform_user(
-        request, request.headers.get("Authorization"), await platform_factory(request)
+        request, request.headers.get("Authorization"), factory
     )
     async with factory() as db:
         rows = (
@@ -546,6 +548,7 @@ async def get_buyer_order(
             request.headers.get("X-Admin-Key"),
             request.headers.get("X-Admin-Token"),
             request.headers.get("Authorization"),
+            request=request,
         )
         return await legacy_get_order_detail(order_reference, x_tenant_slug, legacy_db)
     # Token lookup is throttled per client; authenticated owner checks are added through the normal bearer dependency below.
@@ -575,7 +578,7 @@ async def get_buyer_order(
     auth = request.headers.get("Authorization", "")
     if auth.lower().startswith("bearer "):
         try:
-            uid = await require_platform_user(request, auth, await platform_factory(request))
+            uid = await require_platform_user(request, auth, factory)
             is_owner = uid == row["buyer_user_id"]
         except HTTPException:
             pass

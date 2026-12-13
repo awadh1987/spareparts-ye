@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from datetime import UTC, date, datetime
@@ -378,11 +379,33 @@ async def reset_store(
     user: Annotated[dict[str, Any], Depends(_current_user_row)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
+    from app.main import settings
+
     tenant = await _authorize(db, slug, user, owner_only=True)
     if body.confirm is not True:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Explicit confirm=true required")
     if body.mode == "full" and (body.confirm_slug or "").strip().lower() != tenant["slug"]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Full reset requires confirm_slug equal to the store slug")
+    if settings.app_env.strip().lower() in {"production", "prod"} and os.environ.get("SPMP_ALLOW_STORE_RESET", "").strip() != "1":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Destructive store reset is disabled in production to protect financial audit integrity",
+        )
+    await db.execute(text("SELECT id FROM tenants WHERE id = :t FOR UPDATE"), {"t": tenant["id"]})
+    journal_count = int(
+        (
+            await db.scalar(
+                text("SELECT COUNT(*) FROM accounting_journal_entries WHERE tenant_id = :t"),
+                {"t": tenant["id"]},
+            )
+        )
+        or 0
+    )
+    if journal_count > 0:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Reset blocked: {journal_count} posted General Ledger entries exist and cannot be orphaned",
+        )
     try:
         safety_id = await _record(
             db, tenant["slug"], "pre_reset_safety", user["email"], await build_snapshot(db, tenant, user["email"])

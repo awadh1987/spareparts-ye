@@ -13,6 +13,84 @@ from app.db.router import StoreUnavailableError
 
 log = logging.getLogger(__name__)
 
+_WARNED_UNPROVISIONED_STORES: set[UUID] = set()
+_LOOPBACK_HOSTS = {"", "127.0.0.1", "localhost", "::1"}
+
+
+async def is_isolated_topology_ready(platform_factory) -> bool:
+    """Return True only if all isolated platform outbox/routing tables exist."""
+    try:
+        async with platform_factory() as platform:
+            row = (
+                await platform.execute(
+                    text("""
+                        SELECT
+                            to_regclass('public.order_outbox_events') IS NOT NULL AS has_outbox,
+                            to_regclass('public.store_event_dedup') IS NOT NULL AS has_dedup,
+                            to_regclass('public.order_idempotency') IS NOT NULL AS has_idem,
+                            to_regclass('public.fx_rates') IS NOT NULL AS has_fx,
+                            to_regclass('public.admin_async_jobs') IS NOT NULL AS has_jobs,
+                            EXISTS (
+                                SELECT 1
+                                FROM information_schema.columns
+                                WHERE table_schema = 'public'
+                                  AND table_name = 'rfq_requests'
+                                  AND column_name = 'expires_at'
+                            ) AS has_rfq_exp
+                    """)
+                )
+            ).mappings().first()
+            if not row:
+                return False
+            return bool(
+                row["has_outbox"]
+                and row["has_dedup"]
+                and row["has_idem"]
+                and row["has_fx"]
+                and row["has_jobs"]
+                and row["has_rfq_exp"]
+            )
+    except Exception:
+        return False
+
+
+async def _routable_ready_store_rows(
+    platform, statuses: tuple[str, ...] = ("ACTIVE",)
+) -> list[dict[str, object]]:
+    rows = (
+        (
+            await platform.execute(
+                text("""
+                    SELECT s.store_id, s.slug, s.display_name, s.status, s.provisioning_state,
+                           s.db_name, s.db_host,
+                           EXISTS (SELECT 1 FROM pg_database d WHERE d.datname = s.db_name) AS local_db_exists
+                    FROM stores s
+                    WHERE s.provisioning_state = 'READY'
+                      AND s.status = ANY(:statuses)
+                """),
+                {"statuses": list(statuses)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    ready: list[dict[str, object]] = []
+    for row in rows:
+        db_host = str(row.get("db_host") or "").strip().lower()
+        if db_host in _LOOPBACK_HOSTS and not bool(row.get("local_db_exists")):
+            sid = row["store_id"]
+            if sid not in _WARNED_UNPROVISIONED_STORES:
+                _WARNED_UNPROVISIONED_STORES.add(sid)
+                log.warning(
+                    "Skipping store %s (%s): isolated database %s is not provisioned on local PostgreSQL",
+                    row["slug"],
+                    sid,
+                    row["db_name"],
+                )
+            continue
+        ready.append(dict(row))
+    return ready
+
 
 async def consume_platform_events(platform_factory, store_router) -> int:
     processed = 0
@@ -239,16 +317,8 @@ async def publish_store_events(platform_factory, store_router) -> int:
                 "UPDATE marketplace_offer_index SET is_listable=false,projected_at=now() WHERE store_id IN (SELECT store_id FROM stores WHERE status IN ('SUSPENDED','READ_ONLY') OR provisioning_state<>'READY')"
             )
         )
-        store_rows = (
-            (
-                await platform.execute(
-                    text(
-                        "SELECT store_id,slug,display_name,status,provisioning_state FROM stores WHERE status IN ('ACTIVE','READ_ONLY','SUSPENDED')"
-                    )
-                )
-            )
-            .mappings()
-            .all()
+        store_rows = await _routable_ready_store_rows(
+            platform, statuses=("ACTIVE", "READ_ONLY", "SUSPENDED")
         )
         for store_row in store_rows:
             store_id = store_row["store_id"]
@@ -399,17 +469,9 @@ async def publish_store_events(platform_factory, store_router) -> int:
 async def expire_core_deposits(platform_factory, store_router) -> int:
     expired = 0
     async with platform_factory() as platform:
-        store_ids = (
-            (
-                await platform.execute(
-                    text(
-                        "SELECT store_id FROM stores WHERE status='ACTIVE' AND provisioning_state='READY'"
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        store_ids = [
+            row["store_id"] for row in await _routable_ready_store_rows(platform, statuses=("ACTIVE",))
+        ]
         for store_id in store_ids:
             try:
                 async with store_router.store_session(store_id) as (store, _):
@@ -463,11 +525,25 @@ async def expire_core_deposits(platform_factory, store_router) -> int:
 
 async def expire_rfqs(platform_factory, store_router) -> int:
     async with platform_factory() as platform:
+        rfq_cols = set(
+            (
+                await platform.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='rfq_requests'"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if "expires_at" not in rfq_cols:
+            return 0
+        pk_col = "rfq_id" if "rfq_id" in rfq_cols else "id"
         rows = (
             (
                 await platform.execute(
                     text(
-                        "UPDATE rfq_requests SET status='EXPIRED' WHERE status='OPEN' AND expires_at<=now() RETURNING id"
+                        f"UPDATE rfq_requests SET status='EXPIRED' WHERE status='OPEN' AND expires_at<=now() RETURNING {pk_col}"
                     )
                 )
             )
@@ -483,17 +559,9 @@ async def expire_rfqs(platform_factory, store_router) -> int:
     if not rows:
         return 0
     async with platform_factory() as platform:
-        store_ids = (
-            (
-                await platform.execute(
-                    text(
-                        "SELECT store_id FROM stores WHERE status='ACTIVE' AND provisioning_state='READY'"
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        store_ids = [
+            row["store_id"] for row in await _routable_ready_store_rows(platform, statuses=("ACTIVE",))
+        ]
     for store_id in store_ids:
         try:
             async with store_router.store_session(store_id) as (store, _):
@@ -629,6 +697,9 @@ async def process_admin_jobs(platform_factory, store_router) -> int:
 
 
 async def worker_loop(platform_factory, store_router) -> None:
+    if not await is_isolated_topology_ready(platform_factory):
+        log.info("Isolated multi-DB schema is not provisioned; isolated worker loop entering standby.")
+        return
     while True:
         try:
             await consume_platform_events(platform_factory, store_router)

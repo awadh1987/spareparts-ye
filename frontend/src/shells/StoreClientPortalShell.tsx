@@ -45,6 +45,7 @@ import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
 import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
 import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import { partMatchesWorldBrand } from "../data/worldBrandsCatalog.ts";
 import {
   useSpmp,
@@ -1612,8 +1613,8 @@ export const StoreClientPortalShell: React.FC = () => {
                   )}
                 </div>
 
-                {/* 1-Click Verified Store Workshop Client Demo Cards */}
-                {storeClients.length > 0 && (
+                {/* 1-Click Verified Store Workshop Client Demo Cards (Dev + Demo mode only) */}
+                {import.meta.env.DEV && isDemoDataEnabled() && storeClients.length > 0 && (
                   <div className="rounded-2xl border border-slate-200 dark:border-[#1b362d] bg-white dark:bg-[#0c1b16] p-5 space-y-3">
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                       <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />

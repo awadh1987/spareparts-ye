@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import secrets
@@ -22,6 +23,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -39,8 +42,9 @@ from app.branding import (
     render_index_html_for_tenant,
     render_surface_bootstrap,
 )
-from app.db.router import StoreConnectionRouter, StoreUnavailableError
+from app.db.router import StoreConnectionRouter, StoreUnavailableError, is_domain_sql_rejection
 from app.media import SLUG_RE
+from app.store_rbac import PERMISSION_CATALOG, ROLE_RANK, effective_permissions
 
 ALLOWED_CURRENCIES = {"YER", "USD", "SAR"}
 ALLOWED_VERTICALS = {"auto_vehicle", "industrial_generator_machinery"}
@@ -110,6 +114,21 @@ engine: AsyncEngine = create_async_engine(
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 
+def _has_dedicated_platform_db(database_url: str, platform_database_url: str | None) -> bool:
+    if not platform_database_url:
+        return False
+    try:
+        main_url = make_url(database_url)
+        plat_url = make_url(platform_database_url)
+        return (
+            (plat_url.database or "") != (main_url.database or "")
+            or (plat_url.host or "") != (main_url.host or "")
+            or (plat_url.port or 5432) != (main_url.port or 5432)
+        )
+    except Exception:
+        return False
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings.media_root.mkdir(parents=True, exist_ok=True)
@@ -137,11 +156,23 @@ async def lifespan(_: FastAPI):
             resolve_store_secret,
             db_user=settings.store_database_user,
         )
-        from app.isolated.workers import worker_loop
+        from app.isolated.workers import is_isolated_topology_ready, worker_loop
 
-        app.state.isolated_worker_task = asyncio.create_task(
-            worker_loop(app.state.platform_session_factory, app.state.store_connection_router)
+        isolated_workers_requested = (
+            _has_dedicated_platform_db(settings.database_url, settings.platform_database_url)
+            or os.environ.get("SPMP_ENABLE_ISOLATED_WORKERS", "").strip() == "1"
         )
+        if isolated_workers_requested and await is_isolated_topology_ready(
+            app.state.platform_session_factory
+        ):
+            app.state.isolated_worker_task = asyncio.create_task(
+                worker_loop(app.state.platform_session_factory, app.state.store_connection_router)
+            )
+        else:
+            logger.info(
+                "Canonical single-DB mode active (%s); isolated outbox worker loop disabled.",
+                make_url(settings.database_url).database,
+            )
     logger.info("SPMP started; media_root=%s", settings.media_root)
     try:
         yield
@@ -166,6 +197,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.state.session_factory = SessionLocal
 
 app.add_middleware(
     CORSMiddleware,
@@ -221,6 +253,197 @@ class AuthVerifyOut(BaseModel):
     role: str
     is_admin: bool
     auth_configured: bool
+    auth_source: str = "session"
+    user_id: str | None = None
+    actor_id: str = "staff"
+    username: str | None = None
+    email: str | None = None
+    platform_role: str | None = None
+    store_role: str | None = None
+    permissions: list[str] = Field(default_factory=list)
+
+
+def _extract_target_tenant_slug(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    for candidate in (
+        request.headers.get("X-Tenant-Slug"),
+        request.query_params.get("tenant"),
+        request.query_params.get("tenant_slug"),
+        request.path_params.get("tenant_slug"),
+    ):
+        if candidate and candidate.strip():
+            return candidate.strip().lower()
+    path = request.url.path or ""
+    if "/stores/" in path or "/tenants/" in path:
+        slug_param = request.path_params.get("slug")
+        if slug_param and str(slug_param).strip():
+            return str(slug_param).strip().lower()
+    return None
+
+
+def _required_permissions_for_request(method: str, path: str) -> set[str]:
+    is_read = method.upper() in {"GET", "HEAD", "OPTIONS"}
+    if path.startswith("/api/v1/accounting") or path.startswith("/api/v1/documents/ledger-audit"):
+        return {"treasury:read", "treasury:post", "store:manage"} if is_read else {"treasury:post", "store:manage"}
+    if path.startswith("/api/v1/stock") or path.startswith("/api/v1/inventory"):
+        return (
+            {"inventory:read", "inventory:write", "catalog:read", "treasury:read"}
+            if is_read
+            else {"inventory:write", "procurement:receive", "dispatch:ship", "store:manage"}
+        )
+    if path.startswith("/api/v1/warehouses"):
+        return {"inventory:read", "inventory:write", "catalog:read"} if is_read else {"inventory:write", "store:manage"}
+    if path.startswith("/api/v1/parts"):
+        return {"catalog:read", "catalog:write"} if is_read else {"catalog:write", "store:manage"}
+    if (
+        path.startswith("/api/v1/orders")
+        or path.startswith("/api/v1/rfqs")
+        or path.startswith("/api/v1/documents/orders")
+        or path.startswith("/api/v1/documents/dispatch-notes")
+    ):
+        return (
+            {"sales:write", "dispatch:read", "treasury:read", "catalog:read"}
+            if is_read
+            else {"sales:write", "dispatch:ship", "store:manage"}
+        )
+    if path.startswith("/api/v1/payments"):
+        return {"treasury:read", "sales:write"} if is_read else {"treasury:post", "sales:write", "store:manage"}
+    if path.startswith("/api/v1/backups"):
+        return {"backup:manage", "store:manage"}
+    if path.startswith("/api/v1/governance") or (path.startswith("/api/v1/tenants/") and "/branding" in path):
+        return set() if is_read else {"store:manage", "rbac:manage", "treasury:post"}
+    return set()
+
+
+async def _authenticate_platform_session(
+    provided: str,
+    request: Request | None,
+) -> AuthVerifyOut | None:
+    token_hash = hashlib.sha256(provided.encode("utf-8")).hexdigest()
+    async with SessionLocal() as db:
+        user_row = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT u.user_id, u.email, u.username, u.full_name, u.platform_role
+                        FROM platform_user_sessions s
+                        JOIN platform_users u ON u.user_id = s.user_id
+                        WHERE s.token_hash = :th
+                          AND s.revoked_at IS NULL
+                          AND s.expires_at > NOW()
+                          AND u.is_active = TRUE
+                        LIMIT 1
+                        """
+                    ),
+                    {"th": token_hash},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not user_row:
+            return None
+
+        user_id = str(user_row["user_id"])
+        username = str(user_row["username"]) if user_row["username"] else None
+        email = str(user_row["email"]) if user_row["email"] else None
+        actor_id = (username or email or user_id)[:120]
+        platform_role = str(user_row["platform_role"] or "BUYER").upper()
+
+        if platform_role == "PLATFORM_ADMIN":
+            return AuthVerifyOut(
+                authenticated=True,
+                role="PLATFORM_ADMIN",
+                is_admin=True,
+                auth_configured=True,
+                auth_source="session",
+                user_id=user_id,
+                actor_id=actor_id,
+                username=username,
+                email=email,
+                platform_role=platform_role,
+                store_role="STORE_OWNER",
+                permissions=sorted(PERMISSION_CATALOG),
+            )
+
+        target_slug = _extract_target_tenant_slug(request)
+        if target_slug:
+            memberships = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT sm.role_code, sm.permissions
+                            FROM tenants t
+                            LEFT JOIN stores st ON st.slug = t.slug
+                            JOIN store_memberships sm
+                              ON (sm.store_id = t.id OR (st.store_id IS NOT NULL AND sm.store_id = st.store_id))
+                            WHERE t.slug = :slug
+                              AND t.is_active = TRUE
+                              AND sm.user_id = :uid
+                              AND sm.is_active = TRUE
+                            """
+                        ),
+                        {"slug": target_slug, "uid": user_row["user_id"]},
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if not memberships:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cross-tenant access denied: user is not an active member of this store",
+                )
+            perms: set[str] = set()
+            ranked_roles: list[tuple[int, str]] = []
+            for m in memberships:
+                role_code = str(m["role_code"] or "")
+                custom = m["permissions"] if isinstance(m["permissions"], list) else []
+                perms |= effective_permissions(role_code, custom)
+                ranked_roles.append((ROLE_RANK.get(role_code, 999), role_code))
+            ranked_roles.sort(key=lambda item: item[0])
+            primary_role = ranked_roles[0][1] if ranked_roles else platform_role
+
+            if request is not None:
+                required = _required_permissions_for_request(request.method, request.url.path)
+                if required and not (perms & required):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Insufficient store role permissions for this operation",
+                    )
+
+            return AuthVerifyOut(
+                authenticated=True,
+                role=primary_role,
+                is_admin=False,
+                auth_configured=True,
+                auth_source="session",
+                user_id=user_id,
+                actor_id=actor_id,
+                username=username,
+                email=email,
+                platform_role=platform_role,
+                store_role=primary_role,
+                permissions=sorted(perms),
+            )
+
+        return AuthVerifyOut(
+            authenticated=True,
+            role=platform_role,
+            is_admin=False,
+            auth_configured=True,
+            auth_source="session",
+            user_id=user_id,
+            actor_id=actor_id,
+            username=username,
+            email=email,
+            platform_role=platform_role,
+            store_role=None,
+            permissions=[],
+        )
 
 
 async def verify_api_token(
@@ -228,28 +451,39 @@ async def verify_api_token(
     x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
     x_admin_token: Annotated[str | None, Header(alias="X-Admin-Token")] = None,
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    request: Request | None = None,
 ) -> AuthVerifyOut:
     staff_token = (settings.api_write_token or "").strip() or None
     admin_token = (settings.api_admin_token or "").strip() or None
+    is_prod = settings.app_env.strip().lower() in {"production", "prod"}
+
+    provided = _extract_api_key(x_api_key, x_admin_key, x_admin_token, authorization)
+
+    if provided:
+        session_auth = await _authenticate_platform_session(provided, request)
+        if session_auth is not None:
+            return session_auth
 
     if not staff_token and not admin_token:
-        if settings.app_env.strip().lower() in {"production", "prod"}:
+        if is_prod:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="API authentication token is not configured",
+                detail="Authentication required",
             )
         return AuthVerifyOut(
             authenticated=True,
             role="admin",
             is_admin=True,
             auth_configured=False,
+            auth_source="dev_bypass",
+            actor_id="dev_admin",
+            permissions=sorted(PERMISSION_CATALOG),
         )
 
-    provided = _extract_api_key(x_api_key, x_admin_key, x_admin_token, authorization)
     if not provided:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Valid X-API-Key required for write operations",
+            detail="Valid session Bearer token or API key required",
         )
 
     matched_admin = _token_matches(provided, admin_token)
@@ -261,31 +495,66 @@ async def verify_api_token(
             role="admin",
             is_admin=True,
             auth_configured=True,
+            auth_source="api_key",
+            actor_id="platform_admin_key",
+            permissions=sorted(PERMISSION_CATALOG),
         )
     if matched_staff:
+        allow_static_staff = (not is_prod) or (
+            os.environ.get("SPMP_ALLOW_STATIC_STAFF_KEY", "").strip().lower() in {"1", "true"}
+        )
+        if not allow_static_staff:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Static staff API key is disabled in production; sign in with a user session token",
+            )
         is_admin = admin_token is None
         return AuthVerifyOut(
             authenticated=True,
             role="admin" if is_admin else "staff",
             is_admin=is_admin,
             auth_configured=True,
+            auth_source="api_key",
+            actor_id="staff_api_key",
+            permissions=sorted(PERMISSION_CATALOG),
         )
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Valid X-API-Key required for write operations",
+        detail="Valid session Bearer token or API key required",
     )
 
 
 async def require_staff_token(
-    auth: Annotated[AuthVerifyOut, Depends(verify_api_token)],
+    request: Request,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
+    x_admin_token: Annotated[str | None, Header(alias="X-Admin-Token")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> AuthVerifyOut:
-    return auth
+    return await verify_api_token(
+        x_api_key=x_api_key,
+        x_admin_key=x_admin_key,
+        x_admin_token=x_admin_token,
+        authorization=authorization,
+        request=request,
+    )
 
 
 async def require_admin_token(
-    auth: Annotated[AuthVerifyOut, Depends(verify_api_token)],
+    request: Request,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_admin_key: Annotated[str | None, Header(alias="X-Admin-Key")] = None,
+    x_admin_token: Annotated[str | None, Header(alias="X-Admin-Token")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
 ) -> AuthVerifyOut:
+    auth = await verify_api_token(
+        x_api_key=x_api_key,
+        x_admin_key=x_admin_key,
+        x_admin_token=x_admin_token,
+        authorization=authorization,
+        request=request,
+    )
     if not auth.is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -677,6 +946,7 @@ async def auth_verify(
 
 @app.get("/api/v1/parts", response_model=list[PartOut])
 async def list_parts(
+    request: Request,
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None, min_length=1, max_length=120),
@@ -695,6 +965,7 @@ async def list_parts(
             x_api_key=x_api_key,
             x_admin_key=x_admin_key,
             authorization=authorization,
+            request=request,
         )
 
     if vertical is not None and vertical not in ALLOWED_VERTICALS:
@@ -843,6 +1114,20 @@ async def list_parts(
     return [PartOut(**row) for row in rows]
 
 
+@app.exception_handler(DBAPIError)
+async def dbapi_exception_handler(_, exc: DBAPIError) -> JSONResponse:
+    if is_domain_sql_rejection(exc):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "Operation rejected by database integrity or period-lock constraint"},
+        )
+    logger.exception("Database error: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error"},
+    )
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(_, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled error: %s", exc)
@@ -914,22 +1199,27 @@ if (FRONTEND_DIST / "assets").is_dir():
 app.include_router(parts_and_media.router)
 app.include_router(identity_and_profiles.router)
 if settings.platform_database_url:
-    from app.isolated.catalog_orders import router as isolated_orders_router
-    from app.isolated.store_workflows import router as isolated_store_router
     from app.isolated.workspace_admin import router as isolated_admin_router
 
-    app.include_router(isolated_orders_router)
-    app.include_router(isolated_store_router)
     app.include_router(isolated_admin_router)
-    # The isolated order endpoints dispatch X-Tenant-Slug requests to the legacy
-    # handlers above. Keep those legacy handlers routable while avoiding duplicate
-    # OpenAPI operations for the same method/path.
-    for legacy_route in orders_and_threads.router.routes:
-        if getattr(legacy_route, "path", "") in {
-            "/api/v1/orders",
-            "/api/v1/orders/{order_id}",
-        }:
-            legacy_route.include_in_schema = False
+    if (
+        _has_dedicated_platform_db(settings.database_url, settings.platform_database_url)
+        or os.environ.get("SPMP_ENABLE_ISOLATED_ROUTERS", "").strip() == "1"
+    ):
+        from app.isolated.catalog_orders import router as isolated_orders_router
+        from app.isolated.store_workflows import router as isolated_store_router
+
+        app.include_router(isolated_orders_router)
+        app.include_router(isolated_store_router)
+        # The isolated order endpoints dispatch X-Tenant-Slug requests to the legacy
+        # handlers above. Keep those legacy handlers routable while avoiding duplicate
+        # OpenAPI operations for the same method/path.
+        for legacy_route in orders_and_threads.router.routes:
+            if getattr(legacy_route, "path", "") in {
+                "/api/v1/orders",
+                "/api/v1/orders/{order_id}",
+            }:
+                legacy_route.include_in_schema = False
 app.include_router(orders_and_threads.router)
 app.include_router(stock_and_fitment.router)
 app.include_router(erp_and_marketplace.router)

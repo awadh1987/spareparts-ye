@@ -77,9 +77,15 @@ export function verifyDocumentInState(
       code.toUpperCase().endsWith(`-${q}`)
     ) {
       const st = findStore(ord.storeSlug);
-      const glPosted = state.journals.some(
-        (j) => j.storeSlug === ord.storeSlug && j.reference.includes(ord.orderNumber)
-      );
+      const glPosted = state.journals.some((j) => {
+        if (j.storeSlug !== ord.storeSlug || j.status !== "posted" || j.lines.length < 2) {
+          return false;
+        }
+        if (!j.reference.includes(ord.orderNumber)) return false;
+        const sumDr = j.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
+        const sumCr = j.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
+        return sumDr > 0 && Math.abs(sumDr - sumCr) < 0.01;
+      });
       return {
         verified: true,
         verifyCode: code,

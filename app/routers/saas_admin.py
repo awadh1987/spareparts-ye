@@ -379,6 +379,33 @@ async def list_tenants(
     auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[TenantBrandingOut]:
+    if auth.auth_source == "session" and not auth.is_admin and auth.user_id:
+        rows = (
+            (
+                await db.execute(
+                    text(
+                        f"""
+                        {TENANT_BRANDING_SELECT_SQL}
+                        WHERE t.is_active = TRUE
+                          AND EXISTS (
+                              SELECT 1
+                              FROM store_memberships sm
+                              LEFT JOIN stores st ON st.slug = t.slug
+                              WHERE sm.user_id = :uid
+                                AND sm.is_active = TRUE
+                                AND (sm.store_id = t.id OR (st.store_id IS NOT NULL AND sm.store_id = st.store_id))
+                          )
+                        ORDER BY t.slug ASC
+                        """
+                    ),
+                    {"uid": uuid.UUID(auth.user_id)},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        return [_build_tenant_branding_out(r) for r in rows]
+
     rows = (
         (await db.execute(text(f"{TENANT_BRANDING_SELECT_SQL} ORDER BY t.slug ASC")))
         .mappings()

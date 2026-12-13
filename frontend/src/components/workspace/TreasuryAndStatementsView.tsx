@@ -6,14 +6,18 @@ import {
   FileSpreadsheet,
   Lock,
   MessageCircle,
+  Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
+  Send,
+  Trash2,
   Wallet,
   X,
 } from "lucide-react";
 import { BrandedPrintModal } from "../BrandedPrintModal.tsx";
 import { useSpmp } from "../../context/SpmpContext.tsx";
-import type { OrderRecord, PaymentMethod, PaymentProofRecord } from "../../types/spmp.ts";
+import type { Currency, OrderRecord, PaymentMethod, PaymentProofRecord } from "../../types/spmp.ts";
 import {
   STANDARD_CHART_OF_ACCOUNTS,
   classifyGlAccount,
@@ -46,9 +50,15 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
     state,
     lang,
     activeStore,
+    currentUser,
     canCurrentRole,
     reviewPaymentProof,
     transferBetweenTreasury,
+    createManualJournal,
+    submitManualJournal,
+    approveManualJournal,
+    rejectManualJournal,
+    reverseManualJournal,
     showToast,
   } = useSpmp();
 
@@ -59,6 +69,30 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
   const [lastRefreshed, setLastRefreshed] = useState<string>(() =>
     formatDateTimeDdMmYyyy()
   );
+
+  // Manual Journal Entry Studio state
+  const [journalStatusFilter, setJournalStatusFilter] = useState<
+    "all" | "posted" | "pending_approval" | "draft" | "rejected"
+  >("all");
+  const [manualFormOpen, setManualFormOpen] = useState<boolean>(false);
+  const [mjDate, setMjDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [mjCurrency, setMjCurrency] = useState<Currency>(activeStore.defaultCurrency);
+  const [mjDescription, setMjDescription] = useState<string>("");
+  const [mjCounterpartyType, setMjCounterpartyType] = useState<"" | "client" | "vendor">("");
+  const [mjCounterpartyRef, setMjCounterpartyRef] = useState<string>("");
+  const [mjLines, setMjLines] = useState<
+    Array<{ accountCode: string; debit: string; credit: string; description: string }>
+  >([
+    { accountCode: "111111", debit: "", credit: "", description: "" },
+    { accountCode: "411111", debit: "", credit: "", description: "" },
+  ]);
+  const [mjError, setMjError] = useState<string>("");
+  const [mjBusy, setMjBusy] = useState<boolean>(false);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [rejectReasonById, setRejectReasonById] = useState<Record<string, string>>({});
+  const [reverseOpenId, setReverseOpenId] = useState<string | null>(null);
+  const [reverseDate, setReverseDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [reverseReason, setReverseReason] = useState<string>("");
 
   // Treasury Internal Transfer state
   const [transferOpen, setTransferOpen] = useState<boolean>(false);
@@ -82,13 +116,66 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
 
   const currency = activeStore.defaultCurrency;
 
-  const storeJournals = useMemo(
-    () =>
-      state.journals.filter(
-        (j) => j.storeSlug === activeStore.slug && j.status === "posted"
-      ),
+  const allStoreJournals = useMemo(
+    () => state.journals.filter((j) => j.storeSlug === activeStore.slug),
     [state.journals, activeStore.slug]
   );
+
+  const storeJournals = useMemo(
+    () => allStoreJournals.filter((j) => j.status === "posted"),
+    [allStoreJournals]
+  );
+
+  const storeCoaNodes = useMemo(
+    () =>
+      (state.coa6Nodes || [])
+        .filter((n) => n.storeSlug === activeStore.slug)
+        .sort((a, b) => a.code.localeCompare(b.code)),
+    [state.coa6Nodes, activeStore.slug]
+  );
+
+  const filteredJournals = useMemo(
+    () =>
+      journalStatusFilter === "all"
+        ? allStoreJournals
+        : allStoreJournals.filter((j) => j.status === journalStatusFilter),
+    [allStoreJournals, journalStatusFilter]
+  );
+
+  const selectableAccountOptions = useMemo(() => {
+    if (storeCoaNodes.length > 0) {
+      return storeCoaNodes.map((n) => ({
+        id: n.id,
+        code: n.code,
+        nameAr: n.nameAr,
+        nameEn: n.nameEn,
+        isPostable: n.isPostable,
+        isControlAccount: Boolean(n.isControlAccount),
+        disabled: !n.isPostable || Boolean(n.isControlAccount),
+      }));
+    }
+    return STANDARD_CHART_OF_ACCOUNTS.map((meta) => ({
+      id: undefined,
+      code: meta.code,
+      nameAr: meta.nameAr,
+      nameEn: meta.nameEn,
+      isPostable: true,
+      isControlAccount: Boolean(meta.isControlAccount),
+      disabled: Boolean(meta.isControlAccount),
+    }));
+  }, [storeCoaNodes]);
+
+  const mjTotals = useMemo(() => {
+    const dr = mjLines.reduce((s, ln) => s + (Number(ln.debit) || 0), 0);
+    const cr = mjLines.reduce((s, ln) => s + (Number(ln.credit) || 0), 0);
+    const roundedDr = Math.round(dr * 100) / 100;
+    const roundedCr = Math.round(cr * 100) / 100;
+    return {
+      debit: roundedDr,
+      credit: roundedCr,
+      isBalanced: roundedDr > 0 && Math.abs(roundedDr - roundedCr) < 0.005,
+    };
+  }, [mjLines]);
 
   const storeOrders = useMemo(
     () => state.orders.filter((o) => o.storeSlug === activeStore.slug),
@@ -129,6 +216,18 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
         debit: 0,
         credit: 0,
       });
+    }
+    for (const node of storeCoaNodes) {
+      if (!node.isPostable) continue;
+      if (!map.has(node.code)) {
+        map.set(node.code, {
+          code: node.code,
+          nameAr: node.nameAr,
+          nameEn: node.nameEn,
+          debit: 0,
+          credit: 0,
+        });
+      }
     }
 
     for (const jrn of storeJournals) {
@@ -309,7 +408,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
 
   const partnerStatementLines = useMemo(() => {
     if (!activePartnerName) return [];
-    const targetAcct = partnerScope === "client" ? "1120" : "2110";
+    const targetPrefix = partnerScope === "client" ? "1121" : "2111";
+    const legacyTarget = partnerScope === "client" ? "1120" : "2110";
     const matching = storeJournals
       .filter((j) => j.partnerType === partnerScope && j.partnerName === activePartnerName)
       .slice()
@@ -317,7 +417,9 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
 
     let running = 0;
     return matching.map((jrn) => {
-      const relevantLines = jrn.lines.filter((l) => l.accountCode === targetAcct);
+      const relevantLines = jrn.lines.filter(
+        (l) => l.accountCode.startsWith(targetPrefix) || l.accountCode === legacyTarget
+      );
       const debit = relevantLines.reduce((s, l) => s + l.debit, 0);
       const credit = relevantLines.reduce((s, l) => s + l.credit, 0);
       if (partnerScope === "client") {
@@ -355,10 +457,10 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
     if (reportKind === "income_statement") {
       return [
         "Line Item,Amount,Currency",
-        `"Sales Revenue (4110)",${incomeStatementData.revenue},${currency}`,
-        `"Cost of Goods Sold (5110)",-${incomeStatementData.cogs},${currency}`,
+        `"Sales Revenue (411111)",${incomeStatementData.revenue},${currency}`,
+        `"Cost of Goods Sold (511111)",-${incomeStatementData.cogs},${currency}`,
         `"Gross Profit",${incomeStatementData.grossProfit},${currency}`,
-        `"Operating & Variance Expenses (5210)",-${incomeStatementData.expenses},${currency}`,
+        `"Operating & Variance Expenses (611111)",-${incomeStatementData.expenses},${currency}`,
         `"Net Operating Profit",${incomeStatementData.netIncome},${currency}`,
       ].join("\n");
     }
@@ -654,7 +756,7 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                 : "text-slate-600 dark:text-slate-300"
             }`}
           >
-            {tr(lang, "دفتر اليومية المزدوجة", "Double-Entry Journal")} ({storeJournals.length})
+            {tr(lang, "دفتر اليومية المزدوجة", "Double-Entry Journal")} ({allStoreJournals.length})
           </button>
         </div>
       </section>
@@ -849,8 +951,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                     <td className="py-3 px-4 font-semibold">
                       {tr(
                         lang,
-                        "4110 — إيرادات مبيعات قطع الغيار والمولدات",
-                        "4110 — Spare Parts & Genset Sales Revenue"
+                        "411111 — إيرادات مبيعات قطع الغيار والمولدات",
+                        "411111 — Spare Parts & Genset Sales Revenue"
                       )}
                     </td>
                     <td className="py-3 px-4 text-end font-mono font-semibold tabular-nums">
@@ -861,8 +963,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                       {tr(
                         lang,
-                        "5110 — يُخصم: تكلفة البضاعة المباعة والمنصرفة (COGS)",
-                        "5110 — Less: Cost of Goods Sold (COGS)"
+                        "511111 — يُخصم: تكلفة البضاعة المباعة والمنصرفة (COGS)",
+                        "511111 — Less: Cost of Goods Sold (COGS)"
                       )}
                     </td>
                     <td className="py-3 px-4 text-end font-mono tabular-nums text-rose-600 dark:text-rose-400">
@@ -881,8 +983,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
                       {tr(
                         lang,
-                        "5210 — يُخصم: مصروفات التشغيل وتسويات فروقات المخزون",
-                        "5210 — Less: Operating & Stock Variance Expenses"
+                        "611111 — يُخصم: مصروفات التشغيل وتسويات فروقات المخزون",
+                        "611111 — Less: Operating & Stock Variance Expenses"
                       )}
                     </td>
                     <td className="py-3 px-4 text-end font-mono tabular-nums text-rose-600 dark:text-rose-400">
@@ -1005,7 +1107,7 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                       partnerScope === "client" ? "bg-emerald-600 text-white" : ""
                     }`}
                   >
-                    {tr(lang, "كشف حساب عميل (AR 1120)", "Client Statement (AR 1120)")}
+                    {tr(lang, "كشف حساب عميل (AR 112100)", "Client Statement (AR 112100)")}
                   </button>
                   <button
                     type="button"
@@ -1017,7 +1119,7 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                       partnerScope === "vendor" ? "bg-emerald-600 text-white" : ""
                     }`}
                   >
-                    {tr(lang, "كشف حساب مورد (AP 2110)", "Vendor Statement (AP 2110)")}
+                    {tr(lang, "كشف حساب مورد (AP 211100)", "Vendor Statement (AP 211100)")}
                   </button>
                 </div>
 
@@ -1114,8 +1216,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {tr(
                 lang,
-                "اعتماد السند يغذي حساب الخزينة/المحفظة المختارة مباشرة ويخفض ذمم العميل (1120).",
-                "Approving a buyer proof debits the matching Treasury Wallet (1110–1115) and credits Client AR (1120)."
+                "اعتماد السند يغذي حساب الخزينة/المحفظة المختارة (111111–111215) ويخفض ذمم العميل (212000 / 112100).",
+                "Approving a buyer proof debits the matching Treasury Wallet (111111–111215) and credits Customer Deposits/AR."
               )}
             </p>
           </div>
@@ -1223,33 +1325,359 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
         </section>
       )}
 
-      {/* SUB-TAB 3: BALANCED DOUBLE-ENTRY JOURNAL LEDGER */}
+      {/* SUB-TAB 3: BALANCED DOUBLE-ENTRY JOURNAL LEDGER & MAKER-CHECKER STUDIO */}
       {subTab === "journals" && (
-        <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
-          <h2 className="text-base font-bold text-slate-900 dark:text-emerald-50">
-            {tr(
-              lang,
-              "دفتر قيود اليومية المزدوجة المتوازنة (Balanced Double-Entry Ledger)",
-              "Balanced Double-Entry General Journal"
-            )}
-          </h2>
+        <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-emerald-50">
+                {tr(
+                  lang,
+                  "دفتر قيود اليومية المزدوجة والرقابة المزدوجة (Maker-Checker GL)",
+                  "Balanced Double-Entry Journal & Maker-Checker Workflow"
+                )}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {tr(
+                  lang,
+                  "يُمنع الترحيل المباشر لحسابات المراقبة (112100/211100/114100/212000/213000) ولا يجوز لمقدّم القيد اعتماده (SoD).",
+                  "Direct manual posting to control accounts is locked; Maker-Checker SoD prevents self-approval."
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!canAccounting}
+              onClick={() => {
+                setMjError("");
+                setManualFormOpen((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold"
+            >
+              {!canAccounting ? <Lock className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{tr(lang, "+ قيد يومية يدوي جديد", "+ New Manual Journal")}</span>
+            </button>
+          </div>
+
+          {manualFormOpen && canAccounting && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50/40 dark:bg-[#0e221c] p-5 space-y-4 text-xs">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm text-slate-900 dark:text-emerald-50">
+                  {tr(lang, "إنشاء قيد يومية يدوي متوازن (COA-6)", "Create Balanced Manual Journal Entry (COA-6)")}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setManualFormOpen(false)}
+                  className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {mjError && (
+                <div className="p-3 rounded-lg border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 font-semibold">
+                  {mjError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "تاريخ القيد *", "Entry Date *")}</label>
+                  <input
+                    type="date"
+                    value={mjDate}
+                    onChange={(e) => setMjDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "العملة *", "Currency *")}</label>
+                  <select
+                    value={mjCurrency}
+                    onChange={(e) => setMjCurrency(e.target.value as Currency)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono"
+                  >
+                    <option value="YER">YER</option>
+                    <option value="USD">USD</option>
+                    <option value="SAR">SAR</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "نوع الطرف (اختياري)", "Counterparty Type")}</label>
+                  <select
+                    value={mjCounterpartyType}
+                    onChange={(e) => setMjCounterpartyType(e.target.value as "" | "client" | "vendor")}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                  >
+                    <option value="">{tr(lang, "— بدون طرف —", "— None —")}</option>
+                    <option value="client">{tr(lang, "عميل (Client)", "Client")}</option>
+                    <option value="vendor">{tr(lang, "مورد (Vendor)", "Vendor")}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "مرجع الطرف", "Counterparty Ref")}</label>
+                  <input
+                    type="text"
+                    disabled={!mjCounterpartyType}
+                    value={mjCounterpartyRef}
+                    onChange={(e) => setMjCounterpartyRef(e.target.value)}
+                    placeholder={tr(lang, "معرف العميل أو المورد...", "Client or vendor ref...")}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">{tr(lang, "بيان القيد *", "Journal Description *")}</label>
+                <input
+                  type="text"
+                  value={mjDescription}
+                  onChange={(e) => setMjDescription(e.target.value)}
+                  placeholder={tr(lang, "مثال: إثبات مصروفات إيجار وتشغيل الفرع...", "e.g., Branch rent & utilities accrual...")}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{tr(lang, "سطور القيد المزدوج", "Double-Entry Lines")}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMjLines((prev) => [
+                        ...prev,
+                        { accountCode: "611111", debit: "", credit: "", description: "" },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-semibold"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{tr(lang, "إضافة سطر", "Add Line")}</span>
+                  </button>
+                </div>
+
+                {mjLines.map((ln, idx) => (
+                  <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                    <div className="md:col-span-5">
+                      <select
+                        value={ln.accountCode}
+                        onChange={(e) =>
+                          setMjLines((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, accountCode: e.target.value } : row))
+                          )
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono"
+                      >
+                        {selectableAccountOptions.map((opt) => (
+                          <option key={opt.code} value={opt.code} disabled={opt.disabled}>
+                            {opt.code} — {tr(lang, opt.nameAr, opt.nameEn)}
+                            {opt.isControlAccount
+                              ? ` [${tr(lang, "مراقبة مقفل", "CONTROL LOCKED")}]`
+                              : !opt.isPostable
+                                ? ` [${tr(lang, "تجميعي", "HEADER")}]`
+                                : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="md:col-span-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="DR"
+                        value={ln.debit}
+                        onChange={(e) =>
+                          setMjLines((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? { ...row, debit: e.target.value, credit: e.target.value ? "" : row.credit }
+                                : row
+                            )
+                          )
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono text-end"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="CR"
+                        value={ln.credit}
+                        onChange={(e) =>
+                          setMjLines((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? { ...row, credit: e.target.value, debit: e.target.value ? "" : row.debit }
+                                : row
+                            )
+                          )
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono text-end"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <input
+                        type="text"
+                        placeholder={tr(lang, "شرح السطر", "Line note")}
+                        value={ln.description}
+                        onChange={(e) =>
+                          setMjLines((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, description: e.target.value } : row))
+                          )
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                      />
+                    </div>
+                    <div className="md:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={mjLines.length <= 2}
+                        onClick={() => setMjLines((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-2 rounded-lg border border-slate-300 dark:border-[#214237] disabled:opacity-40 text-rose-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-emerald-200 dark:border-[#214237]">
+                <div className="font-mono font-bold space-x-3 rtl:space-x-reverse">
+                  <span>Σ DR: {formatMoney(mjTotals.debit, mjCurrency)}</span>
+                  <span>Σ CR: {formatMoney(mjTotals.credit, mjCurrency)}</span>
+                  <span className={mjTotals.isBalanced ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600"}>
+                    {mjTotals.isBalanced
+                      ? tr(lang, "متوازن (Σ DR = Σ CR)", "Balanced")
+                      : tr(lang, "غير متوازن", "Unbalanced")}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(["draft", "submit"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      disabled={mjBusy || !mjTotals.isBalanced || !mjDescription.trim()}
+                      onClick={async () => {
+                        setMjError("");
+                        setMjBusy(true);
+                        try {
+                          await createManualJournal({
+                            storeSlug: activeStore.slug,
+                            entryDate: mjDate,
+                            currency: mjCurrency,
+                            description: mjDescription,
+                            counterpartyType: mjCounterpartyType || undefined,
+                            counterpartyRef: mjCounterpartyType ? mjCounterpartyRef : undefined,
+                            mode,
+                            lines: mjLines.map((ln) => ({
+                              accountId: selectableAccountOptions.find((o) => o.code === ln.accountCode)?.id,
+                              accountCode: ln.accountCode,
+                              debit: Number(ln.debit) || 0,
+                              credit: Number(ln.credit) || 0,
+                              description: ln.description,
+                            })),
+                          });
+                          setManualFormOpen(false);
+                          setMjDescription("");
+                          setMjCounterpartyRef("");
+                          setMjLines([
+                            { accountCode: "111111", debit: "", credit: "", description: "" },
+                            { accountCode: "411111", debit: "", credit: "", description: "" },
+                          ]);
+                          setLastRefreshed(formatDateTimeDdMmYyyy());
+                        } catch (err) {
+                          setMjError(err instanceof Error ? err.message : "Failed to save journal entry");
+                        } finally {
+                          setMjBusy(false);
+                        }
+                      }}
+                      className={
+                        mode === "draft"
+                          ? "px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-semibold disabled:opacity-45"
+                          : "inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-45"
+                      }
+                    >
+                      {mode === "submit" && <Send className="w-3.5 h-3.5" />}
+                      <span>
+                        {mode === "draft"
+                          ? tr(lang, "حفظ كمسودة", "Save Draft")
+                          : tr(lang, "تقديم للاعتماد", "Submit for Approval")}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Status Filter Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {(
+              [
+                ["all", "الكل", "All"],
+                ["posted", "مرحّل", "Posted"],
+                ["pending_approval", "بانتظار الاعتماد", "Pending Approval"],
+                ["draft", "مسودة", "Draft"],
+                ["rejected", "مرفوض", "Rejected"],
+              ] as const
+            ).map(([statusKey, arLabel, enLabel]) => (
+              <button
+                key={statusKey}
+                type="button"
+                onClick={() => setJournalStatusFilter(statusKey)}
+                className={`px-3 py-1.5 rounded-lg font-semibold ${
+                  journalStatusFilter === statusKey
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-100 dark:bg-[#0e221c] text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                {tr(lang, arLabel, enLabel)} (
+                {statusKey === "all"
+                  ? allStoreJournals.length
+                  : allStoreJournals.filter((j) => j.status === statusKey).length}
+                )
+              </button>
+            ))}
+          </div>
 
           <div className="space-y-4">
-            {storeJournals.map((jrn) => {
+            {filteredJournals.map((jrn) => {
               const totalDebit = jrn.lines.reduce((s, l) => s + l.debit, 0);
               const totalCredit = jrn.lines.reduce((s, l) => s + l.credit, 0);
-              const isBalanced = Math.abs(totalDebit - totalCredit) < 0.01;
+              const isBalanced = totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.01;
+              const isSameMaker =
+                Boolean(currentUser?.actorId) &&
+                Boolean(jrn.submittedBy) &&
+                currentUser?.actorId === jrn.submittedBy;
+              const busy = actionBusyId === jrn.id;
+
               return (
                 <div
                   key={jrn.id}
                   className="rounded-xl border border-slate-200 dark:border-[#1c382f] overflow-hidden text-xs"
                 >
                   <div className="px-4 py-3 bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-bold text-slate-900 dark:text-emerald-50">
                         {jrn.entryNumber}
                       </span>
-                      <span className="text-slate-400 mx-2">·</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          jrn.status === "posted"
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            : jrn.status === "pending_approval"
+                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                              : jrn.status === "rejected"
+                                ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                : "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200"
+                        }`}
+                      >
+                        {jrn.status}
+                      </span>
                       <span className="font-semibold">
                         {tr(lang, jrn.descriptionAr, jrn.descriptionEn)}
                       </span>
@@ -1258,6 +1686,156 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                       {formatDateDdMmYyyy(jrn.date)} · Ref: {jrn.reference}
                     </span>
                   </div>
+
+                  {/* Maker-Checker Governance Action Strip */}
+                  {(jrn.submittedBy || jrn.approvedBy || jrn.rejectionReason || canAccounting) && (
+                    <div className="px-4 py-2 bg-slate-50/50 dark:bg-[#0c1d17] border-b border-slate-200 dark:border-[#1c382f] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-300 font-mono">
+                        {jrn.createdBy && <span>Maker: {jrn.createdBy}</span>}
+                        {jrn.submittedBy && <span>Submitted: {jrn.submittedBy}</span>}
+                        {jrn.approvedBy && <span>Checker: {jrn.approvedBy}</span>}
+                        {jrn.rejectionReason && (
+                          <span className="text-rose-600 dark:text-rose-400">
+                            Rejected: {jrn.rejectionReason}
+                          </span>
+                        )}
+                      </div>
+
+                      {canAccounting && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {jrn.status === "draft" && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setActionBusyId(jrn.id);
+                                try {
+                                  await submitManualJournal(activeStore.slug, jrn.id);
+                                } finally {
+                                  setActionBusyId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-45"
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>{tr(lang, "تقديم للاعتماد", "Submit")}</span>
+                            </button>
+                          )}
+
+                          {jrn.status === "pending_approval" && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy || isSameMaker}
+                                title={
+                                  isSameMaker
+                                    ? tr(lang, "فصل المهام: لا يمكن لمقدّم القيد اعتماده", "SoD: Submitter cannot self-approve")
+                                    : undefined
+                                }
+                                onClick={async () => {
+                                  setActionBusyId(jrn.id);
+                                  try {
+                                    await approveManualJournal(activeStore.slug, jrn.id);
+                                    setLastRefreshed(formatDateTimeDdMmYyyy());
+                                  } finally {
+                                    setActionBusyId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-45 disabled:cursor-not-allowed"
+                              >
+                                {isSameMaker ? <Lock className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                                <span>{tr(lang, "اعتماد وترحيل", "Approve & Post")}</span>
+                              </button>
+                              <input
+                                type="text"
+                                value={rejectReasonById[jrn.id] || ""}
+                                onChange={(e) =>
+                                  setRejectReasonById((prev) => ({ ...prev, [jrn.id]: e.target.value }))
+                                }
+                                placeholder={tr(lang, "سبب الرفض...", "Rejection reason...")}
+                                className="px-2 py-1 rounded-md border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                              />
+                              <button
+                                type="button"
+                                disabled={busy || !(rejectReasonById[jrn.id] || "").trim()}
+                                onClick={async () => {
+                                  setActionBusyId(jrn.id);
+                                  try {
+                                    await rejectManualJournal(
+                                      activeStore.slug,
+                                      jrn.id,
+                                      rejectReasonById[jrn.id] || ""
+                                    );
+                                  } finally {
+                                    setActionBusyId(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-md border border-rose-300 text-rose-600 dark:text-rose-400 font-semibold disabled:opacity-45"
+                              >
+                                {tr(lang, "رفض", "Reject")}
+                              </button>
+                            </>
+                          )}
+
+                          {jrn.status === "posted" && !jrn.isReversed && !jrn.reversesEntryId && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setReverseOpenId((cur) => (cur === jrn.id ? null : jrn.id));
+                                setReverseDate(new Date().toISOString().slice(0, 10));
+                                setReverseReason("");
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#214237] hover:border-rose-500 text-rose-600 dark:text-rose-400 font-semibold"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>{tr(lang, "عكس القيد", "Reverse Entry")}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {reverseOpenId === jrn.id && (
+                    <div className="px-4 py-3 bg-rose-50/50 dark:bg-rose-950/20 border-b border-rose-200 dark:border-rose-900/40 flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        type="date"
+                        value={reverseDate}
+                        onChange={(e) => setReverseDate(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={reverseReason}
+                        onChange={(e) => setReverseReason(e.target.value)}
+                        placeholder={tr(lang, "سبب العكس (اختياري)...", "Reversal note (optional)...")}
+                        className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setActionBusyId(jrn.id);
+                          try {
+                            await reverseManualJournal(
+                              activeStore.slug,
+                              jrn.id,
+                              reverseDate,
+                              reverseReason || undefined
+                            );
+                            setReverseOpenId(null);
+                            setLastRefreshed(formatDateTimeDdMmYyyy());
+                          } finally {
+                            setActionBusyId(null);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                      >
+                        {tr(lang, "تأكيد العكس", "Confirm Reversal")}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="overflow-x-auto">
                   <table className="w-full min-w-[440px]">

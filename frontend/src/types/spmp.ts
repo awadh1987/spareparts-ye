@@ -537,6 +537,8 @@ export interface Coa6AccountNode {
   category: GlAccountCategory;
   nature: "debit" | "credit";
   isPostable: boolean;
+  isControlAccount?: boolean;
+  subledgerType?: "customer" | "vendor" | null;
   linkedLegacyCode?: string;
   linkedPartnerId?: string;
 }
@@ -645,9 +647,11 @@ export interface DispatchTripRecord {
 }
 
 export interface JournalLine {
+  accountId?: string;
   accountCode: string;
   accountNameAr: string;
   accountNameEn: string;
+  description?: string;
   debit: number;
   credit: number;
 }
@@ -661,9 +665,19 @@ export interface JournalEntry {
   descriptionAr: string;
   descriptionEn: string;
   currency: Currency;
-  status: "posted" | "draft";
+  status: "draft" | "pending_approval" | "posted" | "rejected";
   partnerType?: "client" | "vendor";
   partnerName?: string;
+  createdBy?: string;
+  submittedBy?: string;
+  submittedAt?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectedBy?: string;
+  rejectionReason?: string;
+  postedBy?: string;
+  reversesEntryId?: string;
+  isReversed?: boolean;
   lines: JournalLine[];
 }
 

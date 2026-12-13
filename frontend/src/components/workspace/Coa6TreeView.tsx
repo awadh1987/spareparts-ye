@@ -76,7 +76,7 @@ export const Coa6TreeView: React.FC = () => {
   }, [rollup.rolledNodes]);
 
   const headerParentCandidates = useMemo(
-    () => rollup.rolledNodes.filter((n) => !n.isPostable && n.generation < 6),
+    () => rollup.rolledNodes.filter((n) => (!n.isPostable || n.isControlAccount) && n.generation < 6),
     [rollup.rolledNodes]
   );
 
@@ -141,7 +141,7 @@ export const Coa6TreeView: React.FC = () => {
     }
   };
 
-  const handleAddAccountSubmit = (e: React.FormEvent) => {
+  const handleAddAccountSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canAccounting || !newCode.trim() || !newNameAr.trim()) return;
     const parent = nodeByCode.get(parentCode) || null;
@@ -155,7 +155,7 @@ export const Coa6TreeView: React.FC = () => {
     const category: GlAccountCategory = parent ? parent.category : "asset";
     const nature: "debit" | "credit" = parent ? parent.nature : "debit";
 
-    const ok = addCoa6Account({
+    const ok = await addCoa6Account({
       storeSlug: activeStore.slug,
       code: newCode.trim(),
       parentCode: parent ? parent.code : null,
@@ -243,7 +243,7 @@ export const Coa6TreeView: React.FC = () => {
             {storeClients.length} / {storeVendors.length}
           </p>
           <p className="text-[11px] font-mono text-slate-500 mt-1">
-            11211x (AR) · 21111x (AP)
+            1121xxxx (AR) · 2111xxxx (AP)
           </p>
         </div>
       </div>
@@ -318,13 +318,13 @@ export const Coa6TreeView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0e221c] border border-slate-200 dark:border-[#1c382f] text-xs">
             {(
               [
-                ["all", "الكل (1–5)", "All"],
+                ["all", "الكل (1–6)", "All"],
                 ["asset", "100000 الأصول", "100000 Assets"],
                 ["liability", "200000 الخصوم", "200000 Liab."],
                 ["equity", "300000 الملكية", "300000 Equity"],
                 ["revenue", "400000 الإيرادات", "400000 Rev."],
-                ["cogs", "510000 التكلفة", "510000 COGS"],
-                ["expense", "520000 المصروفات", "520000 Exp."],
+                ["cogs", "500000 التكلفة", "500000 COGS"],
+                ["expense", "600000 المصروفات", "600000 Exp."],
               ] as const
             ).map(([key, ar, en]) => (
               <button
@@ -439,14 +439,18 @@ export const Coa6TreeView: React.FC = () => {
                       {" · "}
                       <span
                         className={
-                          node.isPostable
-                            ? "text-emerald-700 dark:text-emerald-400 font-semibold"
-                            : "text-slate-500"
+                          node.isControlAccount
+                            ? "text-amber-700 dark:text-amber-400 font-semibold"
+                            : node.isPostable
+                              ? "text-emerald-700 dark:text-emerald-400 font-semibold"
+                              : "text-slate-500"
                         }
                       >
-                        {node.isPostable
-                          ? tr(lang, "فرعي يرحّل", "Postable")
-                          : tr(lang, "تجميعي", "Header")}
+                        {node.isControlAccount
+                          ? tr(lang, "مراقبة (آلي فقط)", "Control (Auto Only)")
+                          : node.isPostable
+                            ? tr(lang, "فرعي يرحّل", "Postable")
+                            : tr(lang, "تجميعي", "Header")}
                       </span>
                     </td>
                     <td className="py-2.5 px-3.5 text-end font-mono tabular-nums whitespace-nowrap">
@@ -520,7 +524,7 @@ export const Coa6TreeView: React.FC = () => {
                   type="text"
                   required
                   dir="ltr"
-                  maxLength={6}
+                  maxLength={8}
                   value={newCode}
                   onChange={(e) => setNewCode(e.target.value.replace(/[^0-9]/g, ""))}
                   placeholder="112125"

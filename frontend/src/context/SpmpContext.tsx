@@ -6,7 +6,7 @@ import {
   isDemoDataEnabled,
   type SpmpSeedState,
 } from "../data/mockSpmpData.ts";
-import { loadLiveState, persistLiveAction } from "../api/liveState.ts";
+import { asCoa6Node, asJournalEntry, loadLiveState, persistLiveAction, requestLiveJson } from "../api/liveState.ts";
 import { buildDocumentQrCode } from "../utils/qrVerify.tsx";
 import { createStoreCoa6Nodes } from "../utils/coa6Engine.ts";
 import {
@@ -45,6 +45,7 @@ import type {
   GlAccountCategory,
   GlowIntensityId,
   IsolatedPublishChannels,
+  JournalEntry,
   Language,
   OperationalApprovalRecord,
   OperationalDraftRecord,
@@ -409,6 +410,31 @@ export interface AddCoa6AccountInput {
   isPostable: boolean;
 }
 
+export interface CurrentAuthenticatedUser {
+  userId: string;
+  username?: string;
+  email?: string;
+  fullName?: string;
+  actorId: string;
+}
+
+export interface CreateManualJournalInput {
+  storeSlug: string;
+  entryDate: string;
+  currency: Currency;
+  description: string;
+  counterpartyType?: "client" | "vendor";
+  counterpartyRef?: string;
+  lines: Array<{
+    accountId?: string;
+    accountCode: string;
+    debit: number;
+    credit: number;
+    description?: string;
+  }>;
+  mode: "draft" | "submit";
+}
+
 interface SpmpContextValue {
   state: SpmpSeedState;
   lang: Language;
@@ -426,6 +452,7 @@ interface SpmpContextValue {
   setWorkspaceLocked: (locked: boolean) => void;
   activeStaffRole: StaffRoleId;
   setActiveStaffRole: (role: StaffRoleId) => void;
+  currentUser: CurrentAuthenticatedUser | null;
   canCurrentRole: (perm: RbacPermissionKey) => boolean;
   adminLocked: boolean;
   setAdminLocked: (locked: boolean) => void;
@@ -517,7 +544,17 @@ interface SpmpContextValue {
   toggleClientRepeatPart: (clientId: string, partId: string) => void;
   computeClientStatement: (clientId: string) => ClientStatementSummary;
   placeWorkshopPortalOrder: (input: WorkshopPortalOrderInput) => OrderRecord | null;
-  addCoa6Account: (input: AddCoa6AccountInput) => boolean;
+  addCoa6Account: (input: AddCoa6AccountInput) => Promise<boolean>;
+  createManualJournal: (input: CreateManualJournalInput) => Promise<JournalEntry>;
+  submitManualJournal: (storeSlug: string, entryId: string) => Promise<JournalEntry>;
+  approveManualJournal: (storeSlug: string, entryId: string) => Promise<JournalEntry>;
+  rejectManualJournal: (storeSlug: string, entryId: string, reason: string) => Promise<JournalEntry>;
+  reverseManualJournal: (
+    storeSlug: string,
+    entryId: string,
+    entryDate: string,
+    description?: string
+  ) => Promise<JournalEntry>;
   createStoreBackupSnapshot: (
     storeSlug: string,
     kind?: "manual" | "pre_reset_safety"
@@ -896,6 +933,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initialRoute.shell === "workspace" && !getAuthToken()
   );
   const [activeStaffRole, setActiveStaffRole] = useState<StaffRoleId>("store_admin");
+  const [currentUser, setCurrentUser] = useState<CurrentAuthenticatedUser | null>(null);
   const [adminLocked, setAdminLocked] = useState<boolean>(
     initialRoute.shell === "admin" && !getAuthToken()
   );
@@ -904,17 +942,70 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     () => ({})
   );
 
-  // Re-lock both shells when the auth token is cleared (logout here or in another tab).
-  useEffect(
-    () =>
-      subscribeAuthToken(() => {
-        if (!getAuthToken()) {
-          setWorkspaceLocked(true);
-          setAdminLocked(true);
+  // Sync current authenticated user, reload live state on token change, and surface API errors.
+  useEffect(() => {
+    let active = true;
+    const syncAuthProfile = async () => {
+      const tok = getAuthToken();
+      if (!tok) {
+        if (active) setCurrentUser(null);
+        return;
+      }
+      try {
+        const res = await fetch("/api/v1/auth/me", {
+          headers: { Authorization: `Bearer ${tok}`, "X-API-Key": tok },
+        });
+        if (!res.ok) return;
+        const me = (await res.json()) as Record<string, unknown>;
+        if (!active) return;
+        if (me.authenticated && me.user_id) {
+          const username = typeof me.username === "string" && me.username ? me.username : undefined;
+          const email = typeof me.email === "string" && me.email ? me.email : undefined;
+          const fullName = typeof me.full_name === "string" && me.full_name ? me.full_name : undefined;
+          const userId = String(me.user_id);
+          setCurrentUser({
+            userId,
+            username,
+            email,
+            fullName,
+            actorId: username || email || userId,
+          });
+        } else {
+          setCurrentUser(null);
         }
-      }),
-    []
-  );
+      } catch {
+        // Ignore transient network errors during session probe
+      }
+    };
+
+    void syncAuthProfile();
+    const onApiError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ status?: number; message?: string }>).detail;
+      const msg = detail?.message || "Server rejected financial operation";
+      showToast(`تعذر تنفيذ العملية: ${msg}`, msg);
+    };
+    window.addEventListener("spmp-api-error", onApiError);
+
+    const unsub = subscribeAuthToken(() => {
+      if (!getAuthToken()) {
+        setWorkspaceLocked(true);
+        setAdminLocked(true);
+        setCurrentUser(null);
+      } else {
+        void syncAuthProfile();
+        void loadLiveState(state).then((liveState) => {
+          if (active) setState(liveState);
+        }).catch(() => undefined);
+      }
+    });
+
+    return () => {
+      active = false;
+      window.removeEventListener("spmp-api-error", onApiError);
+      unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [cart, setCart] = useState<CartItem[]>(() =>
     isDemoDataEnabled() ? [{ partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 }] : []
@@ -1087,6 +1178,26 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const canCurrentRole = (perm: RbacPermissionKey): boolean =>
     canStaffRole(activeStaffRole, perm);
+
+  const guardStoreMutation = (storeSlug: string, effectiveDateIso?: string): boolean => {
+    const store = state.stores.find((s) => s.slug === storeSlug);
+    if (store && (!store.isActive || store.billingStatus === "suspended")) {
+      showToast(
+        "المتجر مقفول حالياً أو اشتراكه موقوف — العمليات المالية والمخزنية للقراءة فقط",
+        "Store is write-locked or suspended — mutations are disabled"
+      );
+      return false;
+    }
+    const txDate = (effectiveDateIso || new Date().toISOString()).slice(0, 10);
+    if (store?.fiscalLockDate && txDate <= store.fiscalLockDate) {
+      showToast(
+        `الفترة المحاسبية مغلقة حتى تاريخ ${store.fiscalLockDate}`,
+        `Fiscal accounting period is locked through ${store.fiscalLockDate}`
+      );
+      return false;
+    }
+    return true;
+  };
 
   const currentActorLabel = () => labelStaffRole("ar", activeStaffRole);
 
@@ -1451,7 +1562,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? { ...order, id: remoteId, orderNumber: remoteNumber, status: String(remote.status || order.status) as OrderStatus }
           : order),
       }));
-    });
+    }).catch(() => undefined);
 
     clearStoreCart(input.storeSlug);
     setCartDrawerOpen(false);
@@ -1642,7 +1753,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         parts: previous.parts.map((part) => part.id === partId ? { ...part, id: remoteId } : part),
         stockBuckets: previous.stockBuckets.map((bucket) => bucket.partId === partId ? { ...bucket, partId: remoteId } : bucket),
       }));
-    });
+    }).catch(() => undefined);
 
     showToast(
       input.publishInPlatformMarketplace
@@ -1724,7 +1835,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? { ...rfq, id: remoteId, rfqNumber: String(remote.request_number || rfq.rfqNumber) }
           : rfq),
       }));
-    });
+    }).catch(() => undefined);
     showToast(
       `تم إرسال طلب التسعير ${rfqNumber} إلى المتجر`,
       `RFQ ${rfqNumber} submitted to store`
@@ -1745,7 +1856,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const targetRfq = state.rfqs.find((rfq) => rfq.id === rfqId);
     if (targetRfq) void persistLiveAction(`/api/v1/rfqs/${encodeURIComponent(rfqId)}`, "PATCH", {
       status: "quoted", quote_amount: quotedPrice, quote_currency: quotedCurrency, quote_notes: sellerNote.trim(),
-    }, targetRfq.storeSlug);
+    }, targetRfq.storeSlug).catch(() => undefined);
     setState((prev) => {
       const target = prev.rfqs.find((r) => r.id === rfqId);
       return {
@@ -1795,7 +1906,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (orderForMessage) void persistLiveAction(`/api/v1/orders/${encodeURIComponent(orderId)}/threads`, "POST", {
       sender_role: senderRole === "buyer" ? "buyer" : "seller", body: body.trim(),
       attachment_url: attachmentLabel || undefined,
-    }, orderForMessage.storeSlug);
+    }, orderForMessage.storeSlug).catch(() => undefined);
     setState((prev) => ({
       ...prev,
       orders: prev.orders.map((ord) =>
@@ -1824,12 +1935,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const transitionOrderStatus = (orderId: string, nextStatus: OrderStatus) => {
     const order = state.orders.find((o) => o.id === orderId);
     if (!order || order.status === nextStatus) return;
+    if (!guardStoreMutation(order.storeSlug)) return;
 
     const ts = nowFormatted();
     const wh = state.warehouses.find((w) => w.id === order.warehouseId);
 
     if (nextStatus !== "staged") {
-      void persistLiveAction(`/api/v1/orders/${encodeURIComponent(orderId)}/status`, "PATCH", { status: nextStatus }, order.storeSlug);
+      void persistLiveAction(`/api/v1/orders/${encodeURIComponent(orderId)}/status`, "PATCH", { status: nextStatus }, order.storeSlug).catch(() => undefined);
     }
 
     setState((prev) => {
@@ -1935,16 +2047,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           partnerName: order.customerName,
           lines: [
             {
-              accountCode: "1120",
-              accountNameAr: "ذمم العملاء التجارية (Accounts Receivable)",
-              accountNameEn: "Client Accounts Receivable",
+              accountCode: "112100",
+              accountNameAr: "حساب مراقبة ذمم العملاء (AR Control)",
+              accountNameEn: "Accounts receivable control",
               debit: order.totalAmount,
               credit: 0,
             },
             {
-              accountCode: "4110",
-              accountNameAr: "إيرادات مبيعات قطع الغيار والمولدات",
-              accountNameEn: "Spare Parts & Genset Sales Revenue",
+              accountCode: "411111",
+              accountNameAr: "إيرادات مبيعات قطع الغيار",
+              accountNameEn: "Spare parts sales revenue",
               debit: 0,
               credit: order.totalAmount,
             },
@@ -1965,16 +2077,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           status: "posted",
           lines: [
             {
-              accountCode: "5110",
+              accountCode: "511111",
               accountNameAr: "تكلفة البضاعة المباعة (COGS)",
-              accountNameEn: "Cost of Goods Sold (COGS)",
+              accountNameEn: "Cost of goods sold",
               debit: totalCogs,
               credit: 0,
             },
             {
-              accountCode: "1130",
-              accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-              accountNameEn: "Spare Parts Merchandise Inventory",
+              accountCode: "114100",
+              accountNameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+              accountNameEn: "Merchandise inventory control",
               debit: 0,
               credit: totalCogs,
             },
@@ -2078,7 +2190,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tenant_slug: input.storeSlug, plan_tier: input.planTier || "pro", billing_cycle: "monthly",
         amount: input.amount, currency: input.currency, payment_method: input.method,
         reference_no: input.transferReference.trim(), payer_name: input.payerName.trim(), notes: input.notes.trim(),
-      }, input.storeSlug);
+      }, input.storeSlug).catch(() => undefined);
     } else {
       const linkedOrder = state.orders.find((order) => order.orderNumber === input.orderNumber);
       const portalToken = linkedOrder ? sessionStorage.getItem(`spmp_order_token_${linkedOrder.id}`) : null;
@@ -2086,7 +2198,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         void persistLiveAction(`/api/v1/public/portal/orders/${encodeURIComponent(linkedOrder.id)}/payments`, "POST", {
           amount: input.amount, currency: input.currency, payment_method: input.method,
           transaction_ref: input.transferReference.trim(), notes: input.notes.trim(),
-        }, input.storeSlug, { "X-Portal-Access-Token": portalToken });
+        }, input.storeSlug, { "X-Portal-Access-Token": portalToken }).catch(() => undefined);
       }
     }
 
@@ -2108,6 +2220,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast("الدور الحالي للقراءة فقط على المحاسبة", "Current role has read-only accounting access");
       return;
     }
+    if (proof.scope === "buyer_order" && !guardStoreMutation(proof.storeSlug)) return;
 
     const ts = nowFormatted();
     const treasuryGl = paymentMethodToGlAccount(proof.method);
@@ -2160,9 +2273,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
               credit: 0,
             },
             {
-              accountCode: "1120",
-              accountNameAr: "ذمم العملاء التجارية (Accounts Receivable)",
-              accountNameEn: "Client Accounts Receivable",
+              accountCode: "112100",
+              accountNameAr: "حساب مراقبة ذمم العملاء (AR Control)",
+              accountNameEn: "Accounts receivable control",
               debit: 0,
               credit: proof.amount,
             },
@@ -2214,7 +2327,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (proof.scope === "store_subscription") {
       void persistLiveAction(`/api/v1/saas/payments/${encodeURIComponent(proofId)}/review`, "POST", {
         status: decision, notes: reviewerNote.trim() || undefined,
-      }, proof.storeSlug);
+      }, proof.storeSlug).catch(() => undefined);
     }
 
     showToast(
@@ -2370,6 +2483,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const po = state.purchaseOrders.find((p) => p.id === input.poId);
     if (!po || po.status === "grn_posted") return;
+    if (!guardStoreMutation(po.storeSlug)) return;
 
     const vendor = state.vendors.find((v) => v.id === po.vendorId);
     const wh = state.warehouses.find((w) => w.id === po.warehouseId);
@@ -2505,16 +2619,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             partnerName,
             lines: [
               {
-                accountCode: "1130",
-                accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-                accountNameEn: "Spare Parts Merchandise Inventory",
+                accountCode: "114100",
+                accountNameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+                accountNameEn: "Merchandise inventory control",
                 debit: acceptedValue,
                 credit: 0,
               },
               {
-                accountCode: "2110",
-                accountNameAr: "ذمم الموردين التجارية (Accounts Payable)",
-                accountNameEn: "Vendor Accounts Payable",
+                accountCode: "211100",
+                accountNameAr: "حساب مراقبة ذمم الموردين (AP Control)",
+                accountNameEn: "Accounts payable control",
                 debit: 0,
                 credit: acceptedValue,
               },
@@ -2552,6 +2666,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const bill = state.vendorBills.find((b) => b.id === billId);
     if (!bill || bill.status === "paid") return;
+    if (!guardStoreMutation(bill.storeSlug)) return;
 
     const vendor = state.vendors.find((v) => v.id === bill.vendorId);
     const treasuryGl = paymentMethodToGlAccount(method);
@@ -2587,9 +2702,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           partnerName,
           lines: [
             {
-              accountCode: "2110",
-              accountNameAr: "ذمم الموردين التجارية (Accounts Payable)",
-              accountNameEn: "Vendor Accounts Payable",
+              accountCode: "211100",
+              accountNameAr: "حساب مراقبة ذمم الموردين (AP Control)",
+              accountNameEn: "Accounts payable control",
               debit: outstanding,
               credit: 0,
             },
@@ -3137,16 +3252,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             status: "posted",
             lines: [
               {
-                accountCode: "5110",
+                accountCode: "511111",
                 accountNameAr: "تكلفة البضاعة المباعة (COGS)",
-                accountNameEn: "Cost of Goods Sold (COGS)",
+                accountNameEn: "Cost of goods sold",
                 debit: orderCogs,
                 credit: 0,
               },
               {
-                accountCode: "1130",
-                accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-                accountNameEn: "Spare Parts Merchandise Inventory",
+                accountCode: "114100",
+                accountNameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+                accountNameEn: "Merchandise inventory control",
                 debit: 0,
                 credit: orderCogs,
               },
@@ -3230,6 +3345,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // =========================================================================
   const transferBetweenTreasury = (input: TreasuryTransferInput) => {
     if (!canCurrentRole("manage_treasury_accounting")) return;
+    if (!guardStoreMutation(input.storeSlug)) return;
     if (input.fromMethod === input.toMethod || input.amount <= 0) return;
 
     const store = state.stores.find((s) => s.slug === input.storeSlug);
@@ -3297,22 +3413,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // =========================================================================
   const simulateStockOperation = (input: StockSimInput) => {
     if (!canCurrentRole("manage_warehouse_stock")) return;
+    if (!guardStoreMutation(input.storeSlug)) return;
     const part = state.parts.find((p) => p.id === input.partId);
     const sourceWh = state.warehouses.find((w) => w.id === input.sourceWarehouseId);
     if (!part || !sourceWh || input.quantity === 0) return;
-
-    if (input.mode === "adjust") {
-      void persistLiveAction("/api/v1/stock/adjust", "POST", {
-        warehouse_id: input.sourceWarehouseId, part_id: input.partId,
-        delta_qty: input.quantity, reason: input.reason.trim() || "manual_adjustment",
-      }, input.storeSlug);
-    } else if (input.targetWarehouseId) {
-      void persistLiveAction("/api/v1/stock/transfers", "POST", {
-        part_id: input.partId, source_warehouse_id: input.sourceWarehouseId,
-        destination_warehouse_id: input.targetWarehouseId, quantity: Math.abs(input.quantity),
-        reference: input.reason.trim() || undefined,
-      }, input.storeSlug);
-    }
 
     const ts = nowFormatted();
 
@@ -3320,6 +3424,22 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const code = `GOV-${input.storeSlug.slice(0, 3).toUpperCase()}-${Math.floor(
         310 + Math.random() * 600
       )}`;
+      void persistLiveAction(
+        "/api/v1/governance/requests",
+        "POST",
+        {
+          entity_type: "stock_adjustment",
+          entity_id: part.id,
+          requested_action: "adjust",
+          payload: {
+            warehouse_id: sourceWh.id,
+            part_id: part.id,
+            delta_qty: input.quantity,
+            reason: input.reason.trim() || "manual_adjustment",
+          },
+        },
+        input.storeSlug
+      ).catch(() => undefined);
       setState((prev) => ({
         ...prev,
         governanceItems: [
@@ -3354,6 +3474,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         `Queued stock adjustment for governance approval (${code})`
       );
       return;
+    }
+
+    if (input.mode === "adjust") {
+      void persistLiveAction("/api/v1/stock/adjust", "POST", {
+        warehouse_id: input.sourceWarehouseId, part_id: input.partId,
+        delta_qty: input.quantity, reason: input.reason.trim() || "manual_adjustment",
+      }, input.storeSlug).catch(() => undefined);
+    } else if (input.targetWarehouseId) {
+      void persistLiveAction("/api/v1/stock/transfers", "POST", {
+        part_id: input.partId, source_warehouse_id: input.sourceWarehouseId,
+        destination_warehouse_id: input.targetWarehouseId, quantity: Math.abs(input.quantity),
+        reference: input.reason.trim() || undefined,
+      }, input.storeSlug).catch(() => undefined);
     }
 
     if (input.mode === "adjust") {
@@ -3394,16 +3527,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             status: "posted",
             lines: [
               {
-                accountCode: "5210",
-                accountNameAr: "مصروفات التشغيل وتسويات الفروقات",
-                accountNameEn: "Operating & Stock Variance Expenses",
+                accountCode: "611111",
+                accountNameAr: "المصروفات التشغيلية وتسويات المخزون",
+                accountNameEn: "Operating & stock variance expenses",
                 debit: absVal,
                 credit: 0,
               },
               {
-                accountCode: "1130",
-                accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-                accountNameEn: "Spare Parts Merchandise Inventory",
+                accountCode: "114100",
+                accountNameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+                accountNameEn: "Merchandise inventory control",
                 debit: 0,
                 credit: absVal,
               },
@@ -3552,6 +3685,26 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const item = state.governanceItems.find((g) => g.id === govId);
     if (!item || item.status !== "pending_approval") return;
+    if (!guardStoreMutation(item.storeSlug)) return;
+
+    if (
+      decision === "approved" &&
+      item.payload?.warehouseId &&
+      item.payload?.partId &&
+      item.payload?.deltaOnHand
+    ) {
+      void persistLiveAction(
+        "/api/v1/stock/adjust",
+        "POST",
+        {
+          warehouse_id: item.payload.warehouseId,
+          part_id: item.payload.partId,
+          delta_qty: item.payload.deltaOnHand,
+          reason: reviewerNote.trim() || item.code,
+        },
+        item.storeSlug
+      ).catch(() => undefined);
+    }
 
     const ts = nowFormatted();
 
@@ -3621,16 +3774,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 status: "posted",
                 lines: [
                   {
-                    accountCode: "5210",
-                    accountNameAr: "مصروفات التشغيل وتسويات الفروقات",
-                    accountNameEn: "Operating & Stock Variance Expenses",
+                    accountCode: "611111",
+                    accountNameAr: "المصروفات التشغيلية وتسويات المخزون",
+                    accountNameEn: "Operating & stock variance expenses",
                     debit: lossVal,
                     credit: 0,
                   },
                   {
-                    accountCode: "1130",
-                    accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-                    accountNameEn: "Spare Parts Merchandise Inventory",
+                    accountCode: "114100",
+                    accountNameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+                    accountNameEn: "Merchandise inventory control",
                     debit: 0,
                     credit: lossVal,
                   },
@@ -3723,7 +3876,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       accent_theme: patch.accentTheme || updatedStore.accentTheme,
       primary_color: patch.primaryColor || updatedStore.primaryColor,
       secondary_color: patch.secondaryColor || updatedStore.secondaryColor,
-    }, storeSlug);
+    }, storeSlug).catch(() => undefined);
     showToast("تم حفظ هوية وإعدادات المتجر", "Store branding & settings saved");
   };
 
@@ -3841,7 +3994,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       accent_theme: chosenTheme,
       primary_color: primaryColor,
       secondary_color: secondaryColor,
-    }, undefined);
+    }, undefined).catch(() => undefined);
 
     showToast(`تم إنشاء المتجر ${cleanSlug} بنجاح`, `Store ${cleanSlug} provisioned`);
     return true;
@@ -4910,6 +5063,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const wh = state.warehouses.find((w) => w.id === input.warehouseId);
     const vendor = state.vendors.find((v) => v.id === input.vendorId);
     if (!part || !wh || input.quantity <= 0) return;
+    if (!guardStoreMutation(input.storeSlug)) return;
 
     const unitOption = (part.unitOptions || []).find((u) => u.code === input.unitCode);
     const factor = unitOption?.factor || 1;
@@ -5021,16 +5175,16 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             partnerName,
             lines: [
               {
-                accountCode: "1130",
-                accountNameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-                accountNameEn: "Spare Parts Merchandise Inventory",
+                accountCode: "114100",
+                accountNameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+                accountNameEn: "Merchandise inventory control",
                 debit: totalValue,
                 credit: 0,
               },
               {
-                accountCode: "2110",
-                accountNameAr: "ذمم الموردين التجارية (Accounts Payable)",
-                accountNameEn: "Vendor Accounts Payable",
+                accountCode: "211100",
+                accountNameAr: "حساب مراقبة ذمم الموردين (AP Control)",
+                accountNameEn: "Accounts payable control",
                 debit: 0,
                 credit: totalValue,
               },
@@ -5111,6 +5265,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     storeSlug: string,
     clientId: string
   ): WorkshopClientAccount | null => {
+    if (!import.meta.env.DEV || !isDemoDataEnabled()) {
+      showToast(
+        "الدخول السريع معطّل في بيئة الإنتاج — يرجى تسجيل الدخول برقم العميل ورمز PIN",
+        "Quick demo login is disabled in production — sign in with client credentials and PIN"
+      );
+      return null;
+    }
     const matched = state.workshopClients.find(
       (c) => c.storeSlug === storeSlug && c.id === clientId
     );
@@ -5233,7 +5394,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: newClient.email,
       },
       input.storeSlug
-    );
+    ).catch(() => undefined);
 
     if (newClient.status === "active") {
       setActiveClientByStore((prev) => ({ ...prev, [input.storeSlug]: newClient.id }));
@@ -5558,11 +5719,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // =========================================================================
   // 6-GENERATION CHART OF ACCOUNTS (COA-6) & .SPMPBAK SNAPSHOT BACKUPS
   // =========================================================================
-  const addCoa6Account = (input: AddCoa6AccountInput): boolean => {
+  const addCoa6Account = async (input: AddCoa6AccountInput): Promise<boolean> => {
     if (!canCurrentRole("manage_treasury_accounting")) {
       showToast("إدارة الدليل المحاسبي تتطلب صلاحية المحاسب أو مدير المتجر", "COA-6 changes require Accountant or Store Admin");
       return false;
     }
+    if (!guardStoreMutation(input.storeSlug)) return false;
     const cleanCode = input.code.trim();
     if (!cleanCode || !input.nameAr.trim()) return false;
     if (
@@ -5574,29 +5736,35 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
+    const row = await requestLiveJson<Record<string, unknown>>(
+      "/api/v1/accounting/accounts",
+      "POST",
+      {
+        code: cleanCode,
+        parent_code: input.parentCode,
+        level: input.generation,
+        name_en: input.nameEn.trim() || input.nameAr.trim(),
+        name_ar: input.nameAr.trim(),
+        category: input.category,
+        normal_balance: input.nature,
+        is_postable: input.isPostable,
+        is_control_account: false,
+      },
+      input.storeSlug
+    );
+    const node = asCoa6Node(row, input.storeSlug);
     const ts = nowFormatted();
-    const node: Coa6AccountNode = {
-      id: `coa-${input.storeSlug}-${cleanCode}-${Date.now()}`,
-      storeSlug: input.storeSlug,
-      code: cleanCode,
-      parentCode: input.parentCode,
-      generation: input.generation,
-      nameAr: input.nameAr.trim(),
-      nameEn: input.nameEn.trim() || input.nameAr.trim(),
-      category: input.category,
-      nature: input.nature,
-      isPostable: input.isPostable,
-    };
-
     setState((prev) => ({
       ...prev,
-      coa6Nodes: [...prev.coa6Nodes, node].sort((a, b) => a.code.localeCompare(b.code)),
+      coa6Nodes: [...prev.coa6Nodes.filter((n) => n.id !== node.id), node].sort((a, b) =>
+        a.code.localeCompare(b.code)
+      ),
       auditLogs: [
         {
           id: `aud-coa-${Date.now()}`,
           scope: "store",
           storeSlug: input.storeSlug,
-          actor: currentActorLabel(),
+          actor: currentUser?.actorId || currentActorLabel(),
           actionAr: `إضافة حساب في الدليل الشجري ج${input.generation} (${cleanCode} — ${node.nameAr})`,
           actionEn: `Added G${input.generation} COA-6 account (${cleanCode} — ${node.nameEn})`,
           target: cleanCode,
@@ -5609,6 +5777,129 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     showToast(`تمت إضافة الحساب ${cleanCode} إلى الدليل المحاسبي`, `Added COA-6 account ${cleanCode}`);
     return true;
+  };
+
+  const upsertStoreJournal = (storeSlug: string, entry: JournalEntry) => {
+    setState((prev) => ({
+      ...prev,
+      journals: [
+        entry,
+        ...prev.journals.filter((j) => j.id !== entry.id),
+      ],
+    }));
+  };
+
+  const createManualJournal = async (input: CreateManualJournalInput): Promise<JournalEntry> => {
+    if (!canCurrentRole("manage_treasury_accounting")) {
+      throw new Error("Manual journal creation requires Accountant or Store Admin role");
+    }
+    if (!guardStoreMutation(input.storeSlug, input.entryDate)) {
+      throw new Error("Store or fiscal period is locked");
+    }
+    const store = state.stores.find((s) => s.slug === input.storeSlug);
+    const fallbackCurrency = store?.defaultCurrency || input.currency;
+    const raw = await requestLiveJson<Record<string, unknown>>(
+      "/api/v1/accounting/journals",
+      "POST",
+      {
+        entry_date: input.entryDate,
+        currency: input.currency,
+        description: input.description.trim(),
+        counterparty_type: input.counterpartyType || null,
+        counterparty_ref: input.counterpartyRef?.trim() || null,
+        mode: input.mode,
+        lines: input.lines.map((ln) => ({
+          ...(ln.accountId && /^[0-9a-f-]{36}$/i.test(ln.accountId) ? { account_id: ln.accountId } : {}),
+          account_code: ln.accountCode,
+          debit: ln.debit.toFixed(2),
+          credit: ln.credit.toFixed(2),
+          description: ln.description?.trim() || null,
+        })),
+      },
+      input.storeSlug
+    );
+    const mapped = asJournalEntry(raw, input.storeSlug, fallbackCurrency);
+    upsertStoreJournal(input.storeSlug, mapped);
+    showToast(
+      input.mode === "draft"
+        ? `تم حفظ مسودة القيد ${mapped.entryNumber}`
+        : `تم تقديم القيد ${mapped.entryNumber} للاعتماد`,
+      input.mode === "draft"
+        ? `Saved draft journal ${mapped.entryNumber}`
+        : `Submitted journal ${mapped.entryNumber} for approval`
+    );
+    return mapped;
+  };
+
+  const submitManualJournal = async (storeSlug: string, entryId: string): Promise<JournalEntry> => {
+    const store = state.stores.find((s) => s.slug === storeSlug);
+    const raw = await requestLiveJson<Record<string, unknown>>(
+      `/api/v1/accounting/journals/${encodeURIComponent(entryId)}/submit`,
+      "POST",
+      {},
+      storeSlug
+    );
+    const mapped = asJournalEntry(raw, storeSlug, store?.defaultCurrency || "YER");
+    upsertStoreJournal(storeSlug, mapped);
+    showToast(`تم تقديم القيد ${mapped.entryNumber} للاعتماد`, `Submitted ${mapped.entryNumber} for approval`);
+    return mapped;
+  };
+
+  const approveManualJournal = async (storeSlug: string, entryId: string): Promise<JournalEntry> => {
+    const store = state.stores.find((s) => s.slug === storeSlug);
+    const raw = await requestLiveJson<Record<string, unknown>>(
+      `/api/v1/accounting/journals/${encodeURIComponent(entryId)}/approve`,
+      "POST",
+      {},
+      storeSlug
+    );
+    const mapped = asJournalEntry(raw, storeSlug, store?.defaultCurrency || "YER");
+    upsertStoreJournal(storeSlug, mapped);
+    showToast(`تم اعتماد وترحيل القيد ${mapped.entryNumber}`, `Approved & posted ${mapped.entryNumber}`);
+    return mapped;
+  };
+
+  const rejectManualJournal = async (
+    storeSlug: string,
+    entryId: string,
+    reason: string
+  ): Promise<JournalEntry> => {
+    const store = state.stores.find((s) => s.slug === storeSlug);
+    const raw = await requestLiveJson<Record<string, unknown>>(
+      `/api/v1/accounting/journals/${encodeURIComponent(entryId)}/reject`,
+      "POST",
+      { reason: reason.trim() },
+      storeSlug
+    );
+    const mapped = asJournalEntry(raw, storeSlug, store?.defaultCurrency || "YER");
+    upsertStoreJournal(storeSlug, mapped);
+    showToast(`تم رفض القيد ${mapped.entryNumber}`, `Rejected journal ${mapped.entryNumber}`);
+    return mapped;
+  };
+
+  const reverseManualJournal = async (
+    storeSlug: string,
+    entryId: string,
+    entryDate: string,
+    description?: string
+  ): Promise<JournalEntry> => {
+    const store = state.stores.find((s) => s.slug === storeSlug);
+    const raw = await requestLiveJson<Record<string, unknown>>(
+      `/api/v1/accounting/journals/${encodeURIComponent(entryId)}/reverse`,
+      "POST",
+      { entry_date: entryDate, ...(description?.trim() ? { description: description.trim() } : {}) },
+      storeSlug
+    );
+    const reversal = asJournalEntry(raw, storeSlug, store?.defaultCurrency || "YER");
+    setState((prev) => ({
+      ...prev,
+      journals: [
+        reversal,
+        ...prev.journals.map((j) => (j.id === entryId ? { ...j, isReversed: true } : j)),
+      ],
+    }));
+    showToast(`تم ترحيل قيد العكس ${reversal.entryNumber}`, `Posted reversal ${reversal.entryNumber}`);
+    return reversal;
   };
 
   const createStoreBackupSnapshot = (
@@ -5688,7 +5979,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         size_bytes: payloadJson.length,
       },
       storeSlug
-    );
+    ).catch(() => undefined);
 
     if (kind === "manual") {
       showToast(`تم حفظ النسخة الاحتياطية ${filename}`, `Created backup snapshot ${filename}`);
@@ -5702,6 +5993,21 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     if (!canCurrentRole("manage_settings_backup")) {
       showToast("تهيئة البيانات تتطلب صلاحية مدير المتجر", "Controlled reset requires Store Admin");
+      return;
+    }
+    if (!import.meta.env.DEV && !isDemoDataEnabled()) {
+      showToast(
+        "التصفير المدمّر معطّل في بيئة الإنتاج لحماية السجل المحاسبي",
+        "Destructive store reset is disabled in production to protect financial ledger integrity"
+      );
+      return;
+    }
+    const storeJournalCount = state.journals.filter((j) => j.storeSlug === storeSlug).length;
+    if (storeJournalCount > 0 && mode === "transactions_only") {
+      showToast(
+        `التصفير مرفوض: توجد ${storeJournalCount} قيود محاسبية مرحّلة لا يجوز يتمها`,
+        `Reset blocked: ${storeJournalCount} posted ledger entries exist and cannot be orphaned`
+      );
       return;
     }
     const safetySnap = createStoreBackupSnapshot(storeSlug, "pre_reset_safety");
@@ -5894,7 +6200,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         secondary_color: resolvedSecondary,
       },
       storeSlug
-    );
+    ).catch(() => undefined);
   };
 
   const setAccentTheme = (next: AccentThemeId) => {
@@ -6427,6 +6733,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setWorkspaceLocked,
         activeStaffRole,
         setActiveStaffRole,
+        currentUser,
         canCurrentRole,
         adminLocked,
         setAdminLocked,
@@ -6483,6 +6790,11 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         computeClientStatement,
         placeWorkshopPortalOrder,
         addCoa6Account,
+        createManualJournal,
+        submitManualJournal,
+        approveManualJournal,
+        rejectManualJournal,
+        reverseManualJournal,
         createStoreBackupSnapshot,
         controlledResetStore,
         exportSnapshotJson,

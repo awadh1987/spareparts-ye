@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import re
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -257,11 +258,33 @@ async def public_verify_document(
         rows = (
             await db.execute(
                 text("""
-                    SELECT o.order_number, o.status::text AS status, o.currency,
-                           o.total_amount::numeric(14,2)::float AS amount, o.customer_name,
+                    SELECT o.id::text AS order_id, o.tenant_id::text AS tenant_id,
+                           o.order_number, o.status::text AS status, o.currency,
+                           o.total_amount::numeric(14,2) AS amount, o.customer_name,
                            to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS issued_at,
                            t.slug, COALESCE(b.brand_name_ar, t.name) AS name_ar,
-                           COALESCE(b.brand_name_en, t.name) AS name_en
+                           COALESCE(b.brand_name_en, t.name) AS name_en,
+                           EXISTS (
+                               SELECT 1
+                               FROM accounting_journal_entries je
+                               JOIN accounting_journal_lines jl
+                                 ON jl.tenant_id = je.tenant_id AND jl.journal_entry_id = je.id
+                               WHERE je.tenant_id = o.tenant_id
+                                 AND je.status = 'posted'
+                                 AND je.reverses_entry_id IS NULL
+                                 AND NOT EXISTS (
+                                     SELECT 1
+                                     FROM accounting_journal_entries rev
+                                     WHERE rev.tenant_id = je.tenant_id
+                                       AND rev.reverses_entry_id = je.id
+                                 )
+                                 AND je.source_type IN ('order', 'sales_invoice', 'invoice')
+                                 AND (je.source_id = o.id::text OR UPPER(je.source_id) = UPPER(o.order_number))
+                               GROUP BY je.id
+                               HAVING COUNT(*) >= 2
+                                  AND COALESCE(SUM(jl.debit), 0) > 0
+                                  AND COALESCE(SUM(jl.debit), 0) = COALESCE(SUM(jl.credit), 0)
+                           ) AS gl_posted
                     FROM orders o
                     JOIN tenants t ON t.id = o.tenant_id AND t.is_active = TRUE
                     LEFT JOIN tenant_branding b ON b.tenant_id = t.id
@@ -277,6 +300,8 @@ async def public_verify_document(
         by_token = hmac.compare_digest(q, _qr_token(secret, slug, ref))
         if q != ref and not by_token:
             continue
+        is_gl_posted = bool(r["gl_posted"])
+        amount_decimal = Decimal(str(r["amount"])).quantize(Decimal("0.01"))
         return {
             "verified": True,
             "verify_code": _qr_token(secret, slug, ref) if by_token else ref,
@@ -287,11 +312,11 @@ async def public_verify_document(
             "store_name_en": r["name_en"],
             "subdomain_host": f"https://{slug}.spareparts-ye.online",
             "counterparty_masked": _mask_name(r["customer_name"]),
-            "amount": r["amount"] if by_token else None,
+            "amount": str(amount_decimal) if by_token else None,
             "currency": r["currency"],
             "status_en": r["status"],
-            "status_ar": "مسجل ومعتمد عبر المنصة",
+            "status_ar": "مسجل ومرحّل محاسبياً" if is_gl_posted else "مسجل على المنصة (غير مرحّل في الأستاذ العام)",
             "issued_at": r["issued_at"],
-            "gl_posted": r["status"] in {"confirmed", "fulfilled"},
+            "gl_posted": is_gl_posted,
         }
     raise HTTPException(status.HTTP_404_NOT_FOUND, "Document code not found")

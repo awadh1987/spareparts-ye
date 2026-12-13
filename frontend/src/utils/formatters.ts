@@ -103,37 +103,37 @@ export function paymentMethodToGlAccount(method: PaymentMethod): {
   switch (method) {
     case "cash":
       return {
-        code: "1110",
-        nameAr: "خزينة النقد الرئيسية (Cash Vault)",
-        nameEn: "Main Cash Vault",
+        code: "111111",
+        nameAr: "الصندوق النقدي الرئيسي (Cash Vault)",
+        nameEn: "Cash on hand (Main Vault)",
       };
     case "kuraimi":
       return {
-        code: "1111",
-        nameAr: "بنك الكريمي وام فلوس (Kuraimi)",
+        code: "111211",
+        nameAr: "بنك الكريمي وإم فلوس (Kuraimi)",
         nameEn: "Kuraimi Bank & M-Floos",
       };
     case "jawali":
       return {
-        code: "1112",
+        code: "111212",
         nameAr: "محفظة جوالي الإلكترونية (Jawali)",
         nameEn: "Jawali Mobile Wallet",
       };
     case "onecash":
       return {
-        code: "1113",
+        code: "111213",
         nameAr: "محفظة ون كاش (OneCash)",
         nameEn: "OneCash Digital Wallet",
       };
     case "jeeb":
       return {
-        code: "1114",
+        code: "111214",
         nameAr: "محفظة جيب (Jeeb)",
         nameEn: "Jeeb Wallet",
       };
     case "bank_transfer":
       return {
-        code: "1115",
+        code: "111215",
         nameAr: "الحساب البنكي التجاري (Corporate Bank)",
         nameEn: "Corporate Bank Account",
       };
@@ -146,91 +146,133 @@ export interface GlAccountMeta {
   nameEn: string;
   category: GlAccountCategory;
   paymentMethod?: PaymentMethod;
+  isControlAccount?: boolean;
 }
 
 export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
   {
-    code: "1110",
-    nameAr: "خزينة النقد الرئيسية (Cash Vault)",
-    nameEn: "Main Cash Vault",
+    code: "111111",
+    nameAr: "الصندوق النقدي الرئيسي (Cash Vault)",
+    nameEn: "Cash on hand (Main Vault)",
     category: "asset",
     paymentMethod: "cash",
   },
   {
-    code: "1111",
-    nameAr: "بنك الكريمي وام فلوس (Kuraimi)",
+    code: "111211",
+    nameAr: "بنك الكريمي وإم فلوس (Kuraimi)",
     nameEn: "Kuraimi Bank & M-Floos",
     category: "asset",
     paymentMethod: "kuraimi",
   },
   {
-    code: "1112",
+    code: "111212",
     nameAr: "محفظة جوالي الإلكترونية (Jawali)",
     nameEn: "Jawali Mobile Wallet",
     category: "asset",
     paymentMethod: "jawali",
   },
   {
-    code: "1113",
+    code: "111213",
     nameAr: "محفظة ون كاش (OneCash)",
     nameEn: "OneCash Digital Wallet",
     category: "asset",
     paymentMethod: "onecash",
   },
   {
-    code: "1114",
+    code: "111214",
     nameAr: "محفظة جيب (Jeeb)",
     nameEn: "Jeeb Wallet",
     category: "asset",
     paymentMethod: "jeeb",
   },
   {
-    code: "1115",
+    code: "111215",
     nameAr: "الحساب البنكي التجاري (Corporate Bank)",
     nameEn: "Corporate Bank Account",
     category: "asset",
     paymentMethod: "bank_transfer",
   },
   {
-    code: "1120",
-    nameAr: "ذمم العملاء التجارية (Accounts Receivable)",
-    nameEn: "Client Accounts Receivable",
+    code: "111311",
+    nameAr: "حسابات التحصيل والمقاصة",
+    nameEn: "Payment clearing account",
     category: "asset",
   },
   {
-    code: "1130",
-    nameAr: "مخزون قطع الغيار والمولدات (Inventory)",
-    nameEn: "Spare Parts Merchandise Inventory",
+    code: "112100",
+    nameAr: "حساب مراقبة ذمم العملاء (AR Control)",
+    nameEn: "Accounts receivable control",
     category: "asset",
+    isControlAccount: true,
   },
   {
-    code: "2110",
-    nameAr: "ذمم الموردين التجارية (Accounts Payable)",
-    nameEn: "Vendor Accounts Payable",
+    code: "114100",
+    nameAr: "حساب مراقبة المخزون السلعي (Inventory Control)",
+    nameEn: "Merchandise inventory control",
+    category: "asset",
+    isControlAccount: true,
+  },
+  {
+    code: "211100",
+    nameAr: "حساب مراقبة ذمم الموردين (AP Control)",
+    nameEn: "Accounts payable control",
+    category: "liability",
+    isControlAccount: true,
+  },
+  {
+    code: "212000",
+    nameAr: "حساب مراقبة دفعات العملاء المقدمة",
+    nameEn: "Customer deposits & advances control",
+    category: "liability",
+    isControlAccount: true,
+  },
+  {
+    code: "213000",
+    nameAr: "حساب مراقبة تأمين القطع المرتجعة (Core)",
+    nameEn: "Core deposit liability control",
+    category: "liability",
+    isControlAccount: true,
+  },
+  {
+    code: "214111",
+    nameAr: "مصروفات تشغيلية مستحقة",
+    nameEn: "Accrued Operating Expenses",
     category: "liability",
   },
   {
-    code: "3110",
-    nameAr: "رأس مال المتجر والأرباح المبقاة",
-    nameEn: "Store Capital & Opening Equity",
+    code: "311111",
+    nameAr: "رأس المال والأرصدة الافتتاحية",
+    nameEn: "Owner capital & opening equity",
     category: "equity",
   },
   {
-    code: "4110",
-    nameAr: "إيرادات مبيعات قطع الغيار والمولدات",
-    nameEn: "Spare Parts & Genset Sales Revenue",
+    code: "312111",
+    nameAr: "الأرباح المبقاة",
+    nameEn: "Retained Earnings",
+    category: "equity",
+  },
+  {
+    code: "411111",
+    nameAr: "إيرادات مبيعات قطع الغيار",
+    nameEn: "Spare parts sales revenue",
     category: "revenue",
   },
   {
-    code: "5110",
+    code: "412111",
+    nameAr: "مردودات ومسموحات المبيعات",
+    nameEn: "Sales returns & allowances",
+    category: "revenue",
+  },
+  {
+    code: "511111",
     nameAr: "تكلفة البضاعة المباعة (COGS)",
-    nameEn: "Cost of Goods Sold (COGS)",
+    nameEn: "Cost of goods sold",
     category: "cogs",
   },
   {
-    code: "5210",
-    nameAr: "مصروفات التشغيل وتسويات الفروقات",
-    nameEn: "Operating & Stock Variance Expenses",
+    code: "611111",
+    nameAr: "المصروفات التشغيلية وتسويات المخزون",
+    nameEn: "Operating & stock variance expenses",
     category: "expense",
   },
 ];
@@ -250,7 +292,7 @@ export function classifyGlAccount(code: string): GlAccountMeta {
   if (code.startsWith("4")) {
     return { code, nameAr: `إيرادات مبيعات (${code})`, nameEn: `Sales Revenue (${code})`, category: "revenue" };
   }
-  if (code.startsWith("51")) {
+  if (code.startsWith("5") && code !== "5210") {
     return { code, nameAr: `تكلفة مبيعات (${code})`, nameEn: `Cost of Goods Sold (${code})`, category: "cogs" };
   }
   return { code, nameAr: `مصروفات (${code})`, nameEn: `Operating Expense (${code})`, category: "expense" };

@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { evaluateActionLock } from "../components/workspace/RbacLockBadge.tsx";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  RbacReadOnlyBanner,
+  WorkspaceLockProvider,
+  evaluateActionLock,
+  type WorkspaceLockScope,
+} from "../components/workspace/RbacLockBadge.tsx";
 import type { StorePermission, StoreWorkspaceContext } from "../types/spmp.ts";
-import { useCallback } from "react";
 import { StoreLogo, UserAvatar } from "../components/BrandImages.tsx";
 import {
   ArrowLeftRight,
@@ -48,8 +52,8 @@ import { CustomersAndPortalDeskView } from "../components/workspace/CustomersAnd
 import { InboundProcurementView } from "../components/workspace/InboundProcurementView.tsx";
 import { OutboundDispatchPodView } from "../components/workspace/OutboundDispatchPodView.tsx";
 import { RbacAndBackupView } from "../components/workspace/RbacAndBackupView.tsx";
-import { RbacReadOnlyBanner } from "../components/workspace/RbacLockBadge.tsx";
 import { StoreTeamChatHub } from "../components/workspace/StoreTeamChatHub.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import { TreasuryAndStatementsView } from "../components/workspace/TreasuryAndStatementsView.tsx";
 import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
 import {
@@ -675,7 +679,38 @@ export const StoreWorkspaceShell: React.FC = () => {
     };
   }, [globalSearchQuery, storeParts, storeOrders, storeCoa6Nodes]);
 
-  // Auth gate: manual lock or rejected server session opens the sign-in gate (while allowing 7-role preview unlock from StoreErpLoginShell).
+  const workspaceLockScope = useMemo<WorkspaceLockScope>(
+    () => ({
+      serverContext: workspaceSession.context,
+      isOfflineReadOnly: workspaceSession.isOfflineReadOnly,
+      canRole: canCurrentRole,
+      isStoreWriteLocked:
+        !activeStore.isActive ||
+        activeStore.billingStatus === "suspended" ||
+        Boolean(workspaceSession.context?.isWriteLocked),
+      storeLockReason:
+        workspaceSession.context?.lockReason ??
+        (!activeStore.isActive
+          ? tr(lang, "المتجر غير مفعّل (للقراءة فقط)", "Store is inactive (read-only)")
+          : activeStore.billingStatus === "suspended"
+            ? tr(lang, "اشتراك المتجر موقوف (للقراءة فقط)", "Store subscription is suspended")
+            : null),
+      fiscalLockDate: activeStore.fiscalLockDate ?? null,
+      onRefreshContext: workspaceSession.refreshContext,
+    }),
+    [
+      workspaceSession.context,
+      workspaceSession.isOfflineReadOnly,
+      workspaceSession.refreshContext,
+      canCurrentRole,
+      activeStore.isActive,
+      activeStore.billingStatus,
+      activeStore.fiscalLockDate,
+      lang,
+    ],
+  );
+
+  // Auth gate: manual lock or rejected server session opens the sign-in gate.
   const authKind = getAuthTokenKind();
   const sessionRejected = authKind === "session" && workspaceSession.unauthorized;
   const needsSignIn = workspaceLocked || sessionRejected;
@@ -725,29 +760,31 @@ export const StoreWorkspaceShell: React.FC = () => {
               ))}
             </select>
           </div>
-          <details className="rounded-lg border border-slate-200 dark:border-[#1c382f] px-3 py-2">
-            <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
-              {tr(lang, "معاينة سريعة للأدوار الـ7 (RBAC Preview)", "7-Role Enterprise RBAC Preview")}
-            </summary>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
-              {STAFF_ROLES.map((role) => (
-                <button
-                  key={role.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveStaffRole(role.id);
-                    setWorkspaceLocked(false);
-                  }}
-                  className={`py-2 px-3 rounded-lg border font-semibold text-start transition-colors ${activeStaffRole === role.id
-                      ? "border-emerald-600 bg-emerald-600 text-white"
-                      : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
-                    }`}
-                >
-                  {tr(lang, role.nameAr, role.nameEn)}
-                </button>
-              ))}
-            </div>
-          </details>
+          {import.meta.env.DEV && isDemoDataEnabled() && (
+            <details className="rounded-lg border border-slate-200 dark:border-[#1c382f] px-3 py-2">
+              <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+                {tr(lang, "معاينة سريعة للأدوار الـ7 (RBAC Preview)", "7-Role Enterprise RBAC Preview")}
+              </summary>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                {STAFF_ROLES.map((role) => (
+                  <button
+                    key={role.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveStaffRole(role.id);
+                      setWorkspaceLocked(false);
+                    }}
+                    className={`py-2 px-3 rounded-lg border font-semibold text-start transition-colors ${activeStaffRole === role.id
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c]"
+                      }`}
+                  >
+                    {tr(lang, role.nameAr, role.nameEn)}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
           <button
             type="button"
             onClick={() => navigateTo("store_login", activeStore.slug)}
@@ -1576,11 +1613,12 @@ export const StoreWorkspaceShell: React.FC = () => {
             </div>
           </div>
         </header>
-        <div data-testid="spmp-workspace-live-panel" className="no-print px-3 sm:px-6 pt-3 empty:hidden">
-          <RbacReadOnlyBanner lockState={workspaceSession.getActionGate()} />
-        </div>
+        <WorkspaceLockProvider value={workspaceLockScope}>
+          <div data-testid="spmp-workspace-live-panel" className="no-print px-3 sm:px-6 pt-3 empty:hidden">
+            <RbacReadOnlyBanner lockState={workspaceSession.getActionGate()} />
+          </div>
 
-        {/* Section Content */}
+          {/* Section Content */}
         <main className="flex-1 p-3 sm:p-6 space-y-6 max-w-[1380px] w-full mx-auto min-w-0">
           {section !== "governance" &&
             section !== "team_chat" &&
@@ -3130,7 +3168,8 @@ export const StoreWorkspaceShell: React.FC = () => {
               </div>
             </div>
           )}
-        </main>
+          </main>
+        </WorkspaceLockProvider>
       </div>
 
       {/* Notification Bell Slide-Over Drawer */}

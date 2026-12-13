@@ -153,7 +153,7 @@ async def instant_provision_store(
         await db.execute(
             text("""
                 INSERT INTO stores(store_id, slug, display_name, db_name, currency_code, status, provisioning_state)
-                VALUES (:id, :slug, :name, :db, :cur, 'ACTIVE', 'READY')
+                VALUES (:id, :slug, :name, :db, :cur, 'ACTIVE', 'PROVISIONING')
             """),
             {"id": tid, "slug": slug, "name": name_ar, "db": f"spmp_store_{slug}", "cur": currency},
         )

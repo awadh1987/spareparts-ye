@@ -54,12 +54,12 @@ async def test_auth_verify_and_401_protections() -> None:
         # Staff key succeeds for staff scope, rejected for require_admin=true when admin token set
         staff_ok = await client.get("/api/v1/auth/verify", headers={"X-API-Key": TEST_STAFF_TOKEN})
         assert staff_ok.status_code == 200
-        assert staff_ok.json() == {
+        assert {
             "authenticated": True,
             "role": "staff",
             "is_admin": False,
             "auth_configured": True,
-        }
+        }.items() <= staff_ok.json().items()
 
         staff_not_admin = await client.get(
             "/api/v1/auth/verify",
@@ -75,12 +75,12 @@ async def test_auth_verify_and_401_protections() -> None:
             headers={"Authorization": f"Bearer {TEST_ADMIN_TOKEN}"},
         )
         assert admin_ok.status_code == 200
-        assert admin_ok.json() == {
+        assert {
             "authenticated": True,
             "role": "admin",
             "is_admin": True,
             "auth_configured": True,
-        }
+        }.items() <= admin_ok.json().items()
 
         # Single-token fallback: when api_admin_token is unset, api_write_token grants admin
         settings.api_admin_token = None
@@ -560,7 +560,7 @@ async def test_full_b1_lifecycle_branding_payments_fitments_orders_and_movements
         # Verify Alembic revision and stock_movements audit rows directly in DB
         async with SessionLocal() as db:
             ver = (await db.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-            assert ver == "20261219_0010"
+            assert ver == "20261223_0016"
 
             movements = (
                 (

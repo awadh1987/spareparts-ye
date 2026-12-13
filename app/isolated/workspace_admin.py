@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 
+from app.db.router import StoreUnavailableError
 from app.isolated.context import (
     platform_factory,
     require_platform_admin,
@@ -42,31 +43,69 @@ async def workspace_context(
         )
     if not row:
         raise HTTPException(404, "Store not found")
-    async with store_router(request).store_session(store_id) as (store, _):
-        settings = (
-            await store.execute(text("SELECT is_write_locked, lock_reason FROM store_settings LIMIT 1"))
-        ).first()
-        period = await store.scalar(text("SELECT to_char(current_date,'YYYY-MM')"))
-        closed = (
-            (
+    try:
+        async with store_router(request).store_session(store_id) as (store, _):
+            settings = (
                 await store.execute(
-                    text(
-                        "SELECT period_code FROM period_locks WHERE is_closed ORDER BY period_code"
+                    text("SELECT is_write_locked, lock_reason FROM store_settings LIMIT 1")
+                )
+            ).first()
+            period = await store.scalar(text("SELECT to_char(current_date,'YYYY-MM')"))
+            closed = (
+                (
+                    await store.execute(
+                        text(
+                            "SELECT period_code FROM period_locks WHERE is_closed ORDER BY period_code"
+                        )
                     )
                 )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
-        )
-        sync = (
-            await store.execute(
-                text(
-                    "SELECT count(*) FILTER(WHERE status='PENDING'),max(created_at) FROM store_outbox_events"
+            sync = (
+                await store.execute(
+                    text(
+                        "SELECT count(*) FILTER(WHERE status='PENDING'),max(created_at) FROM store_outbox_events"
+                    )
                 )
+            ).first()
+        is_locked = bool(settings[0]) or row["status"] != "ACTIVE"
+        lock_reason = (settings[1] if settings else None) or row["lock_reason"]
+        pending_count = int(sync[0] or 0)
+        last_synced_at = sync[1].isoformat() if sync[1] else None
+    except StoreUnavailableError:
+        async with factory() as db:
+            tenant_row = (
+                (
+                    await db.execute(
+                        text(
+                            "SELECT is_active, subscription_status FROM tenants WHERE id = :id OR slug = :slug LIMIT 1"
+                        ),
+                        {"id": store_id, "slug": row["slug"]},
+                    )
+                )
+                .mappings()
+                .first()
             )
-        ).first()
-    is_locked = bool(settings[0]) or row["status"] != "ACTIVE"
-    pending_count = int(sync[0] or 0)
+            period = await db.scalar(text("SELECT to_char(current_date,'YYYY-MM')"))
+            closed_rows = (
+                (
+                    await db.execute(
+                        text(
+                            "SELECT DISTINCT to_char(starts_on, 'YYYY-MM') FROM accounting_periods WHERE tenant_id = :id AND status = 'locked' ORDER BY 1"
+                        ),
+                        {"id": store_id},
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        closed = list(closed_rows)
+        tenant_inactive = bool(tenant_row and not tenant_row["is_active"])
+        is_locked = tenant_inactive or row["status"] != "ACTIVE"
+        lock_reason = row["lock_reason"] or ("Store tenant is inactive" if tenant_inactive else None)
+        pending_count = 0
+        last_synced_at = None
     return {
         "storeId": str(store_id),
         "storeSlug": row["slug"],
@@ -84,14 +123,14 @@ async def workspace_context(
         ],
         "permissions": membership["permissions"],
         "isWriteLocked": is_locked,
-        "lockReason": (settings[1] if settings else None) or row["lock_reason"],
+        "lockReason": lock_reason,
         "activePeriodCode": period,
         "closedPeriodCodes": closed,
         "syncState": {
             "transport": "polling",
             "status": "locked" if is_locked else ("syncing" if pending_count > 0 else "synced"),
             "outboxPendingCount": pending_count,
-            "lastSyncedAt": sync[1].isoformat() if sync[1] else None,
+            "lastSyncedAt": last_synced_at,
         },
     }
 

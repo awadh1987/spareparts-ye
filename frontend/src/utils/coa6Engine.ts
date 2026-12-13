@@ -1,3 +1,4 @@
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import type {
   Coa6AccountNode,
   GlAccountCategory,
@@ -32,6 +33,7 @@ export function createStoreCoa6Nodes(
     category: GlAccountCategory,
     nature: "debit" | "credit",
     isPostable: boolean,
+    isControlAccount = false,
     linkedLegacyCode?: string,
     linkedPartnerId?: string
   ): Coa6AccountNode => ({
@@ -45,116 +47,114 @@ export function createStoreCoa6Nodes(
     category,
     nature,
     isPostable,
+    isControlAccount,
     linkedLegacyCode,
     linkedPartnerId,
   });
 
   const base: Coa6AccountNode[] = [
-    // ================= 100000 ASSETS =================
-    mk("100000", null, 1, "الأصول (Assets)", "Assets", "asset", "debit", false),
+    mk("100000", null, 1, "الأصول", "Assets", "asset", "debit", false),
     mk("110000", "100000", 2, "الأصول المتداولة", "Current Assets", "asset", "debit", false),
-    // Cash, Banks & Yemeni Wallets
     mk("111000", "110000", 3, "النقدية والبنوك والمحافظ الإلكترونية", "Cash, Banks & E-Wallets", "asset", "debit", false),
-    mk("111100", "111000", 4, "الصناديق والمحافظ التشغيلية", "Operating Vaults & Wallets", "asset", "debit", false),
-    mk("111110", "111100", 5, "خزائن ومحافظ الفرع الرئيسي", "Main Branch Cash & Wallets", "asset", "debit", false),
-    mk("111111", "111110", 6, "خزينة النقد الرئيسية (Cash Vault)", "Main Cash Vault", "asset", "debit", true, "1110"),
-    mk("111112", "111110", 6, "بنك الكريمي وام فلوس (Kuraimi)", "Kuraimi Bank & M-Floos", "asset", "debit", true, "1111"),
-    mk("111113", "111110", 6, "محفظة جوالي الإلكترونية (Jawali)", "Jawali Mobile Wallet", "asset", "debit", true, "1112"),
-    mk("111114", "111110", 6, "محفظة ون كاش (OneCash)", "OneCash Digital Wallet", "asset", "debit", true, "1113"),
-    mk("111115", "111110", 6, "محفظة جيب الإلكترونية (Jeeb)", "Jeeb Wallet", "asset", "debit", true, "1114"),
-    mk("111116", "111110", 6, "الحساب البنكي التجاري (Corporate Bank)", "Corporate Bank Account", "asset", "debit", true, "1115"),
-
-    // Trade Receivables & Workshop Customer Sub-Ledgers
+    mk("111100", "111000", 4, "الصناديق النقدية", "Cash Vaults", "asset", "debit", false),
+    mk("111110", "111100", 5, "خزائن الفرع الرئيسي", "Main Branch Cash Vaults", "asset", "debit", false),
+    mk("111111", "111110", 6, "الصندوق النقدي الرئيسي", "Cash on hand (Main Vault)", "asset", "debit", true, false, "1000"),
+    mk("111200", "111000", 4, "البنوك والمحافظ الإلكترونية", "Banks & E-Wallets", "asset", "debit", false),
+    mk("111210", "111200", 5, "الحسابات البنكية والمحافظ", "Commercial Banks & Mobile Wallets", "asset", "debit", false),
+    mk("111211", "111210", 6, "بنك الكريمي وإم فلوس", "Kuraimi Bank & M-Floos", "asset", "debit", true),
+    mk("111212", "111210", 6, "محفظة جوالي الإلكترونية", "Jawali Mobile Wallet", "asset", "debit", true),
+    mk("111213", "111210", 6, "محفظة ون كاش", "OneCash Digital Wallet", "asset", "debit", true),
+    mk("111214", "111210", 6, "محفظة جيب", "Jeeb Wallet", "asset", "debit", true),
+    mk("111215", "111210", 6, "الحساب البنكي التجاري", "Corporate Bank Account", "asset", "debit", true),
+    mk("111300", "111000", 4, "حسابات التحصيل والمقاصة", "Payment Clearing & Transit", "asset", "debit", false),
+    mk("111310", "111300", 5, "مقاصة المدفوعات الإلكترونية", "Operational Payment Clearing", "asset", "debit", false),
+    mk("111311", "111310", 6, "حسابات التحصيل والمقاصة", "Payment clearing account", "asset", "debit", true, false, "1010"),
     mk("112000", "110000", 3, "الذمم المدينة التجارية", "Trade Accounts Receivable", "asset", "debit", false),
-    mk("112100", "112000", 4, "ذمم عملاء الورش والأساطيل", "Workshop & Fleet Customers AR", "asset", "debit", false),
-    mk("112110", "112100", 5, "دفاتر عملاء قطع الغيار المعتمدين", "Verified Workshop Customer Sub-Ledgers", "asset", "debit", false),
-    mk("112199", "112110", 6, "ذمم عملاء المبيعات العامة والبوابة", "General Portal & Counter Customers AR", "asset", "debit", true, "1120"),
-
-    // Merchandise Spare Parts Inventory
-    mk("113000", "110000", 3, "المخزون السلعي لقطع الغيار والمولدات", "Spare Parts & Genset Inventory", "asset", "debit", false),
-    mk("113100", "113000", 4, "مخزون المستودعات والفروع", "Warehouse Merchandise Stock", "asset", "debit", false),
-    mk("113110", "113100", 5, "مستودعات قطع الغيار الأصلية والبديلة", "OEM & Aftermarket Parts Stock", "asset", "debit", false),
-    mk("113111", "113110", 6, "مخزون قطع الغيار والمولدات المعتمد", "Spare Parts Merchandise Inventory", "asset", "debit", true, "1130"),
-
-    // ================= 200000 LIABILITIES =================
-    mk("200000", null, 1, "الالتزامات والخصوم (Liabilities)", "Liabilities", "liability", "credit", false),
+    mk("112100", "112000", 4, "حساب مراقبة ذمم العملاء", "Accounts receivable control", "asset", "debit", true, true, "1100"),
+    mk("114000", "110000", 3, "المخزون السلعي لقطع الغيار", "Spare Parts Inventory", "asset", "debit", false),
+    mk("114100", "114000", 4, "حساب مراقبة المخزون السلعي", "Merchandise inventory control", "asset", "debit", true, true, "1200"),
+    mk("200000", null, 1, "الالتزامات والخصوم", "Liabilities", "liability", "credit", false),
     mk("210000", "200000", 2, "الالتزامات المتداولة", "Current Liabilities", "liability", "credit", false),
-    mk("211000", "210000", 3, "الذمم الدائنة والموردون", "Accounts Payable", "liability", "credit", false),
-    mk("211100", "211000", 4, "ذمم موردي قطع الغيار والوكالات", "Spare Parts Suppliers AP", "liability", "credit", false),
-    mk("211110", "211100", 5, "حسابات الموردين المحليين والدوليين", "Local & Regional Vendors Sub-Ledgers", "liability", "credit", false),
-    mk("211199", "211110", 6, "ذمم الموردين التجارية العامة", "General Vendor Accounts Payable", "liability", "credit", true, "2110"),
-
-    // ================= 300000 EQUITY =================
-    mk("300000", null, 1, "حقوق الملكية ورأس المال (Equity)", "Owner's Equity", "equity", "credit", false),
+    mk("211000", "210000", 3, "الذمم الدائنة التجارية", "Trade Accounts Payable", "liability", "credit", false),
+    mk("211100", "211000", 4, "حساب مراقبة ذمم الموردين", "Accounts payable control", "liability", "credit", true, true, "2000"),
+    mk("212000", "210000", 3, "حساب مراقبة دفعات العملاء المقدمة", "Customer deposits & advances control", "liability", "credit", true, true, "2100"),
+    mk("213000", "210000", 3, "حساب مراقبة تأمين القطع المرتجعة (Core)", "Core deposit liability control", "liability", "credit", true, true),
+    mk("214000", "210000", 3, "المصروفات والالتزامات المستحقة", "Accrued Operating Liabilities", "liability", "credit", false),
+    mk("214100", "214000", 4, "مستحقات المصروفات التشغيلية", "Accrued Operating Payables", "liability", "credit", false),
+    mk("214110", "214100", 5, "مصروفات الفروع المستحقة", "Branch Accrued Expenses", "liability", "credit", false),
+    mk("214111", "214110", 6, "مصروفات تشغيلية مستحقة", "Accrued Operating Expenses", "liability", "credit", true),
+    mk("300000", null, 1, "حقوق الملكية", "Owner Equity", "equity", "credit", false),
     mk("310000", "300000", 2, "رأس المال والأرباح المبقاة", "Capital & Retained Earnings", "equity", "credit", false),
-    mk("311000", "310000", 3, "رأس المال العامل للمتجر", "Store Working Capital", "equity", "credit", false),
-    mk("311100", "311000", 4, "حسابات الشركاء ورأس المال التأسيسي", "Founding Store Capital", "equity", "credit", false),
-    mk("311110", "311100", 5, "رأس المال والأرصدة الافتتاحية", "Opening Capital & Equity", "equity", "credit", false),
-    mk("311111", "311110", 6, "رأس مال المتجر والأرباح المبقاة", "Store Capital & Opening Equity", "equity", "credit", true, "3110"),
-
-    // ================= 400000 REVENUE =================
-    mk("400000", null, 1, "الإيرادات والمبيعات (Revenue)", "Revenue & Sales", "revenue", "credit", false),
+    mk("311000", "310000", 3, "رأس المال المدفوع للمتجر", "Paid-In Store Capital", "equity", "credit", false),
+    mk("311100", "311000", 4, "رأس المال التأسيسي", "Founding Store Capital", "equity", "credit", false),
+    mk("311110", "311100", 5, "رأس المال والأرصدة الافتتاحية", "Opening Capital Accounts", "equity", "credit", false),
+    mk("311111", "311110", 6, "رأس المال والأرصدة الافتتاحية", "Owner capital & opening equity", "equity", "credit", true, false, "3000"),
+    mk("312000", "310000", 3, "الأرباح المبقاة والاحتياطيات", "Retained Earnings & Reserves", "equity", "credit", false),
+    mk("312100", "312000", 4, "الأرباح المحتجزة المتراكمة", "Accumulated Retained Earnings", "equity", "credit", false),
+    mk("312110", "312100", 5, "أرباح وخسائر محتجزة", "Period Retained Earnings", "equity", "credit", false),
+    mk("312111", "312110", 6, "الأرباح المبقاة", "Retained Earnings", "equity", "credit", true),
+    mk("400000", null, 1, "الإيرادات", "Revenue", "revenue", "credit", false),
     mk("410000", "400000", 2, "إيرادات النشاط التجاري", "Operating Sales Revenue", "revenue", "credit", false),
-    mk("411000", "410000", 3, "مبيعات قطع الغيار والمولدات", "Spare Parts & Generator Sales", "revenue", "credit", false),
+    mk("411000", "410000", 3, "مبيعات قطع الغيار والمولدات", "Spare Parts & Genset Sales", "revenue", "credit", false),
     mk("411100", "411000", 4, "مبيعات الجملة والورش وبوابة العملاء", "Wholesale, Workshop & Portal Sales", "revenue", "credit", false),
-    mk("411110", "411100", 5, "إيرادات مبيعات الفروع والمستودعات", "Branch & Warehouse Parts Revenue", "revenue", "credit", false),
-    mk("411111", "411110", 6, "إيرادات مبيعات قطع الغيار والمولدات", "Spare Parts & Genset Sales Revenue", "revenue", "credit", true, "4110"),
-
-    // ================= 500000 COGS & EXPENSES =================
-    mk("500000", null, 1, "التكاليف والمصروفات (COGS & Expenses)", "Cost of Sales & Expenses", "expense", "debit", false),
-    mk("510000", "500000", 2, "تكلفة البضاعة المباعة (COGS)", "Cost of Goods Sold", "cogs", "debit", false),
-    mk("511000", "510000", 3, "تكلفة مبيعات قطع الغيار المنصرفة", "Fulfilled Spare Parts COGS", "cogs", "debit", false),
-    mk("511100", "511000", 4, "تكلفة المخزون المسلّم للعملاء", "Delivered Inventory Cost", "cogs", "debit", false),
-    mk("511110", "511100", 5, "تكلفة البضاعة المباعة حسب الفرع", "Branch Cost of Goods Sold", "cogs", "debit", false),
-    mk("511111", "511110", 6, "تكلفة البضاعة المباعة (COGS)", "Cost of Goods Sold (COGS)", "cogs", "debit", true, "5110"),
-
-    mk("520000", "500000", 2, "المصروفات التشغيلية والإدارية", "Operating & Admin Expenses", "expense", "debit", false),
-    mk("521000", "520000", 3, "مصروفات المستودعات والنقل والتسويات", "Warehouse, Dispatch & Variance Expenses", "expense", "debit", false),
-    mk("521100", "521000", 4, "مصروفات التشغيل وفروقات الجرد", "Operations & Stock Variance", "expense", "debit", false),
-    mk("521110", "521100", 5, "مصروفات تشغيل الفروع", "Branch Operating Expenses", "expense", "debit", false),
-    mk("521111", "521110", 6, "مصروفات التشغيل وتسويات الفروقات", "Operating & Stock Variance Expenses", "expense", "debit", true, "5210"),
+    mk("411110", "411100", 5, "إيرادات مبيعات الفروع", "Branch Parts Sales Revenue", "revenue", "credit", false),
+    mk("411111", "411110", 6, "إيرادات مبيعات قطع الغيار", "Spare parts sales revenue", "revenue", "credit", true, false, "4000"),
+    mk("500000", null, 1, "تكلفة البضاعة المباعة", "Cost of Goods Sold", "cogs", "debit", false),
+    mk("510000", "500000", 2, "التكلفة المباشرة للمبيعات", "Direct Cost of Sales", "cogs", "debit", false),
+    mk("511000", "510000", 3, "تكلفة البضاعة المباعة", "Parts Cost of Goods Sold", "cogs", "debit", false),
+    mk("511100", "511000", 4, "تكلفة المخزون المسلّم للعملاء", "Delivered Inventory COGS", "cogs", "debit", false),
+    mk("511110", "511100", 5, "تكلفة المبيعات بالفروع", "Branch Cost of Goods Sold", "cogs", "debit", false),
+    mk("511111", "511110", 6, "تكلفة البضاعة المباعة", "Cost of goods sold", "cogs", "debit", true, false, "5000"),
+    mk("600000", null, 1, "المصروفات التشغيلية", "Operating Expenses", "expense", "debit", false),
+    mk("610000", "600000", 2, "المصروفات التشغيلية والإدارية", "General & Operating Expenses", "expense", "debit", false),
+    mk("611000", "610000", 3, "مصروفات المستودعات والفروع", "Warehouse & Branch Operating Expenses", "expense", "debit", false),
+    mk("611100", "611000", 4, "مصروفات التشغيل وفروقات الجرد", "Operations & Stock Variance", "expense", "debit", false),
+    mk("611110", "611100", 5, "مصروفات تشغيل الفروع", "Branch Operating Expenses", "expense", "debit", false),
+    mk("611111", "611110", 6, "المصروفات التشغيلية وتسويات المخزون", "Operating & stock variance expenses", "expense", "debit", true, false, "6000"),
   ];
 
-  // Dynamic Generation-6 Customer Sub-Ledgers under 112110
-  for (const client of storeClients) {
-    if (!base.some((n) => n.code === client.coaSubAccountCode)) {
-      base.push(
-        mk(
-          client.coaSubAccountCode,
-          "112110",
-          6,
-          `ذمة العميل: ${client.nameAr}`,
-          `Customer AR: ${client.nameEn}`,
-          "asset",
-          "debit",
-          true,
-          undefined,
-          client.id
-        )
-      );
+  if (isDemoDataEnabled()) {
+    for (const client of storeClients) {
+      if (!base.some((n) => n.code === client.coaSubAccountCode)) {
+        base.push(
+          mk(
+            client.coaSubAccountCode,
+            "112100",
+            6,
+            `ذمة العميل: ${client.nameAr}`,
+            `Customer AR: ${client.nameEn}`,
+            "asset",
+            "debit",
+            true,
+            false,
+            undefined,
+            client.id
+          )
+        );
+      }
     }
-  }
 
-  // Dynamic Generation-6 Vendor Sub-Ledgers under 211110
-  storeVendors.forEach((vendor, idx) => {
-    const subCode = `2111${String(idx + 11).padStart(2, "0")}`;
-    if (!base.some((n) => n.code === subCode)) {
-      base.push(
-        mk(
-          subCode,
-          "211110",
-          6,
-          `ذمة المورد: ${vendor.nameAr}`,
-          `Vendor AP: ${vendor.nameEn}`,
-          "liability",
-          "credit",
-          true,
-          undefined,
-          vendor.id
-        )
-      );
-    }
-  });
+    storeVendors.forEach((vendor, idx) => {
+      const subCode = `2111${String(idx + 1).padStart(4, "0")}`;
+      if (!base.some((n) => n.code === subCode)) {
+        base.push(
+          mk(
+            subCode,
+            "211100",
+            6,
+            `ذمة المورد: ${vendor.nameAr}`,
+            `Vendor AP: ${vendor.nameEn}`,
+            "liability",
+            "credit",
+            true,
+            false,
+            undefined,
+            vendor.id
+          )
+        );
+      }
+    });
+  }
 
   return base.sort((a, b) => a.code.localeCompare(b.code));
 }
@@ -163,7 +163,7 @@ export function computeCoa6Rollup(
   nodes: Coa6AccountNode[],
   journals: JournalEntry[],
   clients: WorkshopClientAccount[] = [],
-  vendors: VendorRecord[] = []
+  _vendors: VendorRecord[] = []
 ): {
   rolledNodes: Coa6RolledNode[];
   totalLeafDebit: number;
@@ -187,12 +187,13 @@ export function computeCoa6Rollup(
     directMap.set(code, curr);
   };
 
-  // Seed opening balances from workshop clients cleanly against Opening Equity (311111) so Σ DR = Σ CR holds
-  for (const client of clients) {
-    if (client.openingBalance > 0 && directMap.has(client.coaSubAccountCode)) {
-      addDirect(client.coaSubAccountCode, client.openingBalance, 0);
-      if (directMap.has("311111")) {
-        addDirect("311111", 0, client.openingBalance);
+  if (isDemoDataEnabled()) {
+    for (const client of clients) {
+      if (client.openingBalance > 0 && directMap.has(client.coaSubAccountCode)) {
+        addDirect(client.coaSubAccountCode, client.openingBalance, 0);
+        if (directMap.has("311111")) {
+          addDirect("311111", 0, client.openingBalance);
+        }
       }
     }
   }
@@ -201,40 +202,9 @@ export function computeCoa6Rollup(
     if (jrn.status !== "posted") continue;
     for (const line of jrn.lines) {
       let targetCode = line.accountCode;
-
-      if (!directMap.has(targetCode)) {
-        // Check if this is 1120 (Customer AR) with a matching workshop client sub-ledger
-        if (line.accountCode === "1120" && jrn.partnerName) {
-          const matchedClient = clients.find(
-            (c) =>
-              jrn.partnerName?.toLowerCase().includes(c.nameAr.toLowerCase()) ||
-              jrn.partnerName?.toLowerCase().includes(c.nameEn.toLowerCase()) ||
-              c.nameAr.toLowerCase().includes((jrn.partnerName || "").toLowerCase())
-          );
-          if (matchedClient && directMap.has(matchedClient.coaSubAccountCode)) {
-            targetCode = matchedClient.coaSubAccountCode;
-          } else if (legacyToSix.has("1120")) {
-            targetCode = legacyToSix.get("1120")!;
-          }
-        } else if (line.accountCode === "2110" && jrn.partnerName) {
-          const matchedVendor = vendors.find(
-            (v) =>
-              jrn.partnerName?.toLowerCase().includes(v.nameAr.toLowerCase()) ||
-              jrn.partnerName?.toLowerCase().includes(v.nameEn.toLowerCase())
-          );
-          const vendorNode = matchedVendor
-            ? nodes.find((n) => n.linkedPartnerId === matchedVendor.id)
-            : undefined;
-          if (vendorNode) {
-            targetCode = vendorNode.code;
-          } else if (legacyToSix.has("2110")) {
-            targetCode = legacyToSix.get("2110")!;
-          }
-        } else if (legacyToSix.has(line.accountCode)) {
-          targetCode = legacyToSix.get(line.accountCode)!;
-        }
+      if (!directMap.has(targetCode) && legacyToSix.has(line.accountCode)) {
+        targetCode = legacyToSix.get(line.accountCode)!;
       }
-
       if (directMap.has(targetCode)) {
         addDirect(targetCode, line.debit, line.credit);
       }

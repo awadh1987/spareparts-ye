@@ -27,6 +27,7 @@ import { StoreLogo } from "../components/BrandImages.tsx";
 import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
 import {
   QrMatrixSvg,
@@ -142,15 +143,19 @@ export const IsolatedStoreHubShell: React.FC = () => {
   };
 
   const handleQuickClientEnter = (clientId: string) => {
-    const client = loginWorkshopClientDemo(activeStore.slug, clientId);
-    if (client) {
-      try {
-        sessionStorage.setItem("spmp_portal_tab", "new_order");
-      } catch {
-        // ignore
+    if (import.meta.env.DEV && isDemoDataEnabled()) {
+      const client = loginWorkshopClientDemo(activeStore.slug, clientId);
+      if (client) {
+        try {
+          sessionStorage.setItem("spmp_portal_tab", "new_order");
+        } catch {
+          // ignore
+        }
+        navigateTo("portal", activeStore.slug);
+        return;
       }
-      navigateTo("portal", activeStore.slug);
     }
+    openPortalSection("new_order");
   };
 
   const handleVerifyDocument = async (rawCode?: string) => {
@@ -171,11 +176,13 @@ export const IsolatedStoreHubShell: React.FC = () => {
     setQrBusy(true);
     setQrNotFound(false);
 
-    const localHit = verifyDocumentInState(target, state, activeStore.slug);
-    if (localHit) {
-      setQrResult(localHit);
-      setQrBusy(false);
-      return;
+    if (import.meta.env.DEV && isDemoDataEnabled()) {
+      const localHit = verifyDocumentInState(target, state, activeStore.slug);
+      if (localHit) {
+        setQrResult(localHit);
+        setQrBusy(false);
+        return;
+      }
     }
 
     try {
@@ -204,7 +211,7 @@ export const IsolatedStoreHubShell: React.FC = () => {
             statusAr: String(data.status_ar || "معتمد"),
             statusEn: String(data.status_en || "Verified"),
             issuedAt: String(data.issued_at || ""),
-            glPosted: true,
+            glPosted: Boolean(data.gl_posted),
           });
           setQrBusy(false);
           return;

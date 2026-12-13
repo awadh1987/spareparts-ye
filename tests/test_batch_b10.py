@@ -46,7 +46,7 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
             accounts_response = await client.get("/api/v1/accounting/accounts", headers=headers)
             assert accounts_response.status_code == 200, accounts_response.text
             accounts = {row["code"]: row["id"] for row in accounts_response.json()}
-            assert {"1000", "4000", "2100"} <= accounts.keys()
+            assert {"111111", "411111", "212000"} <= accounts.keys()
 
             unbalanced = await client.post(
                 "/api/v1/accounting/journals",
@@ -55,8 +55,8 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
                     "entry_date": date.today().isoformat(),
                     "description": "Unbalanced test",
                     "lines": [
-                        {"account_id": accounts["1000"], "debit": "12.00", "credit": "0"},
-                        {"account_id": accounts["4000"], "debit": "0", "credit": "11.00"},
+                        {"account_id": accounts["111111"], "debit": "12.00", "credit": "0"},
+                        {"account_id": accounts["411111"], "debit": "0", "credit": "11.00"},
                     ],
                 },
             )
@@ -75,8 +75,8 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
                     "counterparty_type": "client",
                     "counterparty_ref": client_ref,
                     "lines": [
-                        {"account_id": accounts["1000"], "debit": "125.25", "credit": "0"},
-                        {"account_id": accounts["4000"], "debit": "0", "credit": "125.25"},
+                        {"account_id": accounts["111111"], "debit": "125.25", "credit": "0"},
+                        {"account_id": accounts["411111"], "debit": "0", "credit": "125.25"},
                     ],
                 },
             )
@@ -103,8 +103,8 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
                     "description": "Repeated posting",
                     "idempotency_key": idempotency_key,
                     "lines": [
-                        {"account_id": accounts["1000"], "debit": "1.00", "credit": "0"},
-                        {"account_id": accounts["4000"], "debit": "0", "credit": "1.00"},
+                        {"account_id": accounts["111111"], "debit": "1.00", "credit": "0"},
+                        {"account_id": accounts["411111"], "debit": "0", "credit": "1.00"},
                     ],
                 },
             )
@@ -151,8 +151,8 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
                     {
                         "tenant_id": tenant_id,
                         "entry_id": bad_entry_id,
-                        "debit_account": accounts["1000"],
-                        "credit_account": accounts["4000"],
+                        "debit_account": accounts["111111"],
+                        "credit_account": accounts["411111"],
                     },
                 )
                 with pytest.raises(DBAPIError):
@@ -171,8 +171,8 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
                     "entry_date": date.today().isoformat(),
                     "description": "Must be blocked by lock",
                     "lines": [
-                        {"account_id": accounts["1000"], "debit": "1.00", "credit": "0"},
-                        {"account_id": accounts["4000"], "debit": "0", "credit": "1.00"},
+                        {"account_id": accounts["111111"], "debit": "1.00", "credit": "0"},
+                        {"account_id": accounts["411111"], "debit": "0", "credit": "1.00"},
                     ],
                 },
             )
@@ -204,8 +204,8 @@ async def test_batch_b10_accounting_posts_locks_reversals_and_payment_hooks() ->
                     "entry_date": date.today().isoformat(),
                     "description": "Locked period test",
                     "lines": [
-                        {"account_id": accounts["1000"], "debit": "1.00", "credit": "0"},
-                        {"account_id": accounts["4000"], "debit": "0", "credit": "1.00"},
+                        {"account_id": accounts["111111"], "debit": "1.00", "credit": "0"},
+                        {"account_id": accounts["411111"], "debit": "0", "credit": "1.00"},
                     ],
                 },
             )
@@ -304,7 +304,7 @@ async def test_batch_b10_rfq_tenant_access_and_normalized_part_references() -> N
                             "debit": "1.00",
                             "credit": "0",
                         },
-                        {"account_id": other_by_code["4000"], "debit": "0", "credit": "1.00"},
+                        {"account_id": other_by_code["411111"], "debit": "0", "credit": "1.00"},
                     ],
                 },
             )

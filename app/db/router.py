@@ -10,7 +10,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import URL
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -21,6 +21,36 @@ from sqlalchemy.ext.asyncio import (
 
 class StoreUnavailableError(RuntimeError):
     """The store is not routable or its connection circuit is open."""
+
+
+_DOMAIN_SQLSTATE_EXACT = {"55000", "55P03", "P0001", "40001", "40P01"}
+_DOMAIN_EXC_NAMES = {
+    "CheckViolationError",
+    "UniqueViolationError",
+    "ForeignKeyViolationError",
+    "NotNullViolationError",
+    "ExclusionViolationError",
+    "RaiseError",
+}
+
+
+def is_domain_sql_rejection(exc: BaseException) -> bool:
+    """Return True when exc is a constraint/trigger/business-rule rejection rather than a DB outage."""
+    if isinstance(exc, (IntegrityError, DataError)):
+        return True
+    orig = getattr(exc, "orig", None)
+    sqlstate = (
+        getattr(orig, "sqlstate", None)
+        or getattr(orig, "pgcode", None)
+        or getattr(exc, "sqlstate", None)
+    )
+    if isinstance(sqlstate, str) and (
+        sqlstate.startswith(("22", "23")) or sqlstate in _DOMAIN_SQLSTATE_EXACT
+    ):
+        return True
+    if orig is not None and orig.__class__.__name__ in _DOMAIN_EXC_NAMES:
+        return True
+    return False
 
 
 @dataclass(slots=True)
@@ -215,6 +245,8 @@ class StoreConnectionRouter:
                     yield session, str(meta["status"])
             self._record_success(store_id)
         except (SQLAlchemyError, TimeoutError, OSError) as exc:
+            if is_domain_sql_rejection(exc):
+                raise
             self._record_failure(store_id)
             sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
             raise StoreUnavailableError(
