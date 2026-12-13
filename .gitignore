@@ -28,8 +28,6 @@ Thumbs.db
 *.swo
 
 # The FastAPI service serves this production Vite bundle.
-!frontend/dist/
-!frontend/dist/**
 
 # Runtime data, local DBs, & logs (uncomment data/item-images/ if you don't want image blobs in git)
 data/*.db
@@ -44,3 +42,7 @@ data/backups/
 *.jks
 *.keystore
 keystore.properties
+frontend/dist/
+app/static/downloads/
+*.apk
+*.exe
