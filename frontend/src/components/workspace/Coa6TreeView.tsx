@@ -16,7 +16,11 @@ import { computeCoa6Rollup, type Coa6RolledNode } from "../../utils/coa6Engine.t
 import { formatMoney, tr } from "../../utils/formatters.ts";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
 
-export const Coa6TreeView: React.FC = () => {
+interface Coa6TreeViewProps {
+  onDrilldownAccount?: (accountCode: string) => void;
+}
+
+export const Coa6TreeView: React.FC<Coa6TreeViewProps> = ({ onDrilldownAccount }) => {
   const {
     state,
     lang,
@@ -388,23 +392,38 @@ export const Coa6TreeView: React.FC = () => {
                 return (
                   <tr
                     key={node.id}
-                    className={
-                      node.generation === 1
-                        ? "bg-slate-100/80 dark:bg-[#0f261f] font-bold"
-                        : isHeader
-                          ? "bg-slate-50/50 dark:bg-[#0c1e18]/70 font-semibold"
-                          : "hover:bg-slate-50 dark:hover:bg-[#0e221c]/60"
+                    onClick={() => {
+                      if (onDrilldownAccount) {
+                        onDrilldownAccount(node.code);
+                      }
+                    }}
+                    title={
+                      onDrilldownAccount
+                        ? tr(lang, "اضغط لفتح دفتر الأستاذ التفصيلي لهذا الحساب", "Click to open Account Ledger Drill-Down")
+                        : undefined
                     }
+                    className={`${onDrilldownAccount ? "cursor-pointer " : ""}${
+                      node.generation === 1
+                        ? "bg-slate-100/80 dark:bg-[#0f261f] font-bold hover:bg-emerald-50/40"
+                        : isHeader
+                          ? "bg-slate-50/50 dark:bg-[#0c1e18]/70 font-semibold hover:bg-emerald-50/40"
+                          : "hover:bg-emerald-50/50 dark:hover:bg-[#0e221c]/60"
+                    }`}
                   >
                     <td className="py-2.5 px-3.5 font-mono tabular-nums whitespace-nowrap text-slate-900 dark:text-emerald-100">
-                      <bdi dir="ltr">{node.code}</bdi>
+                      <bdi dir="ltr" className={onDrilldownAccount ? "text-emerald-700 dark:text-emerald-400 underline decoration-dotted" : ""}>
+                        {node.code}
+                      </bdi>
                     </td>
                     <td className="py-2.5 px-3.5">
                       <div className={`flex items-center gap-1.5 ${indentClass}`}>
                         {node.childrenCount > 0 ? (
                           <button
                             type="button"
-                            onClick={() => toggleCollapse(node.code)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleCollapse(node.code);
+                            }}
                             aria-label={tr(lang, "طي أو توسيع", "Toggle children")}
                             className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-[#19382e] text-slate-500 shrink-0"
                           >

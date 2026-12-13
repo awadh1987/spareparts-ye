@@ -964,15 +964,23 @@ export const PlatformAdminShell: React.FC = () => {
   const totalPlatformGmvYer = useMemo(() => {
     let sum = 0;
     for (const ord of state.orders) {
-      const fx = ord.currency === "USD" ? 535 : ord.currency === "SAR" ? 142 : 1;
-      sum += (ord.totalAmount || 0) * fx;
-    }
-    for (const po of state.purchaseOrders) {
-      const fx = po.currency === "USD" ? 535 : po.currency === "SAR" ? 142 : 1;
-      sum += (po.totalAmount || 0) * fx;
+      if (ord.status === "cancelled") continue;
+      if (typeof ord.baseTotalAmount === "number" && Number.isFinite(ord.baseTotalAmount)) {
+        sum += ord.baseTotalAmount;
+      } else {
+        const fx =
+          typeof ord.fxRateToBase === "number" && ord.fxRateToBase > 0
+            ? ord.fxRateToBase
+            : ord.currency === "USD"
+              ? 535
+              : ord.currency === "SAR"
+                ? 142
+                : 1;
+        sum += (ord.totalAmount || 0) * fx;
+      }
     }
     return Math.round(sum);
-  }, [state.orders, state.purchaseOrders]);
+  }, [state.orders]);
 
   const activeStoresCount = useMemo(
     () => state.stores.filter((s) => s.isActive).length,

@@ -190,6 +190,7 @@ export const StoreWorkspaceShell: React.FC = () => {
   const workspaceSession = useStoreWorkspaceSession(activeStore?.id, authToken);
 
   const [section, setSection] = useState<WorkspaceSectionId>("overview");
+  const [coaDrilldownTarget, setCoaDrilldownTarget] = useState<{ code: string; token: number } | null>(null);
   const [sidebarPinned, setSidebarPinned] = useState<boolean>(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -2512,11 +2513,21 @@ export const StoreWorkspaceShell: React.FC = () => {
           {section === "dispatch_pod" && <OutboundDispatchPodView />}
 
           {/* 6B. 6-GENERATION CHART OF ACCOUNTS & PARTNER SUB-LEDGERS (COA-6) */}
-          {section === "coa6_ledger" && <Coa6TreeView />}
+          {section === "coa6_ledger" && (
+            <Coa6TreeView
+              onDrilldownAccount={(code) => {
+                setCoaDrilldownTarget({ code, token: Date.now() });
+                setSection("treasury_accounting");
+              }}
+            />
+          )}
 
           {/* 7. TREASURY WALLETS, SETTLEMENTS & LIVE FINANCIAL STATEMENTS */}
           {section === "treasury_accounting" && (
-            <TreasuryAndStatementsView onOpenPrintableInvoice={setInvoiceOrder} />
+            <TreasuryAndStatementsView
+              onOpenPrintableInvoice={setInvoiceOrder}
+              externalAccountDrilldown={coaDrilldownTarget}
+            />
           )}
 
           {/* 8. GOVERNANCE & APPROVALS */}

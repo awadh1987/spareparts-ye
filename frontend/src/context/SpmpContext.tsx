@@ -5730,6 +5730,67 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    // In production/live mode, compute strictly from posted PostgreSQL journal entries
+    // matching this client's AR sub-account (1121xxxx) rather than billing unposted/submitted orders.
+    if (!isDemoDataEnabled()) {
+      const subCode = client.coaSubAccountCode;
+      const postedJournals = state.journals
+        .filter((j) => j.storeSlug === client.storeSlug && j.status === "posted")
+        .slice()
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      const rows: ClientStatementRow[] = [];
+      let running = client.openingBalance;
+      let totalDebits = client.openingBalance;
+      let totalCredits = 0;
+
+      if (client.openingBalance > 0) {
+        rows.push({
+          id: `stm-open-${client.id}`,
+          date: client.createdAt.slice(0, 10) || "2026-01-01",
+          reference: `OPEN-${subCode}`,
+          kind: "opening",
+          descriptionAr: `رصيد افتتاحي مقيد على الحساب الفرعي (${subCode})`,
+          descriptionEn: `Opening sub-ledger balance (${subCode})`,
+          debit: client.openingBalance,
+          credit: 0,
+          runningBalance: running,
+        });
+      }
+
+      for (const jrn of postedJournals) {
+        const matchingLines = jrn.lines.filter((ln) => ln.accountCode === subCode);
+        if (matchingLines.length === 0) continue;
+        const dr = Math.round(matchingLines.reduce((s, ln) => s + (ln.baseDebit ?? ln.debit), 0) * 100) / 100;
+        const cr = Math.round(matchingLines.reduce((s, ln) => s + (ln.baseCredit ?? ln.credit), 0) * 100) / 100;
+        if (dr === 0 && cr === 0) continue;
+        running = Math.round((running + dr - cr) * 100) / 100;
+        totalDebits = Math.round((totalDebits + dr) * 100) / 100;
+        totalCredits = Math.round((totalCredits + cr) * 100) / 100;
+        rows.push({
+          id: `stm-jrn-${jrn.id}`,
+          date: jrn.date.slice(0, 10),
+          reference: jrn.entryNumber || jrn.reference || jrn.id.slice(0, 8),
+          kind: dr >= cr ? "invoice" : "payment",
+          descriptionAr: jrn.descriptionAr,
+          descriptionEn: jrn.descriptionEn,
+          debit: dr,
+          credit: cr,
+          runningBalance: running,
+        });
+      }
+
+      return {
+        openingBalance: client.openingBalance,
+        totalDebits,
+        totalCredits,
+        balanceDue: running,
+        creditLimit: client.creditLimit,
+        availableCredit: Math.max(0, Math.round((client.creditLimit - running) * 100) / 100),
+        rows,
+      };
+    }
+
     const matchName = (name?: string) => {
       if (!name) return false;
       const n = name.toLowerCase();

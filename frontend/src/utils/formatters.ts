@@ -237,6 +237,24 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     category: "asset",
   },
   {
+    code: "121111",
+    nameAr: "معدات ومركبات وتجهيزات المستودعات",
+    nameEn: "Equipment, Vehicles & Warehouse Fixtures",
+    category: "asset",
+  },
+  {
+    code: "121112",
+    nameAr: "مجمع إهلاك الممتلكات والمعدات",
+    nameEn: "Accumulated Depreciation — PPE",
+    category: "asset",
+  },
+  {
+    code: "122111",
+    nameAr: "ودائع وضمانات طويلة الأجل",
+    nameEn: "Long-Term Security Deposits",
+    category: "asset",
+  },
+  {
     code: "211100",
     nameAr: "حساب مراقبة ذمم الموردين (AP Control)",
     nameEn: "Accounts payable control",
@@ -288,9 +306,21 @@ export const STANDARD_CHART_OF_ACCOUNTS: GlAccountMeta[] = [
     category: "liability",
   },
   {
+    code: "221111",
+    nameAr: "قروض بنكية وتمويل معدات طويل الأجل",
+    nameEn: "Long-Term Bank & Equipment Loans",
+    category: "liability",
+  },
+  {
     code: "311111",
     nameAr: "رأس المال والأرصدة الافتتاحية",
     nameEn: "Owner capital & opening equity",
+    category: "equity",
+  },
+  {
+    code: "311112",
+    nameAr: "مسحوبات وتوزيعات المالك",
+    nameEn: "Owner Drawings & Distributions",
     category: "equity",
   },
   {

@@ -1,10 +1,13 @@
 import type { Language } from "../types/spmp.ts";
+import { getAuthToken } from "./authSession.ts";
 
 export interface ExportColumnDef {
   key: string;
   headerAr: string;
   headerEn: string;
   align?: "start" | "end" | "center";
+  isNumeric?: boolean;
+  sumInFooter?: boolean;
 }
 
 export interface UniversalExportPayload {
@@ -35,6 +38,107 @@ function escapeXml(raw: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+/**
+ * Neutralizes spreadsheet formula injection (CWE-1236) on text cells while leaving
+ * clean numeric values (including negative numbers like -1500.25) unquoted for calculations.
+ */
+export function sanitizeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : "";
+  }
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  const text = String(value);
+  if (!text) return "";
+  const first = text[0];
+  if (first === "=" || first === "@" || first === "\t" || first === "\r") {
+    return `'${text}`;
+  }
+  if ((first === "+" || first === "-") && !/^[-+]?\d+(?:\.\d+)?$/.test(text)) {
+    return `'${text}`;
+  }
+  return text;
+}
+
+function escapeCsvField(raw: string): string {
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+export function buildSafeCsvContent(payload: UniversalExportPayload): string {
+  const isAr = payload.lang === "ar";
+  const headers = payload.columns.map((c) => escapeCsvField(sanitizeCsvCell(isAr ? c.headerAr : c.headerEn))).join(",");
+  const lines = payload.rows.map((row) =>
+    payload.columns
+      .map((col) => {
+        const val = row[col.key];
+        if (col.isNumeric && typeof val === "string" && /^[-+]?\d+(?:\.\d+)?$/.test(val.trim())) {
+          return val.trim();
+        }
+        return escapeCsvField(sanitizeCsvCell(val));
+      })
+      .join(",")
+  );
+  return `\uFEFF${[headers, ...lines].join("\r\n")}`;
+}
+
+export function exportToSafeCsv(payload: UniversalExportPayload): void {
+  const csv = buildSafeCsvContent(payload);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const safeBase = payload.filenameBase.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "spmp-export";
+  a.href = url;
+  a.download = `${safeBase}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+
+export async function downloadAuthenticatedExport(
+  url: string,
+  storeSlug: string | undefined,
+  fallbackFilename: string
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (storeSlug) headers["X-Tenant-Slug"] = storeSlug;
+  const tok = getAuthToken();
+  if (tok) {
+    headers["Authorization"] = `Bearer ${tok}`;
+    headers["X-API-Key"] = tok;
+  }
+  const resp = await fetch(url, { method: "GET", headers });
+  if (!resp.ok) {
+    let msg = `Export failed (HTTP ${resp.status})`;
+    try {
+      const data = (await resp.json()) as { detail?: unknown };
+      if (data?.detail) {
+        msg = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      }
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(msg);
+  }
+  const blob = await resp.blob();
+  const cd = resp.headers.get("Content-Disposition") || "";
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
 }
 
 /**
@@ -82,6 +186,12 @@ export function exportToExcelWorkbook(payload: UniversalExportPayload): void {
           if (typeof val === "number" && Number.isFinite(val)) {
             return `<Cell ss:StyleID="TblNum"><Data ss:Type="Number">${val}</Data></Cell>`;
           }
+          if (col.isNumeric && typeof val === "string") {
+            const parsed = Number(val.replace(/,/g, "").trim());
+            if (val.trim() !== "" && Number.isFinite(parsed)) {
+              return `<Cell ss:StyleID="TblNum"><Data ss:Type="Number">${parsed}</Data></Cell>`;
+            }
+          }
           const strVal =
             typeof val === "boolean"
               ? val
@@ -98,6 +208,22 @@ export function exportToExcelWorkbook(payload: UniversalExportPayload): void {
       return `<Row ss:Height="21">${cells}</Row>`;
     })
     .join("\n");
+
+  const hasFooterSum = payload.rows.length > 0 && payload.columns.some((c) => c.sumInFooter);
+  const footerRowXml = hasFooterSum
+    ? `<Row ss:Height="24">${payload.columns
+        .map((col, idx) => {
+          if (idx === 0) {
+            return `<Cell ss:StyleID="TblHeader"><Data ss:Type="String">${escapeXml(isAr ? "الإجمالي" : "TOTAL")}</Data></Cell>`;
+          }
+          if (col.sumInFooter) {
+            const rSpan = payload.rows.length;
+            return `<Cell ss:StyleID="TblNum" ss:Formula="=SUM(R[-${rSpan}]C:R[-1]C)"><Data ss:Type="Number">0</Data></Cell>`;
+          }
+          return `<Cell ss:StyleID="TblText"><Data ss:Type="String"></Data></Cell>`;
+        })
+        .join("")}</Row>`
+    : "";
 
   const columnsWidthXml = payload.columns
     .map(() => `<Column ss:AutoFitWidth="1" ss:Width="145"/>`)
@@ -189,6 +315,7 @@ export function exportToExcelWorkbook(payload: UniversalExportPayload): void {
     ${headerCellsXml}
    </Row>
    ${dataRowsXml}
+   ${footerRowXml}
   </Table>
  </Worksheet>
 </Workbook>`;
@@ -311,11 +438,16 @@ export function extractStructuredPayloadFromDom(
       const trs = Array.from(primaryTable.querySelectorAll("tbody tr"));
       const extractedRows = trs.map((trEl) => {
         const tds = Array.from(trEl.querySelectorAll("td"));
-        const obj: Record<string, string> = {};
+        const obj: Record<string, string | number> = {};
         usableColIndices.forEach((colIdx) => {
           const cell = tds[colIdx];
           if (!cell) {
             obj[`c_${colIdx}`] = "—";
+            return;
+          }
+          const explicitNum = cell.getAttribute("data-export-number");
+          if (explicitNum !== null && explicitNum.trim() !== "" && Number.isFinite(Number(explicitNum))) {
+            obj[`c_${colIdx}`] = Number(explicitNum);
             return;
           }
           // Prefer input value if an inline editor input exists inside the cell

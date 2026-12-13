@@ -36,6 +36,7 @@ from app.main import (
 )
 from app.media import validate_tenant_slug
 from app.notifications import emit_notification
+from app.statement_exports import ExportColumn, export_statement_response
 
 router = APIRouter(prefix="/api/v1", tags=["accounting-and-rfq"])
 MAX_AMOUNT = Decimal("999999999999.99")
@@ -1393,10 +1394,11 @@ async def client_statement(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     _: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    format: Literal["json", "csv"] = Query(default="json"),
+    format: Literal["json", "csv", "xlsx", "pdf"] = Query(default="json"),
+    lang: Literal["en", "ar"] = Query(default="en"),
 ) -> Response | dict[str, object]:
     tenant = await _staff_tenant(db, tenant_slug)
-    return await _counterparty_statement(db, tenant, "client", counterparty_ref, format)
+    return await _counterparty_statement(db, tenant, "client", counterparty_ref, format, lang)
 
 
 @router.get("/accounting/vendors/{counterparty_ref}/statement", response_model=None)
@@ -1405,10 +1407,11 @@ async def vendor_statement(
     tenant_slug: Annotated[str, Depends(require_tenant_id)],
     _: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    format: Literal["json", "csv"] = Query(default="json"),
+    format: Literal["json", "csv", "xlsx", "pdf"] = Query(default="json"),
+    lang: Literal["en", "ar"] = Query(default="en"),
 ) -> Response | dict[str, object]:
     tenant = await _staff_tenant(db, tenant_slug)
-    return await _counterparty_statement(db, tenant, "vendor", counterparty_ref, format)
+    return await _counterparty_statement(db, tenant, "vendor", counterparty_ref, format, lang)
 
 
 async def _counterparty_statement(
@@ -1416,7 +1419,8 @@ async def _counterparty_statement(
     tenant: Mapping[str, object],
     counterparty_type: Literal["client", "vendor"],
     counterparty_ref: str,
-    format: Literal["json", "csv"],
+    format: Literal["json", "csv", "xlsx", "pdf"],
+    lang: Literal["en", "ar"] = "en",
 ) -> Response | dict[str, object]:
     base_curr = await get_tenant_base_currency(db, tenant["id"])
     lookup_refs = [counterparty_ref]
@@ -1513,24 +1517,58 @@ async def _counterparty_statement(
                     }
                 )
 
-    if format == "csv":
-        return _csv_response(
-            f"{counterparty_type}-statement.csv",
-            [
-                "entry_id",
-                "entry_number",
-                "entry_date",
-                "currency",
-                "fx_rate_to_base",
-                "description",
-                "account_code",
-                "debit",
-                "credit",
-                "base_debit",
-                "base_credit",
-                "running_balance",
+    if format in {"csv", "xlsx", "pdf"}:
+        export_rows = [
+            {
+                "entry_number": r.get("entry_number") or "",
+                "entry_date": str(r.get("entry_date") or ""),
+                "currency": str(r.get("currency") or base_curr),
+                "fx_rate_to_base": float(Decimal(str(r.get("fx_rate_to_base") or "1"))),
+                "description": str(r.get("description") or ""),
+                "account_code": str(r.get("account_code") or ""),
+                "debit": Decimal(str(r.get("debit") or "0.00")),
+                "credit": Decimal(str(r.get("credit") or "0.00")),
+                "base_debit": Decimal(str(r.get("base_debit") or "0.00")),
+                "base_credit": Decimal(str(r.get("base_credit") or "0.00")),
+                "running_balance": Decimal(str(r.get("running_balance") or "0.00")),
+            }
+            for r in statement_rows
+        ]
+        total_bdr = sum((r["base_debit"] for r in export_rows), Decimal("0.00"))
+        total_bcr = sum((r["base_credit"] for r in export_rows), Decimal("0.00"))
+        is_client = counterparty_type == "client"
+        return export_statement_response(
+            fmt=format,
+            filename_base=f"{counterparty_type}-statement-{counterparty_ref}",
+            sheet_name="Statement" if lang == "en" else "كشف حساب",
+            title_en=f"{'Customer' if is_client else 'Vendor'} Account Statement — {counterparty_ref}",
+            title_ar=f"{'كشف حساب عميل' if is_client else 'كشف حساب مورد'} — {counterparty_ref}",
+            entity_name_en=str(tenant.get("name") or tenant["slug"]),
+            entity_name_ar=str(tenant.get("name_ar") or tenant.get("name") or tenant["slug"]),
+            tenant_slug=str(tenant["slug"]),
+            tax_or_cr=str(tenant.get("tax_id") or "") or None,
+            period_label=f"Statement Ref: {counterparty_ref}",
+            base_currency=base_curr,
+            equilibrium_label=f"Closing Balance: {running_base:.2f} {base_curr}",
+            columns=[
+                ExportColumn("entry_number", "Entry #", "رقم القيد"),
+                ExportColumn("entry_date", "Date", "التاريخ"),
+                ExportColumn("account_code", "Account", "الحساب"),
+                ExportColumn("currency", "CCY", "العملة"),
+                ExportColumn("fx_rate_to_base", "FX Rate", "سعر الصرف", is_numeric=True),
+                ExportColumn("description", "Description", "البيان"),
+                ExportColumn("base_debit", f"Debit ({base_curr})", f"مدين ({base_curr})", is_numeric=True, sum_in_footer=True),
+                ExportColumn("base_credit", f"Credit ({base_curr})", f"دائن ({base_curr})", is_numeric=True, sum_in_footer=True),
+                ExportColumn("running_balance", f"Balance ({base_curr})", f"الرصيد ({base_curr})", is_numeric=True),
             ],
-            statement_rows,
+            rows=export_rows,
+            totals_row={
+                "entry_number": "TOTAL" if lang == "en" else "الإجمالي",
+                "base_debit": total_bdr,
+                "base_credit": total_bcr,
+                "running_balance": running_base,
+            },
+            lang=lang,
         )
     return {
         "tenant_slug": tenant["slug"],

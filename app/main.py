@@ -1197,6 +1197,7 @@ from app.routers import (  # noqa: E402
     accounting_and_rfq,
     brand_assets,
     erp_and_marketplace,
+    financial_statements,
     governance,
     inventory_payments,
     notifications,
@@ -1281,6 +1282,7 @@ app.include_router(governance.router)
 app.include_router(notifications.router)
 app.include_router(inventory_payments.router)
 app.include_router(accounting_and_rfq.router)
+app.include_router(financial_statements.router)
 app.include_router(session_config_verify.router)
 app.include_router(portal_clients.router)
 app.include_router(portal_clients.staff_router)
