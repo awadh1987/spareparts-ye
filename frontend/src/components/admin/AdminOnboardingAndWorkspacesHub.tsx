@@ -434,7 +434,7 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => handleDownloadInstallerManifest("windows_exe")}
+                onClick={() => downloadWindowsExe()}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg spmp-identity-btn font-bold whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -474,7 +474,7 @@ export const AdminOnboardingAndWorkspacesHub: React.FC<AdminOnboardingAndWorkspa
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => handleDownloadInstallerManifest("android_apk")}
+                onClick={() => downloadAndroidApk()}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg spmp-identity-btn font-bold whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
