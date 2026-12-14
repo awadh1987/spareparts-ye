@@ -177,6 +177,7 @@ COA6_DEFAULT_ACCOUNTS: tuple[
     ("421112", "421110", 6, "Realized FX Gain", "أرباح فروقات العملة المحققة", "revenue", "credit", True, False, None),
     ("421113", "421110", 6, "Unrealized FX Revaluation Gain", "أرباح إعادة تقييم العملات غير المحققة", "revenue", "credit", True, False, None),
     ("421114", "421110", 6, "Bank & Wallet Interest Income", "إيرادات فوائد وعمولات بنكية مكتسبة", "revenue", "credit", True, False, None),
+    ("421115", "421110", 6, "Gain on Asset Disposal & Lease Termination", "أرباح استبعاد الأصول وإنهاء عقود الإيجار", "revenue", "credit", True, False, None),
     ("511111", "511110", 6, "Cost of goods sold", "تكلفة البضاعة المباعة", "cogs", "debit", True, False, "5000"),
     ("511112", "511110", 6, "Purchase Price Variance (PPV)", "فروقات أسعار الشراء (3-Way Match)", "cogs", "debit", True, False, None),
     ("611111", "611110", 6, "Operating & stock variance expenses", "المصروفات التشغيلية وتسويات المخزون", "expense", "debit", True, False, "6000"),
@@ -187,6 +188,7 @@ COA6_DEFAULT_ACCOUNTS: tuple[
     ("611116", "611110", 6, "Depreciation Expense — PPE (IAS 16)", "مصروف إهلاك الأصول الثابتة (IAS 16)", "expense", "debit", True, False, None),
     ("611117", "611110", 6, "ROU Lease Amortization Expense (IFRS 16)", "مصروف إطفاء أصول حق الاستخدام (IFRS 16)", "expense", "debit", True, False, None),
     ("611118", "611110", 6, "Lease Interest Finance Expense (IFRS 16)", "مصروف فوائد التزامات الإيجار (IFRS 16)", "expense", "debit", True, False, None),
+    ("611119", "611110", 6, "Loss on Asset Disposal & Lease Termination", "خسائر استبعاد الأصول وإنهاء عقود الإيجار", "expense", "debit", True, False, None),
 )
 
 

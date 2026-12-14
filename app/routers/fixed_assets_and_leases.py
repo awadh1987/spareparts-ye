@@ -152,6 +152,102 @@ async def _validate_optional_cost_center(
     return cc["id"], str(cc["code"])
 
 
+def _resolve_date_and_period(
+    target_date: date | None,
+    target_period: str | None,
+    *,
+    label: str = "effective",
+) -> tuple[date, str]:
+    clean_period = target_period.strip() if target_period and target_period.strip() else None
+    if target_date is None and clean_period is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Provide {label}_date or {label}_period (YYYY-MM)",
+        )
+    if clean_period is not None:
+        _, period_end = _period_bounds(clean_period)
+        if target_date is None:
+            return period_end, clean_period
+        if target_date.strftime("%Y-%m") != clean_period:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"{label}_date must fall inside {label}_period ({clean_period})",
+            )
+        return target_date, clean_period
+    assert target_date is not None
+    return target_date, target_date.strftime("%Y-%m")
+
+
+def _build_ifrs16_lines_from_balances(
+    *,
+    start_date: date,
+    start_installment_no: int,
+    term_months: int,
+    monthly_payment: Decimal,
+    monthly_rate: Decimal,
+    opening_liability: Decimal,
+    opening_rou_nbv: Decimal,
+) -> list[dict[str, object]]:
+    """Build exact IFRS 16 schedule lines from given opening liability and ROU NBV."""
+    pmt = _q(monthly_payment)
+    rem_liab = _q(opening_liability)
+    rem_rou = _q(opening_rou_nbv)
+    monthly_rou_base = (rem_rou / Decimal(term_months)).quantize(
+        POSTED_QUANT, rounding=ROUND_HALF_UP
+    )
+    lines: list[dict[str, object]] = []
+
+    for offset in range(term_months):
+        idx = start_installment_no + offset
+        period_code, due_date = _add_months_ym(start_date, offset)
+        opening = rem_liab
+        is_last = offset == (term_months - 1)
+
+        if not is_last:
+            interest = (opening * monthly_rate).quantize(POSTED_QUANT, rounding=ROUND_HALF_UP)
+            principal = _q(pmt - interest)
+            if principal < _ZERO:
+                principal = _ZERO
+            if principal > opening:
+                principal = opening
+            payment = _q(interest + principal)
+        else:
+            principal = opening
+            if monthly_rate == Decimal("0"):
+                interest = _ZERO
+            else:
+                interest = (opening * monthly_rate).quantize(
+                    POSTED_QUANT, rounding=ROUND_HALF_UP
+                )
+            payment = _q(principal + interest)
+
+        closing = _q(opening - principal)
+        rem_liab = closing
+
+        if not is_last:
+            rou_amort = monthly_rou_base if monthly_rou_base <= rem_rou else rem_rou
+        else:
+            rou_amort = rem_rou
+        rou_nbv_after = _q(rem_rou - rou_amort)
+        rem_rou = rou_nbv_after
+
+        lines.append(
+            {
+                "installment_no": idx,
+                "period_code": period_code,
+                "due_date": due_date,
+                "opening_liability": opening,
+                "payment_amount": payment,
+                "interest_amount": interest,
+                "principal_amount": principal,
+                "closing_liability": closing,
+                "rou_amortization_amount": rou_amort,
+                "rou_nbv_after": rou_nbv_after,
+            }
+        )
+    return lines
+
+
 def build_ifrs16_schedule(
     *,
     commencement_date: date,
@@ -175,62 +271,69 @@ def build_ifrs16_schedule(
             pv = (pmt * discount_factor).quantize(POSTED_QUANT, rounding=ROUND_HALF_UP)
 
         rou_initial = _q(pv + idc)
-        monthly_rou_base = (rou_initial / Decimal(term_months)).quantize(
-            POSTED_QUANT, rounding=ROUND_HALF_UP
+        lines = _build_ifrs16_lines_from_balances(
+            start_date=commencement_date,
+            start_installment_no=1,
+            term_months=term_months,
+            monthly_payment=pmt,
+            monthly_rate=monthly_rate,
+            opening_liability=pv,
+            opening_rou_nbv=rou_initial,
         )
 
-        rem_liab = pv
-        rem_rou = rou_initial
-        lines: list[dict[str, object]] = []
-
-        for idx in range(1, term_months + 1):
-            period_code, due_date = _add_months_ym(commencement_date, idx - 1)
-            opening = rem_liab
-
-            if idx < term_months:
-                interest = (opening * monthly_rate).quantize(POSTED_QUANT, rounding=ROUND_HALF_UP)
-                principal = _q(pmt - interest)
-                if principal < _ZERO:
-                    principal = _ZERO
-                if principal > opening:
-                    principal = opening
-                payment = _q(interest + principal)
-            else:
-                principal = opening
-                if monthly_rate == Decimal("0"):
-                    interest = _ZERO
-                else:
-                    interest = (opening * monthly_rate).quantize(
-                        POSTED_QUANT, rounding=ROUND_HALF_UP
-                    )
-                payment = _q(principal + interest)
-
-            closing = _q(opening - principal)
-            rem_liab = closing
-
-            if idx < term_months:
-                rou_amort = monthly_rou_base if monthly_rou_base <= rem_rou else rem_rou
-            else:
-                rou_amort = rem_rou
-            rou_nbv_after = _q(rem_rou - rou_amort)
-            rem_rou = rou_nbv_after
-
-            lines.append(
-                {
-                    "installment_no": idx,
-                    "period_code": period_code,
-                    "due_date": due_date,
-                    "opening_liability": opening,
-                    "payment_amount": payment,
-                    "interest_amount": interest,
-                    "principal_amount": principal,
-                    "closing_liability": closing,
-                    "rou_amortization_amount": rou_amort,
-                    "rou_nbv_after": rou_nbv_after,
-                }
-            )
-
     return pv, rou_initial, lines
+
+
+def build_ifrs16_remeasurement_schedule(
+    *,
+    schedule_start_date: date,
+    start_installment_no: int,
+    remaining_term_months: int,
+    new_monthly_payment: Decimal,
+    new_annual_discount_rate_pct: Decimal,
+    previous_remaining_liability: Decimal,
+    previous_rou_nbv: Decimal,
+) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, list[dict[str, object]]]:
+    """Recompute PV lease liability, ROU/P&L adjustments, and remaining IFRS 16 schedule."""
+    pmt = _q(new_monthly_payment)
+    prev_liab = _q(previous_remaining_liability)
+    prev_rou = _q(previous_rou_nbv)
+    annual_rate = Decimal(str(new_annual_discount_rate_pct))
+
+    with localcontext() as ctx:
+        ctx.prec = 28
+        monthly_rate = (annual_rate / Decimal("100")) / Decimal("12")
+        if monthly_rate == Decimal("0"):
+            new_pv = _q(pmt * Decimal(remaining_term_months))
+        else:
+            discount_factor = (
+                Decimal("1") - ((Decimal("1") + monthly_rate) ** (-remaining_term_months))
+            ) / monthly_rate
+            new_pv = (pmt * discount_factor).quantize(POSTED_QUANT, rounding=ROUND_HALF_UP)
+
+        liability_delta = _q(new_pv - prev_liab)
+        if liability_delta >= _ZERO:
+            rou_adjustment = liability_delta
+            pnl_gain = _ZERO
+            new_rou_nbv = _q(prev_rou + rou_adjustment)
+        else:
+            reduction = _q(-liability_delta)
+            rou_reduction = reduction if reduction <= prev_rou else prev_rou
+            rou_adjustment = _q(-rou_reduction)
+            pnl_gain = _q(reduction - rou_reduction)
+            new_rou_nbv = _q(prev_rou - rou_reduction)
+
+        lines = _build_ifrs16_lines_from_balances(
+            start_date=schedule_start_date,
+            start_installment_no=start_installment_no,
+            term_months=remaining_term_months,
+            monthly_payment=pmt,
+            monthly_rate=monthly_rate,
+            opening_liability=new_pv,
+            opening_rou_nbv=new_rou_nbv,
+        )
+
+    return new_pv, liability_delta, rou_adjustment, pnl_gain, new_rou_nbv, lines
 
 
 # ---------------------------------------------------------------------------
@@ -327,10 +430,42 @@ class FixedAssetOut(BaseModel):
     cost_center_id: str | None = None
     cost_center_code: str | None = None
     status: AssetStatus
+    disposed_at: str | None = None
+    disposal_period: str | None = None
+    disposal_proceeds: str | None = None
+    disposal_gain_loss: str | None = None
+    disposal_settlement_account_code: str | None = None
+    disposal_journal_entry_id: str | None = None
+    disposal_notes: str | None = None
     notes: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
     recent_runs: list[DepreciationRunOut] = Field(default_factory=list)
+
+
+class FixedAssetDisposeIn(BaseModel):
+    disposal_date: date | None = None
+    disposal_period: str | None = Field(default=None, max_length=7)
+    proceeds_amount: Decimal = Field(default=_ZERO, ge=_ZERO, le=_MAX_MONEY, allow_inf_nan=False)
+    settlement_account_code: str = Field(default="111111", min_length=4, max_length=16)
+    gain_account_code: str = Field(default="421115", min_length=4, max_length=16)
+    loss_account_code: str = Field(default="611119", min_length=4, max_length=16)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class FixedAssetDisposeResultOut(BaseModel):
+    store_slug: str
+    asset_id: str
+    asset_code: str
+    disposal_date: str
+    disposal_period: str
+    acquisition_cost: str
+    accumulated_depreciation: str
+    carrying_amount: str
+    proceeds_amount: str
+    gain_loss_amount: str
+    journal_entry_id: str
+    asset: FixedAssetOut
 
 
 class DepreciationBatchResultOut(BaseModel):
@@ -407,7 +542,7 @@ class LeaseScheduleLineOut(BaseModel):
     closing_liability: str
     rou_amortization_amount: str
     rou_nbv_after: str
-    status: Literal["SCHEDULED", "POSTED"]
+    status: Literal["SCHEDULED", "POSTED", "CANCELLED"]
     journal_entry_id: str | None = None
     posted_at: str | None = None
     posted_by: str | None = None
@@ -440,10 +575,73 @@ class LeaseContractOut(BaseModel):
     cost_center_id: str | None = None
     cost_center_code: str | None = None
     status: LeaseStatus
+    remeasurement_count: int = 0
+    last_remeasured_at: str | None = None
+    last_remeasurement_journal_entry_id: str | None = None
+    terminated_at: str | None = None
+    termination_period: str | None = None
+    termination_penalty: str | None = None
+    termination_gain_loss: str | None = None
+    termination_journal_entry_id: str | None = None
+    termination_notes: str | None = None
     notes: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
     schedule: list[LeaseScheduleLineOut] = Field(default_factory=list)
+
+
+class LeaseRemeasureIn(BaseModel):
+    effective_date: date | None = None
+    effective_period: str | None = Field(default=None, max_length=7)
+    new_monthly_payment: Decimal = Field(gt=_ZERO, le=_MAX_MONEY, allow_inf_nan=False)
+    new_remaining_term_months: int = Field(ge=1, le=600)
+    new_annual_discount_rate_pct: Decimal = Field(
+        ge=_ZERO, le=Decimal("100"), allow_inf_nan=False
+    )
+    gain_account_code: str = Field(default="421115", min_length=4, max_length=16)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class LeaseRemeasureResultOut(BaseModel):
+    store_slug: str
+    lease_id: str
+    lease_code: str
+    effective_date: str
+    effective_period: str
+    previous_remaining_liability: str
+    new_remaining_liability: str
+    liability_delta: str
+    previous_rou_nbv: str
+    new_rou_nbv: str
+    rou_adjustment: str
+    pnl_gain_amount: str
+    journal_entry_id: str | None = None
+    lease: LeaseContractOut
+
+
+class LeaseTerminateIn(BaseModel):
+    termination_date: date | None = None
+    termination_period: str | None = Field(default=None, max_length=7)
+    termination_penalty: Decimal = Field(default=_ZERO, ge=_ZERO, le=_MAX_MONEY, allow_inf_nan=False)
+    settlement_account_code: str | None = Field(default=None, min_length=4, max_length=16)
+    gain_account_code: str = Field(default="421115", min_length=4, max_length=16)
+    loss_account_code: str = Field(default="611119", min_length=4, max_length=16)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class LeaseTerminateResultOut(BaseModel):
+    store_slug: str
+    lease_id: str
+    lease_code: str
+    termination_date: str
+    termination_period: str
+    derecognized_liability: str
+    derecognized_rou_nbv: str
+    termination_penalty: str
+    gain_loss_amount: str
+    cancelled_installments: int
+    journal_entry_id: str
+    lease: LeaseContractOut
 
 
 class LeasePeriodPostResultOut(BaseModel):
@@ -518,6 +716,25 @@ def _serialize_asset(
             str(row["cost_center_code"]) if row.get("cost_center_code") is not None else None
         ),
         status=row["status"],  # type: ignore[arg-type]
+        disposed_at=_iso(row.get("disposed_at")),  # type: ignore[arg-type]
+        disposal_period=str(row["disposal_period"]) if row.get("disposal_period") is not None else None,
+        disposal_proceeds=(
+            _fmt(_q(row["disposal_proceeds"])) if row.get("disposal_proceeds") is not None else None
+        ),
+        disposal_gain_loss=(
+            _fmt(_q(row["disposal_gain_loss"])) if row.get("disposal_gain_loss") is not None else None
+        ),
+        disposal_settlement_account_code=(
+            str(row["disposal_settlement_account_code"])
+            if row.get("disposal_settlement_account_code") is not None
+            else None
+        ),
+        disposal_journal_entry_id=(
+            str(row["disposal_journal_entry_id"])
+            if row.get("disposal_journal_entry_id") is not None
+            else None
+        ),
+        disposal_notes=str(row["disposal_notes"]) if row.get("disposal_notes") is not None else None,
         notes=str(row["notes"]) if row["notes"] is not None else None,
         created_at=_iso(row["created_at"]),  # type: ignore[arg-type]
         updated_at=_iso(row["updated_at"]),  # type: ignore[arg-type]
@@ -580,6 +797,31 @@ def _serialize_lease(
             str(row["cost_center_code"]) if row.get("cost_center_code") is not None else None
         ),
         status=row["status"],  # type: ignore[arg-type]
+        remeasurement_count=int(row.get("remeasurement_count") or 0),  # type: ignore[arg-type]
+        last_remeasured_at=_iso(row.get("last_remeasured_at")),  # type: ignore[arg-type]
+        last_remeasurement_journal_entry_id=(
+            str(row["last_remeasurement_journal_entry_id"])
+            if row.get("last_remeasurement_journal_entry_id") is not None
+            else None
+        ),
+        terminated_at=_iso(row.get("terminated_at")),  # type: ignore[arg-type]
+        termination_period=(
+            str(row["termination_period"]) if row.get("termination_period") is not None else None
+        ),
+        termination_penalty=(
+            _fmt(_q(row["termination_penalty"])) if row.get("termination_penalty") is not None else None
+        ),
+        termination_gain_loss=(
+            _fmt(_q(row["termination_gain_loss"])) if row.get("termination_gain_loss") is not None else None
+        ),
+        termination_journal_entry_id=(
+            str(row["termination_journal_entry_id"])
+            if row.get("termination_journal_entry_id") is not None
+            else None
+        ),
+        termination_notes=(
+            str(row["termination_notes"]) if row.get("termination_notes") is not None else None
+        ),
         notes=str(row["notes"]) if row["notes"] is not None else None,
         created_at=_iso(row["created_at"]),  # type: ignore[arg-type]
         updated_at=_iso(row["updated_at"]),  # type: ignore[arg-type]
@@ -1633,4 +1875,842 @@ async def post_lease_period(
         rou_net_book_value=_fmt(new_rou_nbv),
         lease_status=new_lease_status,
         schedule_line=_serialize_schedule_line(updated_sched),
+    )
+
+
+async def _load_asset_out(
+    db: AsyncSession,
+    *,
+    tenant_id: object,
+    asset_id: object,
+) -> FixedAssetOut:
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT fa.*, cc.code AS cost_center_code
+                    FROM fixed_assets fa
+                    LEFT JOIN cost_centers cc
+                      ON cc.tenant_id = fa.tenant_id AND cc.id = fa.cost_center_id
+                    WHERE fa.tenant_id = :tenant_id AND fa.id = :asset_id
+                    """
+                ),
+                {"tenant_id": tenant_id, "asset_id": asset_id},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    run_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT r.*, :asset_code AS asset_code
+                    FROM fixed_asset_depreciation_runs r
+                    WHERE r.tenant_id = :tenant_id AND r.asset_id = :asset_id
+                    ORDER BY r.period_code DESC
+                    """
+                ),
+                {
+                    "tenant_id": tenant_id,
+                    "asset_id": asset_id,
+                    "asset_code": str(row["asset_code"]),
+                },
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return _serialize_asset(row, [_serialize_run(rr) for rr in run_rows])
+
+
+async def _load_lease_out(
+    db: AsyncSession,
+    *,
+    tenant_id: object,
+    lease_id: object,
+) -> LeaseContractOut:
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT lc.*, cc.code AS cost_center_code
+                    FROM lease_contracts lc
+                    LEFT JOIN cost_centers cc
+                      ON cc.tenant_id = lc.tenant_id AND cc.id = lc.cost_center_id
+                    WHERE lc.tenant_id = :tenant_id AND lc.id = :lease_id
+                    """
+                ),
+                {"tenant_id": tenant_id, "lease_id": lease_id},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    sched_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM lease_schedule_lines
+                    WHERE tenant_id = :tenant_id AND lease_id = :lease_id
+                    ORDER BY installment_no ASC
+                    """
+                ),
+                {"tenant_id": tenant_id, "lease_id": lease_id},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return _serialize_lease(row, [_serialize_schedule_line(sr) for sr in sched_rows])
+
+
+@router.post("/fixed-assets/{asset_id}/dispose", response_model=FixedAssetDisposeResultOut)
+async def dispose_fixed_asset(
+    slug: str,
+    asset_id: str,
+    payload: FixedAssetDisposeIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+) -> FixedAssetDisposeResultOut:
+    tenant = await _authorize_store_erp(
+        db,
+        slug=slug,
+        required_permission="treasury:post",
+        auth=auth,
+        x_tenant_slug=x_tenant_slug,
+    )
+    asset_uuid = _uuid_or_422(asset_id, "asset_id")
+    disposal_dt, disposal_period = _resolve_date_and_period(
+        payload.disposal_date, payload.disposal_period, label="disposal"
+    )
+
+    asset = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM fixed_assets
+                    WHERE tenant_id = :tenant_id AND id = :asset_id
+                    FOR UPDATE
+                    """
+                ),
+                {"tenant_id": tenant["id"], "asset_id": asset_uuid},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fixed asset not found")
+    if asset["status"] == "DISPOSED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Fixed asset is already disposed",
+        )
+    acq_date: date = asset["acquisition_date"]  # type: ignore[assignment]
+    if disposal_dt < acq_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="disposal_date cannot be earlier than acquisition_date",
+        )
+
+    await check_accounting_period(db, tenant["id"], disposal_dt)
+
+    cost = _q(asset["acquisition_cost"])
+    accum = _q(asset["accumulated_depreciation"])
+    carrying_amt = _q(cost - accum)
+    proceeds = _q(payload.proceeds_amount)
+    gain_loss = _q(proceeds - carrying_amt)
+
+    codes_to_validate: list[str] = []
+    if proceeds > _ZERO:
+        codes_to_validate.append(payload.settlement_account_code)
+    if gain_loss > _ZERO:
+        codes_to_validate.append(payload.gain_account_code)
+    elif gain_loss < _ZERO:
+        codes_to_validate.append(payload.loss_account_code)
+    acct_map = (
+        await _validate_postable_accounts(db, tenant_id=tenant["id"], codes=codes_to_validate)
+        if codes_to_validate
+        else {}
+    )
+
+    cc_id = asset["cost_center_id"]
+    settlement_acct = acct_map.get(
+        payload.settlement_account_code,
+        LEGACY_CODE_MAP.get(payload.settlement_account_code.strip(), payload.settlement_account_code.strip()),
+    )
+
+    j_lines: list[dict[str, object]] = []
+    if proceeds > _ZERO:
+        j_lines.append(
+            {
+                "account_code": settlement_acct,
+                "cost_center_id": cc_id,
+                "debit": proceeds,
+                "credit": _ZERO,
+                "description": f"IAS 16 Disposal Proceeds - {asset['asset_code']}",
+            }
+        )
+    if accum > _ZERO:
+        j_lines.append(
+            {
+                "account_code": str(asset["accum_depr_account_code"]),
+                "cost_center_id": cc_id,
+                "debit": accum,
+                "credit": _ZERO,
+                "description": f"IAS 16 Derecognize Accum Depr - {asset['asset_code']}",
+            }
+        )
+    if gain_loss < _ZERO:
+        j_lines.append(
+            {
+                "account_code": acct_map[payload.loss_account_code],
+                "cost_center_id": cc_id,
+                "debit": _q(-gain_loss),
+                "credit": _ZERO,
+                "description": f"IAS 16 Loss on Asset Disposal - {asset['asset_code']}",
+            }
+        )
+    j_lines.append(
+        {
+            "account_code": str(asset["asset_account_code"]),
+            "cost_center_id": cc_id,
+            "debit": _ZERO,
+            "credit": cost,
+            "description": f"IAS 16 Derecognize Gross Asset Cost - {asset['asset_code']}",
+        }
+    )
+    if gain_loss > _ZERO:
+        j_lines.append(
+            {
+                "account_code": acct_map[payload.gain_account_code],
+                "cost_center_id": cc_id,
+                "debit": _ZERO,
+                "credit": gain_loss,
+                "description": f"IAS 16 Gain on Asset Disposal - {asset['asset_code']}",
+            }
+        )
+
+    entry_id = await PostingEngine.create_journal(
+        db,
+        tenant_id=tenant["id"],
+        actor=auth.actor_id,
+        entry_date=disposal_dt,
+        currency=str(asset["currency_code"]),
+        description=f"IAS 16 Fixed Asset Disposal: {asset['asset_code']} ({disposal_period})",
+        lines=j_lines,
+        status_target="posted",
+        allow_control_accounts=False,
+        source_type="ias16_asset_disposal",
+        source_id=str(asset["id"]),
+        idempotency_key=f"ias16-dispose:{asset['id']}",
+    )
+
+    clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    await db.execute(
+        text(
+            """
+            UPDATE fixed_assets
+            SET status = 'DISPOSED',
+                disposed_at = :disposed_at,
+                disposal_period = :disposal_period,
+                disposal_proceeds = :disposal_proceeds,
+                disposal_gain_loss = :disposal_gain_loss,
+                disposal_settlement_account_code = :settlement_acct,
+                disposal_journal_entry_id = :entry_id,
+                disposal_notes = :disposal_notes,
+                updated_at = NOW()
+            WHERE tenant_id = :tenant_id AND id = :asset_id
+            """
+        ),
+        {
+            "disposed_at": disposal_dt,
+            "disposal_period": disposal_period,
+            "disposal_proceeds": proceeds,
+            "disposal_gain_loss": gain_loss,
+            "settlement_acct": settlement_acct if proceeds > _ZERO else None,
+            "entry_id": entry_id,
+            "disposal_notes": clean_notes,
+            "tenant_id": tenant["id"],
+            "asset_id": asset["id"],
+        },
+    )
+
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],  # type: ignore[arg-type]
+        entity_type="fixed_asset",
+        entity_id=str(asset["id"]),
+        action="fixed_asset_disposed",
+        actor=auth.actor_id,
+        notes=(
+            f"{asset['asset_code']} disposed on {disposal_dt.isoformat()} "
+            f"(NBV={_fmt(carrying_amt)}, Proceeds={_fmt(proceeds)}, Gain/Loss={_fmt(gain_loss)})"
+        ),
+        details={
+            "asset_code": str(asset["asset_code"]),
+            "disposal_date": disposal_dt.isoformat(),
+            "disposal_period": disposal_period,
+            "carrying_amount": _fmt(carrying_amt),
+            "proceeds_amount": _fmt(proceeds),
+            "gain_loss_amount": _fmt(gain_loss),
+            "journal_entry_id": str(entry_id),
+        },
+    )
+    await db.commit()
+    asset_out = await _load_asset_out(db, tenant_id=tenant["id"], asset_id=asset["id"])
+    return FixedAssetDisposeResultOut(
+        store_slug=str(tenant["slug"]),
+        asset_id=str(asset["id"]),
+        asset_code=str(asset["asset_code"]),
+        disposal_date=disposal_dt.isoformat(),
+        disposal_period=disposal_period,
+        acquisition_cost=_fmt(cost),
+        accumulated_depreciation=_fmt(accum),
+        carrying_amount=_fmt(carrying_amt),
+        proceeds_amount=_fmt(proceeds),
+        gain_loss_amount=_fmt(gain_loss),
+        journal_entry_id=str(entry_id),
+        asset=asset_out,
+    )
+
+
+@router.post("/leases/{lease_id}/remeasure", response_model=LeaseRemeasureResultOut)
+async def remeasure_lease_contract(
+    slug: str,
+    lease_id: str,
+    payload: LeaseRemeasureIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+) -> LeaseRemeasureResultOut:
+    tenant = await _authorize_store_erp(
+        db,
+        slug=slug,
+        required_permission="treasury:post",
+        auth=auth,
+        x_tenant_slug=x_tenant_slug,
+    )
+    lease_uuid = _uuid_or_422(lease_id, "lease_id")
+    eff_dt, eff_period = _resolve_date_and_period(
+        payload.effective_date, payload.effective_period, label="effective"
+    )
+
+    lease = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM lease_contracts
+                    WHERE tenant_id = :tenant_id AND id = :lease_id
+                    FOR UPDATE
+                    """
+                ),
+                {"tenant_id": tenant["id"], "lease_id": lease_uuid},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not lease:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lease contract not found")
+    if lease["status"] != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot remeasure lease when status is {lease['status']}",
+        )
+    commencement_dt: date = lease["commencement_date"]  # type: ignore[assignment]
+    if eff_dt < commencement_dt:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="effective_date cannot be earlier than commencement_date",
+        )
+
+    await check_accounting_period(db, tenant["id"], eff_dt)
+
+    sched_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM lease_schedule_lines
+                    WHERE tenant_id = :tenant_id AND lease_id = :lease_id
+                    ORDER BY installment_no ASC
+                    FOR UPDATE
+                    """
+                ),
+                {"tenant_id": tenant["id"], "lease_id": lease["id"]},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    posted_lines = [r for r in sched_rows if r["status"] == "POSTED"]
+    scheduled_lines = [r for r in sched_rows if r["status"] == "SCHEDULED"]
+    if scheduled_lines:
+        schedule_start_date, _ = _period_bounds(str(scheduled_lines[0]["period_code"]))
+    elif posted_lines:
+        last_posted_start, _ = _period_bounds(str(posted_lines[-1]["period_code"]))
+        _, schedule_start_date = _add_months_ym(last_posted_start, 1)
+    else:
+        schedule_start_date = eff_dt
+
+    prev_liab = _q(lease["remaining_lease_liability"])
+    prev_rou_nbv = _q(lease["rou_net_book_value"])
+    start_inst = len(posted_lines) + 1
+
+    (
+        new_pv,
+        liability_delta,
+        rou_adjustment,
+        pnl_gain,
+        new_rou_nbv,
+        new_lines,
+    ) = build_ifrs16_remeasurement_schedule(
+        schedule_start_date=schedule_start_date,
+        start_installment_no=start_inst,
+        remaining_term_months=payload.new_remaining_term_months,
+        new_monthly_payment=payload.new_monthly_payment,
+        new_annual_discount_rate_pct=payload.new_annual_discount_rate_pct,
+        previous_remaining_liability=prev_liab,
+        previous_rou_nbv=prev_rou_nbv,
+    )
+
+    remeasure_seq = int(lease.get("remeasurement_count") or 0) + 1
+    cc_id = lease["cost_center_id"]
+    entry_id: uuid.UUID | None = None
+
+    if liability_delta != _ZERO:
+        j_lines: list[dict[str, object]] = []
+        if liability_delta > _ZERO:
+            j_lines.append(
+                {
+                    "account_code": str(lease["rou_asset_account_code"]),
+                    "cost_center_id": cc_id,
+                    "debit": liability_delta,
+                    "credit": _ZERO,
+                    "description": f"IFRS 16 Remeasurement ROU Increase - {lease['lease_code']}",
+                }
+            )
+            j_lines.append(
+                {
+                    "account_code": str(lease["lease_liability_account_code"]),
+                    "cost_center_id": cc_id,
+                    "debit": _ZERO,
+                    "credit": liability_delta,
+                    "description": f"IFRS 16 Remeasurement Liability Increase - {lease['lease_code']}",
+                }
+            )
+        else:
+            decrease_amt = _q(-liability_delta)
+            rou_reduction = _q(-rou_adjustment)
+            j_lines.append(
+                {
+                    "account_code": str(lease["lease_liability_account_code"]),
+                    "cost_center_id": cc_id,
+                    "debit": decrease_amt,
+                    "credit": _ZERO,
+                    "description": f"IFRS 16 Remeasurement Liability Reduction - {lease['lease_code']}",
+                }
+            )
+            if rou_reduction > _ZERO:
+                j_lines.append(
+                    {
+                        "account_code": str(lease["rou_asset_account_code"]),
+                        "cost_center_id": cc_id,
+                        "debit": _ZERO,
+                        "credit": rou_reduction,
+                        "description": f"IFRS 16 Remeasurement ROU Reduction - {lease['lease_code']}",
+                    }
+                )
+            if pnl_gain > _ZERO:
+                acct_map = await _validate_postable_accounts(
+                    db, tenant_id=tenant["id"], codes=[payload.gain_account_code]
+                )
+                j_lines.append(
+                    {
+                        "account_code": acct_map[payload.gain_account_code],
+                        "cost_center_id": cc_id,
+                        "debit": _ZERO,
+                        "credit": pnl_gain,
+                        "description": f"IFRS 16 Remeasurement Gain (ROU Floor) - {lease['lease_code']}",
+                    }
+                )
+
+        entry_id = await PostingEngine.create_journal(
+            db,
+            tenant_id=tenant["id"],
+            actor=auth.actor_id,
+            entry_date=eff_dt,
+            currency=str(lease["currency_code"]),
+            description=f"IFRS 16 Lease Remeasurement #{remeasure_seq}: {lease['lease_code']} ({eff_period})",
+            lines=j_lines,
+            status_target="posted",
+            allow_control_accounts=False,
+            source_type="ifrs16_lease_remeasurement",
+            source_id=f"{lease['id']}:{remeasure_seq}",
+            idempotency_key=f"ifrs16-remeasure:{lease['id']}:{remeasure_seq}",
+        )
+
+    await db.execute(
+        text(
+            """
+            DELETE FROM lease_schedule_lines
+            WHERE tenant_id = :tenant_id AND lease_id = :lease_id AND status = 'SCHEDULED'
+            """
+        ),
+        {"tenant_id": tenant["id"], "lease_id": lease["id"]},
+    )
+    for item in new_lines:
+        await db.execute(
+            text(
+                """
+                INSERT INTO lease_schedule_lines (
+                    tenant_id, lease_id, installment_no, period_code, due_date,
+                    opening_liability, payment_amount, interest_amount,
+                    principal_amount, closing_liability,
+                    rou_amortization_amount, rou_nbv_after, status
+                )
+                VALUES (
+                    :tenant_id, :lease_id, :installment_no, :period_code, :due_date,
+                    :opening_liability, :payment_amount, :interest_amount,
+                    :principal_amount, :closing_liability,
+                    :rou_amortization_amount, :rou_nbv_after, 'SCHEDULED'
+                )
+                """
+            ),
+            {"tenant_id": tenant["id"], "lease_id": lease["id"], **item},
+        )
+
+    new_total_term = len(posted_lines) + payload.new_remaining_term_months
+    new_init_rou = _q(_q(lease["initial_rou_asset"]) + rou_adjustment)
+    await db.execute(
+        text(
+            """
+            UPDATE lease_contracts
+            SET term_months = :term_months,
+                monthly_payment = :monthly_payment,
+                annual_discount_rate_pct = :discount_rate,
+                initial_rou_asset = :init_rou,
+                remaining_lease_liability = :rem_liab,
+                rou_net_book_value = :rou_nbv,
+                remeasurement_count = :remeasure_cnt,
+                last_remeasured_at = :remeasured_at,
+                last_remeasurement_journal_entry_id = COALESCE(:entry_id, last_remeasurement_journal_entry_id),
+                updated_at = NOW()
+            WHERE tenant_id = :tenant_id AND id = :lease_id
+            """
+        ),
+        {
+            "term_months": new_total_term,
+            "monthly_payment": _q(payload.new_monthly_payment),
+            "discount_rate": Decimal(str(payload.new_annual_discount_rate_pct)),
+            "init_rou": new_init_rou,
+            "rem_liab": new_pv,
+            "rou_nbv": new_rou_nbv,
+            "remeasure_cnt": remeasure_seq,
+            "remeasured_at": eff_dt,
+            "entry_id": entry_id,
+            "tenant_id": tenant["id"],
+            "lease_id": lease["id"],
+        },
+    )
+
+    clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],  # type: ignore[arg-type]
+        entity_type="lease_contract",
+        entity_id=str(lease["id"]),
+        action="lease_contract_remeasured",
+        actor=auth.actor_id,
+        notes=(
+            f"{lease['lease_code']} remeasured #{remeasure_seq} on {eff_dt.isoformat()} "
+            f"(Liab {_fmt(prev_liab)} -> {_fmt(new_pv)}, ROU NBV {_fmt(prev_rou_nbv)} -> {_fmt(new_rou_nbv)})"
+        ),
+        details={
+            "lease_code": str(lease["lease_code"]),
+            "remeasurement_count": remeasure_seq,
+            "effective_date": eff_dt.isoformat(),
+            "effective_period": eff_period,
+            "previous_remaining_liability": _fmt(prev_liab),
+            "new_remaining_liability": _fmt(new_pv),
+            "liability_delta": _fmt(liability_delta),
+            "rou_adjustment": _fmt(rou_adjustment),
+            "pnl_gain_amount": _fmt(pnl_gain),
+            "journal_entry_id": str(entry_id) if entry_id else None,
+            "notes": clean_notes,
+        },
+    )
+    await db.commit()
+    lease_out = await _load_lease_out(db, tenant_id=tenant["id"], lease_id=lease["id"])
+    return LeaseRemeasureResultOut(
+        store_slug=str(tenant["slug"]),
+        lease_id=str(lease["id"]),
+        lease_code=str(lease["lease_code"]),
+        effective_date=eff_dt.isoformat(),
+        effective_period=eff_period,
+        previous_remaining_liability=_fmt(prev_liab),
+        new_remaining_liability=_fmt(new_pv),
+        liability_delta=_fmt(liability_delta),
+        previous_rou_nbv=_fmt(prev_rou_nbv),
+        new_rou_nbv=_fmt(new_rou_nbv),
+        rou_adjustment=_fmt(rou_adjustment),
+        pnl_gain_amount=_fmt(pnl_gain),
+        journal_entry_id=str(entry_id) if entry_id else None,
+        lease=lease_out,
+    )
+
+
+@router.post("/leases/{lease_id}/terminate", response_model=LeaseTerminateResultOut)
+async def terminate_lease_contract(
+    slug: str,
+    lease_id: str,
+    payload: LeaseTerminateIn,
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+) -> LeaseTerminateResultOut:
+    tenant = await _authorize_store_erp(
+        db,
+        slug=slug,
+        required_permission="treasury:post",
+        auth=auth,
+        x_tenant_slug=x_tenant_slug,
+    )
+    lease_uuid = _uuid_or_422(lease_id, "lease_id")
+    term_dt, term_period = _resolve_date_and_period(
+        payload.termination_date, payload.termination_period, label="termination"
+    )
+
+    lease = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT *
+                    FROM lease_contracts
+                    WHERE tenant_id = :tenant_id AND id = :lease_id
+                    FOR UPDATE
+                    """
+                ),
+                {"tenant_id": tenant["id"], "lease_id": lease_uuid},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not lease:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lease contract not found")
+    if lease["status"] != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot terminate lease when status is {lease['status']}",
+        )
+    commencement_dt: date = lease["commencement_date"]  # type: ignore[assignment]
+    if term_dt < commencement_dt:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="termination_date cannot be earlier than commencement_date",
+        )
+
+    await check_accounting_period(db, tenant["id"], term_dt)
+
+    rem_liab = _q(lease["remaining_lease_liability"])
+    rou_gross = _q(lease["initial_rou_asset"])
+    rou_accum = _q(lease["rou_accumulated_amortization"])
+    rou_nbv = _q(lease["rou_net_book_value"])
+    penalty = _q(payload.termination_penalty)
+    gain_loss = _q(rem_liab - rou_nbv - penalty)
+
+    raw_settle = (
+        payload.settlement_account_code.strip()
+        if payload.settlement_account_code and payload.settlement_account_code.strip()
+        else str(lease["payment_account_code"])
+    )
+    codes_to_validate: list[str] = []
+    if penalty > _ZERO:
+        codes_to_validate.append(raw_settle)
+    if gain_loss > _ZERO:
+        codes_to_validate.append(payload.gain_account_code)
+    elif gain_loss < _ZERO:
+        codes_to_validate.append(payload.loss_account_code)
+    acct_map = (
+        await _validate_postable_accounts(db, tenant_id=tenant["id"], codes=codes_to_validate)
+        if codes_to_validate
+        else {}
+    )
+
+    cc_id = lease["cost_center_id"]
+    j_lines: list[dict[str, object]] = []
+    if rem_liab > _ZERO:
+        j_lines.append(
+            {
+                "account_code": str(lease["lease_liability_account_code"]),
+                "cost_center_id": cc_id,
+                "debit": rem_liab,
+                "credit": _ZERO,
+                "description": f"IFRS 16 Derecognize Lease Liability - {lease['lease_code']}",
+            }
+        )
+    if rou_accum > _ZERO:
+        j_lines.append(
+            {
+                "account_code": str(lease["rou_accum_amort_account_code"]),
+                "cost_center_id": cc_id,
+                "debit": rou_accum,
+                "credit": _ZERO,
+                "description": f"IFRS 16 Derecognize ROU Accum Amort - {lease['lease_code']}",
+            }
+        )
+    if gain_loss < _ZERO:
+        j_lines.append(
+            {
+                "account_code": acct_map[payload.loss_account_code],
+                "cost_center_id": cc_id,
+                "debit": _q(-gain_loss),
+                "credit": _ZERO,
+                "description": f"IFRS 16 Loss on Lease Termination - {lease['lease_code']}",
+            }
+        )
+    if rou_gross > _ZERO:
+        j_lines.append(
+            {
+                "account_code": str(lease["rou_asset_account_code"]),
+                "cost_center_id": cc_id,
+                "debit": _ZERO,
+                "credit": rou_gross,
+                "description": f"IFRS 16 Derecognize Gross ROU Asset - {lease['lease_code']}",
+            }
+        )
+    if penalty > _ZERO:
+        j_lines.append(
+            {
+                "account_code": acct_map[raw_settle],
+                "cost_center_id": cc_id,
+                "debit": _ZERO,
+                "credit": penalty,
+                "description": f"IFRS 16 Lease Termination Penalty - {lease['lease_code']}",
+            }
+        )
+    if gain_loss > _ZERO:
+        j_lines.append(
+            {
+                "account_code": acct_map[payload.gain_account_code],
+                "cost_center_id": cc_id,
+                "debit": _ZERO,
+                "credit": gain_loss,
+                "description": f"IFRS 16 Gain on Lease Termination - {lease['lease_code']}",
+            }
+        )
+
+    entry_id = await PostingEngine.create_journal(
+        db,
+        tenant_id=tenant["id"],
+        actor=auth.actor_id,
+        entry_date=term_dt,
+        currency=str(lease["currency_code"]),
+        description=f"IFRS 16 Early Lease Termination: {lease['lease_code']} ({term_period})",
+        lines=j_lines,
+        status_target="posted",
+        allow_control_accounts=False,
+        source_type="ifrs16_lease_termination",
+        source_id=str(lease["id"]),
+        idempotency_key=f"ifrs16-terminate:{lease['id']}",
+    )
+
+    cancelled_rows = (
+        await db.execute(
+            text(
+                """
+                UPDATE lease_schedule_lines
+                SET status = 'CANCELLED'
+                WHERE tenant_id = :tenant_id AND lease_id = :lease_id AND status = 'SCHEDULED'
+                RETURNING id
+                """
+            ),
+            {"tenant_id": tenant["id"], "lease_id": lease["id"]},
+        )
+    ).all()
+    cancelled_count = len(cancelled_rows)
+
+    clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    await db.execute(
+        text(
+            """
+            UPDATE lease_contracts
+            SET remaining_lease_liability = 0.00,
+                rou_net_book_value = 0.00,
+                status = 'TERMINATED',
+                terminated_at = :terminated_at,
+                termination_period = :term_period,
+                termination_penalty = :term_penalty,
+                termination_gain_loss = :term_gain_loss,
+                termination_journal_entry_id = :entry_id,
+                termination_notes = :term_notes,
+                updated_at = NOW()
+            WHERE tenant_id = :tenant_id AND id = :lease_id
+            """
+        ),
+        {
+            "terminated_at": term_dt,
+            "term_period": term_period,
+            "term_penalty": penalty,
+            "term_gain_loss": gain_loss,
+            "entry_id": entry_id,
+            "term_notes": clean_notes,
+            "tenant_id": tenant["id"],
+            "lease_id": lease["id"],
+        },
+    )
+
+    await write_governance_audit(
+        db,
+        tenant_id=tenant["id"],  # type: ignore[arg-type]
+        entity_type="lease_contract",
+        entity_id=str(lease["id"]),
+        action="lease_contract_terminated",
+        actor=auth.actor_id,
+        notes=(
+            f"{lease['lease_code']} terminated on {term_dt.isoformat()} "
+            f"(Liab={_fmt(rem_liab)}, ROU={_fmt(rou_nbv)}, Penalty={_fmt(penalty)}, Gain/Loss={_fmt(gain_loss)})"
+        ),
+        details={
+            "lease_code": str(lease["lease_code"]),
+            "termination_date": term_dt.isoformat(),
+            "termination_period": term_period,
+            "derecognized_liability": _fmt(rem_liab),
+            "derecognized_rou_nbv": _fmt(rou_nbv),
+            "termination_penalty": _fmt(penalty),
+            "gain_loss_amount": _fmt(gain_loss),
+            "cancelled_installments": cancelled_count,
+            "journal_entry_id": str(entry_id),
+        },
+    )
+    await db.commit()
+    lease_out = await _load_lease_out(db, tenant_id=tenant["id"], lease_id=lease["id"])
+    return LeaseTerminateResultOut(
+        store_slug=str(tenant["slug"]),
+        lease_id=str(lease["id"]),
+        lease_code=str(lease["lease_code"]),
+        termination_date=term_dt.isoformat(),
+        termination_period=term_period,
+        derecognized_liability=_fmt(rem_liab),
+        derecognized_rou_nbv=_fmt(rou_nbv),
+        termination_penalty=_fmt(penalty),
+        gain_loss_amount=_fmt(gain_loss),
+        cancelled_installments=cancelled_count,
+        journal_entry_id=str(entry_id),
+        lease=lease_out,
     )

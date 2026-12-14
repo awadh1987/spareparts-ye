@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Ban,
   Building,
   CalendarClock,
   CheckCircle2,
@@ -10,6 +11,8 @@ import {
   Play,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import { LiveApiError, requestLiveJson } from "../../api/liveState.ts";
 import { useSpmp } from "../../context/SpmpContext.tsx";
@@ -62,6 +65,13 @@ interface FixedAssetRow {
   cost_center_id: string | null;
   cost_center_code: string | null;
   status: "ACTIVE" | "FULLY_DEPRECIATED" | "DISPOSED";
+  disposed_at?: string | null;
+  disposal_period?: string | null;
+  disposal_proceeds?: string | null;
+  disposal_gain_loss?: string | null;
+  disposal_settlement_account_code?: string | null;
+  disposal_journal_entry_id?: string | null;
+  disposal_notes?: string | null;
   recent_runs: DepreciationRunRow[];
 }
 
@@ -77,7 +87,7 @@ interface LeaseScheduleLine {
   closing_liability: string;
   rou_amortization_amount: string;
   rou_nbv_after: string;
-  status: "SCHEDULED" | "POSTED";
+  status: "SCHEDULED" | "POSTED" | "CANCELLED";
   journal_entry_id: string | null;
 }
 
@@ -100,6 +110,12 @@ interface LeaseContractRow {
   rou_net_book_value: string;
   cost_center_code: string | null;
   status: "ACTIVE" | "COMPLETED" | "TERMINATED";
+  remeasurement_count?: number;
+  last_remeasured_at?: string | null;
+  terminated_at?: string | null;
+  termination_period?: string | null;
+  termination_penalty?: string | null;
+  termination_gain_loss?: string | null;
   schedule: LeaseScheduleLine[];
 }
 
@@ -155,6 +171,29 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
   const [leaseDirectCosts, setLeaseDirectCosts] = useState<string>("0");
   const [leaseCurr, setLeaseCurr] = useState<Currency>(activeStore.defaultCurrency);
   const [leaseCcId, setLeaseCcId] = useState<string>("");
+
+  // Asset disposal state
+  const [disposeTarget, setDisposeTarget] = useState<FixedAssetRow | null>(null);
+  const [disposeDate, setDisposeDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [disposeProceeds, setDisposeProceeds] = useState<string>("0");
+  const [disposeSettleAcct, setDisposeSettleAcct] = useState<string>("111111");
+  const [disposeNotes, setDisposeNotes] = useState<string>("");
+
+  // Lease remeasurement & termination state
+  const [leaseActionMode, setLeaseActionMode] = useState<{
+    leaseId: string;
+    mode: "remeasure" | "terminate";
+  } | null>(null);
+  const [remeasureDate, setRemeasureDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [remeasurePmt, setRemeasurePmt] = useState<string>("");
+  const [remeasureTerm, setRemeasureTerm] = useState<string>("");
+  const [remeasureRate, setRemeasureRate] = useState<string>("12");
+  const [remeasureNotes, setRemeasureNotes] = useState<string>("");
+
+  const [termDate, setTermDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [termPenalty, setTermPenalty] = useState<string>("0");
+  const [termSettleAcct, setTermSettleAcct] = useState<string>("214111");
+  const [termNotes, setTermNotes] = useState<string>("");
 
   useEffect(() => {
     setAssetCurr(activeStore.defaultCurrency);
@@ -382,10 +421,178 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
     }
   };
 
+  const openDisposeAsset = (asset: FixedAssetRow) => {
+    setDisposeTarget(asset);
+    setDisposeDate(new Date().toISOString().slice(0, 10));
+    setDisposeProceeds("0");
+    setDisposeSettleAcct("111111");
+    setDisposeNotes("");
+    setErrorMsg("");
+    setOkMsg("");
+  };
+
+  const handleDisposeAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canAccounting || busy || !disposeTarget) return;
+    setBusy(true);
+    setErrorMsg("");
+    setOkMsg("");
+    try {
+      const res = await requestLiveJson<{
+        asset_code: string;
+        gain_loss_amount: string;
+        disposal_period: string;
+      }>(
+        `/api/v1/stores/${encodeURIComponent(activeStore.slug)}/erp/fixed-assets/${encodeURIComponent(disposeTarget.id)}/dispose`,
+        "POST",
+        {
+          disposal_date: disposeDate,
+          proceeds_amount: disposeProceeds || "0",
+          settlement_account_code: disposeSettleAcct,
+          notes: disposeNotes.trim() || null,
+        },
+        activeStore.slug
+      );
+      setDisposeTarget(null);
+      setOkMsg(
+        tr(
+          lang,
+          `تم استبعاد الأصل ${res.asset_code} في ${res.disposal_period} (الربح/الخسارة: ${res.gain_loss_amount})`,
+          `Disposed asset ${res.asset_code} in ${res.disposal_period} (Gain/Loss: ${res.gain_loss_amount})`
+        )
+      );
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : tr(lang, "فشل استبعاد الأصل", "Failed to dispose fixed asset"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openLeaseAction = (lc: LeaseContractRow, mode: "remeasure" | "terminate") => {
+    setExpandedLeaseId(lc.id);
+    setLeaseActionMode({ leaseId: lc.id, mode });
+    setErrorMsg("");
+    setOkMsg("");
+    if (mode === "remeasure") {
+      const remainingCount = lc.schedule.filter((s) => s.status === "SCHEDULED").length || lc.term_months;
+      setRemeasureDate(new Date().toISOString().slice(0, 10));
+      setRemeasurePmt(lc.monthly_payment);
+      setRemeasureTerm(String(remainingCount));
+      setRemeasureRate(String(Number(lc.annual_discount_rate_pct)));
+      setRemeasureNotes("");
+    } else {
+      setTermDate(new Date().toISOString().slice(0, 10));
+      setTermPenalty("0");
+      setTermSettleAcct("214111");
+      setTermNotes("");
+    }
+  };
+
+  const handleRemeasureLease = async (e: React.FormEvent, lc: LeaseContractRow) => {
+    e.preventDefault();
+    if (!canAccounting || busy) return;
+    setBusy(true);
+    setErrorMsg("");
+    setOkMsg("");
+    try {
+      const res = await requestLiveJson<{
+        lease_code: string;
+        new_remaining_liability: string;
+        liability_delta: string;
+      }>(
+        `/api/v1/stores/${encodeURIComponent(activeStore.slug)}/erp/leases/${encodeURIComponent(lc.id)}/remeasure`,
+        "POST",
+        {
+          effective_date: remeasureDate,
+          new_monthly_payment: remeasurePmt,
+          new_remaining_term_months: Number(remeasureTerm),
+          new_annual_discount_rate_pct: remeasureRate || "0",
+          notes: remeasureNotes.trim() || null,
+        },
+        activeStore.slug
+      );
+      setLeaseActionMode(null);
+      setOkMsg(
+        tr(
+          lang,
+          `تمت إعادة قياس العقد ${res.lease_code}: الالتزام الجديد ${res.new_remaining_liability} (التغير ${res.liability_delta})`,
+          `Remeasured lease ${res.lease_code}: new liability ${res.new_remaining_liability} (delta ${res.liability_delta})`
+        )
+      );
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : tr(lang, "فشل إعادة قياس العقد", "Failed to remeasure lease"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTerminateLease = async (e: React.FormEvent, lc: LeaseContractRow) => {
+    e.preventDefault();
+    if (!canAccounting || busy) return;
+    setBusy(true);
+    setErrorMsg("");
+    setOkMsg("");
+    try {
+      const res = await requestLiveJson<{
+        lease_code: string;
+        gain_loss_amount: string;
+        cancelled_installments: number;
+      }>(
+        `/api/v1/stores/${encodeURIComponent(activeStore.slug)}/erp/leases/${encodeURIComponent(lc.id)}/terminate`,
+        "POST",
+        {
+          termination_date: termDate,
+          termination_penalty: termPenalty || "0",
+          settlement_account_code: termSettleAcct,
+          notes: termNotes.trim() || null,
+        },
+        activeStore.slug
+      );
+      setLeaseActionMode(null);
+      setOkMsg(
+        tr(
+          lang,
+          `تم إنهاء العقد ${res.lease_code} وإلغاء ${res.cancelled_installments} قسطاً (الربح/الخسارة: ${res.gain_loss_amount})`,
+          `Terminated lease ${res.lease_code}, cancelled ${res.cancelled_installments} installments (Gain/Loss: ${res.gain_loss_amount})`
+        )
+      );
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : tr(lang, "فشل إنهاء العقد", "Failed to terminate lease"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disposeGainLossPreview = useMemo(() => {
+    if (!disposeTarget) return null;
+    const proceeds = Number(disposeProceeds || 0);
+    const nbv = Number(disposeTarget.net_book_value);
+    if (!Number.isFinite(proceeds) || proceeds < 0) return null;
+    return Math.round((proceeds - nbv) * 100) / 100;
+  }, [disposeTarget, disposeProceeds]);
+
+  const remeasurePreview = useMemo(() => {
+    if (!leaseActionMode || leaseActionMode.mode !== "remeasure") return null;
+    const lc = leases.find((x) => x.id === leaseActionMode.leaseId);
+    const pmt = Number(remeasurePmt);
+    const n = Number(remeasureTerm);
+    const annual = Number(remeasureRate || 0);
+    if (!lc || !Number.isFinite(pmt) || pmt <= 0 || !Number.isFinite(n) || n < 1) return null;
+    const r = Math.max(0, annual) / 100 / 12;
+    const newPv = r === 0 ? pmt * n : (pmt * (1 - Math.pow(1 + r, -n))) / r;
+    const newPvRound = Math.round(newPv * 100) / 100;
+    const delta = Math.round((newPvRound - Number(lc.remaining_lease_liability)) * 100) / 100;
+    return { newPv: newPvRound, delta, currency: lc.currency_code };
+  }, [leaseActionMode, leases, remeasurePmt, remeasureTerm, remeasureRate]);
+
   const assetKpis = useMemo(() => {
-    const gross = assets.reduce((s, a) => s + Number(a.acquisition_cost), 0);
-    const accum = assets.reduce((s, a) => s + Number(a.accumulated_depreciation), 0);
-    const nbv = assets.reduce((s, a) => s + Number(a.net_book_value), 0);
+    const nonDisposed = assets.filter((a) => a.status !== "DISPOSED");
+    const gross = nonDisposed.reduce((s, a) => s + Number(a.acquisition_cost), 0);
+    const accum = nonDisposed.reduce((s, a) => s + Number(a.accumulated_depreciation), 0);
+    const nbv = nonDisposed.reduce((s, a) => s + Number(a.net_book_value), 0);
     const activeCount = assets.filter((a) => a.status === "ACTIVE").length;
     return { gross, accum, nbv, activeCount };
   }, [assets]);
@@ -728,6 +935,110 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
             </form>
           </section>
 
+          {/* Asset Disposal Modal / Inline Panel (IAS 16) */}
+          {disposeTarget && (
+            <section className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-[#1a1114] p-5 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-rose-900 dark:text-rose-200 flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-rose-600" />
+                  {tr(lang, "استبعاد أصل ثابت (IAS 16):", "Dispose Fixed Asset (IAS 16):")}{" "}
+                  <span className="font-mono">{disposeTarget.asset_code}</span> —{" "}
+                  {tr(lang, disposeTarget.name_ar, disposeTarget.name_en)}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDisposeTarget(null)}
+                  className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#214237] text-[11px] font-semibold"
+                >
+                  {tr(lang, "إلغاء", "Cancel")}
+                </button>
+              </div>
+              <form onSubmit={handleDisposeAsset} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "تاريخ الاستبعاد", "Disposal Date")}</label>
+                  <input
+                    type="date"
+                    required
+                    disabled={busy}
+                    value={disposeDate}
+                    onChange={(e) => setDisposeDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0e221c] font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">
+                    {tr(lang, "متحصلات البيع / الاستبعاد", "Disposal Proceeds")} ({disposeTarget.currency_code})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    required
+                    disabled={busy}
+                    value={disposeProceeds}
+                    onChange={(e) => setDisposeProceeds(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0e221c] font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "حساب التحصيل", "Settlement Account")}</label>
+                  <select
+                    disabled={busy}
+                    value={disposeSettleAcct}
+                    onChange={(e) => setDisposeSettleAcct(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0e221c] font-mono"
+                  >
+                    <option value="111111">111111 — {tr(lang, "الصندوق النقدي الرئيسي", "Cash on hand")}</option>
+                    <option value="111215">111215 — {tr(lang, "الحساب البنكي التجاري", "Corporate Bank Account")}</option>
+                    <option value="111311">111311 — {tr(lang, "حساب التحصيل والمقاصة", "Payment Clearing")}</option>
+                    <option value="214111">214111 — {tr(lang, "مقاصة مستحقات", "Accrued Settlement")}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr(lang, "ملاحظات", "Notes")}</label>
+                  <input
+                    type="text"
+                    disabled={busy}
+                    value={disposeNotes}
+                    onChange={(e) => setDisposeNotes(e.target.value)}
+                    placeholder={tr(lang, "سبب الاستبعاد أو البيع", "Sale / retirement reason")}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0e221c]"
+                  />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="font-mono tabular-nums text-[11px] flex flex-wrap items-center gap-3">
+                    <span>
+                      {tr(lang, "صافي القيمة الدفترية (NBV):", "Carrying NBV:")}{" "}
+                      <strong>{formatMoney(Number(disposeTarget.net_book_value), disposeTarget.currency_code)}</strong>
+                    </span>
+                    {disposeGainLossPreview !== null && (
+                      <span
+                        className={
+                          disposeGainLossPreview >= 0
+                            ? "text-emerald-700 dark:text-emerald-400 font-bold"
+                            : "text-rose-700 dark:text-rose-400 font-bold"
+                        }
+                      >
+                        {disposeGainLossPreview >= 0
+                          ? tr(lang, "ربح الاستبعاد المتوقع (421115):", "Est. Gain (421115):")
+                          : tr(lang, "خسارة الاستبعاد المتوقعة (611119):", "Est. Loss (611119):")}{" "}
+                        {formatMoney(Math.abs(disposeGainLossPreview), disposeTarget.currency_code)}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!canAccounting || busy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white font-semibold"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {tr(lang, "تأكيد الاستبعاد وترحيل القيد", "Confirm Disposal & Post GL")}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
           {/* Fixed Assets Register Table */}
           <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] overflow-hidden">
             <div className="overflow-x-auto">
@@ -741,12 +1052,13 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
                     <th className="py-2.5 px-3 text-end">{tr(lang, "مجمع الإهلاك", "Accum. Depr")}</th>
                     <th className="py-2.5 px-3 text-end">{tr(lang, "صافي القيمة (NBV)", "Net Book Value")}</th>
                     <th className="py-2.5 px-3 text-start">{tr(lang, "الحالة", "Status")}</th>
+                    <th className="py-2.5 px-3 text-end">{tr(lang, "الإجراء", "Action")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#152d25]">
                   {assets.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-500">
+                      <td colSpan={8} className="py-8 text-center text-slate-500">
                         {tr(lang, "لا توجد أصول ثابتة مسجلة بعد.", "No fixed assets registered yet.")}
                       </td>
                     </tr>
@@ -787,14 +1099,37 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
                         <td className="py-2.5 px-3">
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              a.status === "FULLY_DEPRECIATED"
-                                ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              a.status === "DISPOSED"
+                                ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                : a.status === "FULLY_DEPRECIATED"
+                                  ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                             }`}
                           >
                             <CheckCircle2 className="w-3 h-3" />
                             {a.status}
                           </span>
+                          {a.status === "DISPOSED" && a.disposed_at && (
+                            <div className="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">
+                              {a.disposed_at} · {tr(lang, "عائد", "Proc:")}{" "}
+                              {a.disposal_proceeds} · G/L {a.disposal_gain_loss}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-end">
+                          {a.status !== "DISPOSED" ? (
+                            <button
+                              type="button"
+                              disabled={!canAccounting || busy}
+                              onClick={() => openDisposeAsset(a)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40 disabled:opacity-40 text-[11px] font-semibold"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              {tr(lang, "استبعاد", "Dispose")}
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">—</span>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -1080,6 +1415,241 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
 
                     {isOpen && (
                       <div className="border-t border-slate-200 dark:border-[#1c382f] overflow-x-auto">
+                        {/* Lease Remeasurement / Termination Toolbar */}
+                        {lc.status === "ACTIVE" ? (
+                          <div className="px-5 py-3 bg-slate-50/70 dark:bg-[#0e221c]/70 border-b border-slate-200 dark:border-[#1c382f] space-y-3 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                {lc.remeasurement_count && lc.remeasurement_count > 0
+                                  ? tr(
+                                      lang,
+                                      `عدد مرات إعادة القياس: ${lc.remeasurement_count} (${lc.last_remeasured_at ?? ""})`,
+                                      `Remeasurements: ${lc.remeasurement_count} (${lc.last_remeasured_at ?? ""})`
+                                    )
+                                  : tr(lang, "تعديلات العقد وفق IFRS 16", "IFRS 16 Lease Modifications")}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={!canAccounting || busy}
+                                  onClick={() => openLeaseAction(lc, "remeasure")}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-400 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-700 dark:text-emerald-300 dark:hover:bg-emerald-950/40 disabled:opacity-40 text-[11px] font-semibold"
+                                >
+                                  <SlidersHorizontal className="w-3 h-3" />
+                                  {tr(lang, "إعادة قياس العقد", "Remeasure Lease")}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canAccounting || busy}
+                                  onClick={() => openLeaseAction(lc, "terminate")}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40 disabled:opacity-40 text-[11px] font-semibold"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  {tr(lang, "إنهاء العقد", "Terminate Lease")}
+                                </button>
+                              </div>
+                            </div>
+
+                            {leaseActionMode?.leaseId === lc.id && leaseActionMode.mode === "remeasure" && (
+                              <form
+                                onSubmit={(e) => void handleRemeasureLease(e, lc)}
+                                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-slate-200 dark:border-[#1c382f]"
+                              >
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "تاريخ السريان", "Effective Date")}</label>
+                                  <input
+                                    type="date"
+                                    required
+                                    disabled={busy}
+                                    value={remeasureDate}
+                                    onChange={(e) => setRemeasureDate(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "القسط الجديد", "New Payment")}</label>
+                                  <input
+                                    type="number"
+                                    min={0.01}
+                                    step="0.01"
+                                    required
+                                    disabled={busy}
+                                    value={remeasurePmt}
+                                    onChange={(e) => setRemeasurePmt(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "المدة المتبقية (أشهر)", "Remaining Months")}</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={600}
+                                    required
+                                    disabled={busy}
+                                    value={remeasureTerm}
+                                    onChange={(e) => setRemeasureTerm(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "معدل الخصم %", "Discount Rate %")}</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    step="0.0001"
+                                    required
+                                    disabled={busy}
+                                    value={remeasureRate}
+                                    onChange={(e) => setRemeasureRate(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "ملاحظات", "Notes")}</label>
+                                  <input
+                                    type="text"
+                                    disabled={busy}
+                                    value={remeasureNotes}
+                                    onChange={(e) => setRemeasureNotes(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300">
+                                    {remeasurePreview && (
+                                      <>
+                                        {tr(lang, "الالتزام الجديد:", "New Liability:")}{" "}
+                                        <strong>{formatMoney(remeasurePreview.newPv, remeasurePreview.currency)}</strong> ·{" "}
+                                        {tr(lang, "التغير:", "Delta:")}{" "}
+                                        <strong>
+                                          {remeasurePreview.delta >= 0 ? "+" : ""}
+                                          {formatMoney(remeasurePreview.delta, remeasurePreview.currency)}
+                                        </strong>
+                                      </>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setLeaseActionMode(null)}
+                                      className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#214237] text-[11px]"
+                                    >
+                                      {tr(lang, "إلغاء", "Cancel")}
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      disabled={!canAccounting || busy}
+                                      className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white text-[11px] font-semibold"
+                                    >
+                                      {tr(lang, "اعتماد إعادة القياس", "Confirm Remeasurement")}
+                                    </button>
+                                  </div>
+                                </div>
+                              </form>
+                            )}
+
+                            {leaseActionMode?.leaseId === lc.id && leaseActionMode.mode === "terminate" && (
+                              <form
+                                onSubmit={(e) => void handleTerminateLease(e, lc)}
+                                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-rose-200 dark:border-rose-900/50"
+                              >
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "تاريخ الإنهاء", "Termination Date")}</label>
+                                  <input
+                                    type="date"
+                                    required
+                                    disabled={busy}
+                                    value={termDate}
+                                    onChange={(e) => setTermDate(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "غرامة الإنهاء المبكر", "Termination Penalty")}</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="0.01"
+                                    required
+                                    disabled={busy}
+                                    value={termPenalty}
+                                    onChange={(e) => setTermPenalty(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "حساب تسوية الغرامة", "Penalty Account")}</label>
+                                  <select
+                                    disabled={busy}
+                                    value={termSettleAcct}
+                                    onChange={(e) => setTermSettleAcct(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16] font-mono"
+                                  >
+                                    <option value="214111">214111 — {tr(lang, "مصروفات مستحقة", "Accrued Expenses")}</option>
+                                    <option value="111111">111111 — {tr(lang, "الصندوق الرئيسي", "Cash on hand")}</option>
+                                    <option value="111215">111215 — {tr(lang, "الحساب البنكي", "Bank Account")}</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block font-semibold mb-1">{tr(lang, "ملاحظات", "Notes")}</label>
+                                  <input
+                                    type="text"
+                                    disabled={busy}
+                                    value={termNotes}
+                                    onChange={(e) => setTermNotes(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0b1b16]"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-mono tabular-nums text-[11px]">
+                                    {(() => {
+                                      const gl =
+                                        Math.round(
+                                          (Number(lc.remaining_lease_liability) -
+                                            Number(lc.rou_net_book_value) -
+                                            Number(termPenalty || 0)) *
+                                            100
+                                        ) / 100;
+                                      return (
+                                        <span className={gl >= 0 ? "text-emerald-700 dark:text-emerald-400 font-bold" : "text-rose-700 dark:text-rose-400 font-bold"}>
+                                          {gl >= 0
+                                            ? tr(lang, "ربح إنهاء العقد المتوقع (421115):", "Est. Termination Gain (421115):")
+                                            : tr(lang, "خسارة إنهاء العقد المتوقعة (611119):", "Est. Termination Loss (611119):")}{" "}
+                                          {formatMoney(Math.abs(gl), lc.currency_code)}
+                                        </span>
+                                      );
+                                    })()}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setLeaseActionMode(null)}
+                                      className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#214237] text-[11px]"
+                                    >
+                                      {tr(lang, "إلغاء", "Cancel")}
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      disabled={!canAccounting || busy}
+                                      className="px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white text-[11px] font-semibold"
+                                    >
+                                      {tr(lang, "تأكيد الإنهاء المبكر", "Confirm Early Termination")}
+                                    </button>
+                                  </div>
+                                </div>
+                              </form>
+                            )}
+                          </div>
+                        ) : lc.status === "TERMINATED" ? (
+                          <div className="px-5 py-2.5 bg-rose-50/50 dark:bg-rose-950/20 border-b border-rose-200 dark:border-rose-900/50 text-[11px] font-mono tabular-nums text-rose-800 dark:text-rose-300">
+                            {tr(lang, "عقد منتهٍ في", "Terminated on")} {lc.terminated_at ?? lc.termination_period} ·{" "}
+                            {tr(lang, "الغرامة:", "Penalty:")} {lc.termination_penalty ?? "0.00"} ·{" "}
+                            {tr(lang, "الربح/الخسارة:", "Gain/Loss:")} {lc.termination_gain_loss ?? "0.00"}
+                          </div>
+                        ) : null}
+
                         <table className="w-full text-[11px]">
                           <thead className="bg-slate-50 dark:bg-[#0e221c] border-b border-slate-200 dark:border-[#1c382f] text-slate-600 dark:text-slate-300">
                             <tr>
@@ -1115,10 +1685,15 @@ export const FixedAssetsAndLeasesView: React.FC = () => {
                                         <CheckCircle2 className="w-3 h-3" />
                                         {tr(lang, "مرحّل", "Posted")}
                                       </span>
+                                    ) : line.status === "CANCELLED" ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                        <Ban className="w-3 h-3" />
+                                        {tr(lang, "ملغى", "Cancelled")}
+                                      </span>
                                     ) : (
                                       <button
                                         type="button"
-                                        disabled={!canAccounting || busy || !prevPosted}
+                                        disabled={!canAccounting || busy || !prevPosted || lc.status !== "ACTIVE"}
                                         onClick={() => void handlePostLeasePeriod(lc.id, line.period_code)}
                                         className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-semibold"
                                       >
