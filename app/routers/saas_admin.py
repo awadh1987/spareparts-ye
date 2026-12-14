@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.accounting import ensure_default_accounts
 from app.branding import parse_hex_color, resolve_branding_asset
 from app.governance_audit import write_governance_audit
 from app.main import (
@@ -37,6 +38,7 @@ from app.plans import (
     plan_capacity,
     plan_limits_for,
 )
+from app.routers.identity_and_profiles import PLATFORM_HOST_SUFFIX, hash_password
 from app.routers.orders_and_threads import MAX_MONEY_AMOUNT
 
 router = APIRouter(prefix="/api/v1", tags=["saas-admin"])
@@ -59,10 +61,11 @@ ALLOWED_ACCENTS = {
     "warm_sand",
     "royal",
 }
-ALLOWED_TIERS = {"starter", "pro", "enterprise"}
-ALLOWED_BILLING_CYCLES = {"monthly", "quarterly", "annual", "yearly"}
+ALLOWED_TIERS = {"free", "starter", "pro", "enterprise"}
+ALLOWED_BILLING_CYCLES = {"free", "monthly", "quarterly", "annual", "yearly"}
 ALLOWED_BILLING_STATUSES = {"active", "trial", "past_due", "suspended", "cancelled"}
 ALLOWED_PAY_METHODS = {
+    "none",
     "kuraimi",
     "jawali",
     "onecash",
@@ -129,6 +132,9 @@ class TenantBrandingOut(BaseModel):
     billing_cycle: str = "monthly"
     billing_status: str = "active"
     payment_method: str = "kuraimi"
+    payment_status: str = "not_required"
+    status: str = "active"
+    subscription_status: str = "active"
     subscription_expires_at: str | None = None
     plan_limits: dict[str, int | None] = Field(default_factory=dict)
     usage: dict[str, dict[str, int | None]] = Field(default_factory=dict)
@@ -347,6 +353,9 @@ TENANT_BRANDING_SELECT_SQL = """
         COALESCE(b.billing_cycle, 'monthly') AS billing_cycle,
         COALESCE(b.billing_status, 'active') AS billing_status,
         COALESCE(b.payment_method, 'kuraimi') AS payment_method,
+        COALESCE(b.payment_status, t.payment_status, 'not_required') AS payment_status,
+        COALESCE(t.status, 'active') AS status,
+        LOWER(COALESCE(t.subscription_status, 'active')) AS subscription_status,
         CASE
             WHEN b.subscription_expires_at IS NOT NULL
             THEN to_char(b.subscription_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
@@ -499,11 +508,11 @@ async def create_tenant(
         raise HTTPException(status_code=400, detail="Invalid slug")
     if payload.accent_theme not in ALLOWED_ACCENTS:
         raise HTTPException(status_code=400, detail="Invalid accent_theme")
-    if payload.plan_tier not in ALLOWED_TIERS:
+    if payload.plan_tier not in ALLOWED_TIERS or payload.plan_tier == "free":
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
-    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES or payload.billing_cycle == "free":
         raise HTTPException(status_code=400, detail="Invalid billing_cycle")
-    if payload.payment_method not in ALLOWED_PAY_METHODS:
+    if payload.payment_method not in ALLOWED_PAY_METHODS or payload.payment_method == "none":
         raise HTTPException(status_code=400, detail="Invalid payment_method")
 
     currency = validate_currency(payload.default_currency)
@@ -1070,11 +1079,11 @@ async def record_saas_payment(
     auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
     x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
 ) -> PaymentRecordOut:
-    if payload.plan_tier not in ALLOWED_TIERS:
+    if payload.plan_tier not in ALLOWED_TIERS or payload.plan_tier == "free":
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
-    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES or payload.billing_cycle == "free":
         raise HTTPException(status_code=400, detail="Invalid billing_cycle")
-    if payload.payment_method not in ALLOWED_PAY_METHODS:
+    if payload.payment_method not in ALLOWED_PAY_METHODS or payload.payment_method == "none":
         raise HTTPException(status_code=400, detail="Invalid payment_method")
 
     currency = validate_currency(payload.currency)
@@ -1349,9 +1358,9 @@ class MerchantRegistrationRequestIn(BaseModel):
     phone: str | None = Field(default=None, max_length=64)
     whatsapp: str | None = Field(default=None, max_length=64)
     default_currency: str = Field(default="YER", max_length=16)
-    plan_tier: str = Field(default="starter")
-    billing_cycle: str = Field(default="monthly")
-    payment_method: str = Field(default="kuraimi")
+    plan_tier: str = Field(default="free")
+    billing_cycle: str = Field(default="free")
+    payment_method: str = Field(default="none")
     accent_theme: str = Field(default="trading_emerald")
     brand_color: str | None = Field(default=None, max_length=32)
     tagline_ar: str | None = Field(default=None, max_length=240)
@@ -1359,6 +1368,8 @@ class MerchantRegistrationRequestIn(BaseModel):
     marketplace_opt_in: bool = True
     notes: str | None = Field(default=None, max_length=2000)
     website: str | None = Field(default=None, max_length=240)
+    username: str | None = Field(default=None, max_length=32)
+    password: str | None = Field(default=None, max_length=128)
 
 
 class MerchantRegistrationRequestOut(BaseModel):
@@ -1423,21 +1434,10 @@ async def submit_merchant_registration(
     brand_color = _clean_brand_color(payload.brand_color)
 
     tenant_exists = (
-        (await db.execute(text("SELECT id FROM tenants WHERE slug = :slug"), {"slug": slug}))
-        .mappings()
-        .first()
-    )
-    if tenant_exists:
-        raise HTTPException(status_code=409, detail="Tenant slug already exists")
-
-    pending_exists = (
         (
             await db.execute(
                 text(
-                    """
-                    SELECT id FROM merchant_registration_requests
-                    WHERE slug = :slug AND status = 'pending'
-                    """
+                    "SELECT id FROM tenants WHERE lower(slug) = :slug UNION ALL SELECT store_id AS id FROM stores WHERE lower(slug) = :slug LIMIT 1"
                 ),
                 {"slug": slug},
             )
@@ -1445,10 +1445,164 @@ async def submit_merchant_registration(
         .mappings()
         .first()
     )
-    if pending_exists:
-        raise HTTPException(status_code=409, detail="A pending registration already exists for this slug")
+    if tenant_exists:
+        raise HTTPException(status_code=409, detail="Tenant slug already exists")
 
     req_id = uuid.uuid4()
+    tid = uuid.uuid4()
+    now = datetime.now(UTC)
+    name_clean = payload.name.strip()
+    ar_name = (payload.brand_name_ar.strip() if payload.brand_name_ar else name_clean)
+    en_name = (payload.brand_name_en.strip() if payload.brand_name_en else slug)
+    city_clean = payload.city.strip() if payload.city else None
+    phone_clean = payload.phone.strip() if payload.phone else None
+    whatsapp_clean = (payload.whatsapp.strip() if payload.whatsapp else None) or phone_clean
+    email_clean = payload.contact_email.strip().lower() if payload.contact_email else None
+    host = f"{slug}{PLATFORM_HOST_SUFFIX}"
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO tenants (
+                id, slug, name, default_currency, marketplace_opt_in, is_active,
+                status, subscription_status, selected_plan, payment_status
+            )
+            VALUES (
+                :id, :slug, :name, :currency, :opt_in, TRUE,
+                'active', 'active', 'free', 'not_required'
+            )
+            """
+        ),
+        {
+            "id": tid,
+            "slug": slug,
+            "name": name_clean,
+            "currency": currency,
+            "opt_in": payload.marketplace_opt_in,
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO tenant_branding (
+                tenant_id, brand_name_ar, brand_name_en, tagline_ar, tagline_en,
+                logo_url, favicon_url, city, phone, whatsapp, support_email, brand_color,
+                accent_theme, plan_tier, billing_cycle, billing_status,
+                payment_method, payment_status, subdomain_host
+            )
+            VALUES (
+                :tid, :ar_name, :en_name, :tagline_ar, :tagline_en,
+                NULL, NULL, :city, :phone, :whatsapp, :email, :brand_color,
+                :accent, 'free', 'free', 'active',
+                'none', 'not_required', :host
+            )
+            """
+        ),
+        {
+            "tid": tid,
+            "ar_name": ar_name,
+            "en_name": en_name,
+            "tagline_ar": payload.tagline_ar.strip() if payload.tagline_ar else None,
+            "tagline_en": payload.tagline_en.strip() if payload.tagline_en else None,
+            "city": city_clean,
+            "phone": phone_clean,
+            "whatsapp": whatsapp_clean,
+            "email": email_clean,
+            "brand_color": brand_color,
+            "accent": payload.accent_theme,
+            "host": host,
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO stores (store_id, slug, display_name, db_name, currency_code, status, provisioning_state)
+            VALUES (:id, :slug, :name, :db, :cur, 'ACTIVE', 'SHARED')
+            """
+        ),
+        {"id": tid, "slug": slug, "name": ar_name, "db": f"spmp_store_{slug}", "cur": currency},
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO warehouses (id, tenant_id, code, name, city, is_active)
+            VALUES (:wid, :tid, 'WH-MAIN', :wname, :city, TRUE)
+            """
+        ),
+        {
+            "wid": uuid.uuid4(),
+            "tid": tid,
+            "wname": f"المستودع الرئيسي — {ar_name}",
+            "city": city_clean,
+        },
+    )
+    await ensure_default_accounts(db, tid)
+
+    if payload.username and payload.password and email_clean:
+        uname = payload.username.strip().lower()
+        existing_user = await db.scalar(
+            text(
+                "SELECT 1 FROM platform_users WHERE lower(email) = :e OR lower(username) = :u LIMIT 1"
+            ),
+            {"e": email_clean, "u": uname},
+        )
+        if existing_user:
+            raise HTTPException(
+                status_code=409, detail="Username or email already exists"
+            )
+        uid = uuid.uuid4()
+        await db.execute(
+            text(
+                """
+                INSERT INTO platform_users (
+                    user_id, email, username, full_name, platform_role, is_active,
+                    phone, whatsapp, city, preferred_currency, password_hash
+                )
+                VALUES (
+                    :uid, :email, :username, :full_name, 'STORE_USER', TRUE,
+                    :phone, :whatsapp, :city, :cur, :pw
+                )
+                """
+            ),
+            {
+                "uid": uid,
+                "email": email_clean,
+                "username": uname,
+                "full_name": payload.contact_name.strip(),
+                "phone": phone_clean,
+                "whatsapp": whatsapp_clean,
+                "city": city_clean,
+                "cur": currency,
+                "pw": hash_password(payload.password),
+            },
+        )
+        await db.execute(
+            text(
+                """
+                INSERT INTO store_memberships (membership_id, user_id, store_id, role_code, is_active, permissions)
+                VALUES (:mid, :uid, :tid, 'STORE_OWNER', TRUE, '[]'::jsonb)
+                """
+            ),
+            {"mid": uuid.uuid4(), "uid": uid, "tid": tid},
+        )
+
+    await write_governance_audit(
+        db,
+        tenant_id=tid,
+        entity_type="tenant",
+        entity_id=slug,
+        action="tenant_self_registered",
+        actor="self:merchant_registration",
+        notes=None,
+        details={
+            "plan_tier": "free",
+            "billing_cycle": "free",
+            "payment_method": "none",
+            "payment_status": "not_required",
+            "marketplace_opt_in": payload.marketplace_opt_in,
+        },
+    )
+
     row = (
         (
             await db.execute(
@@ -1459,14 +1613,16 @@ async def submit_merchant_registration(
                         contact_name, contact_email, city, phone, whatsapp,
                         default_currency, plan_tier, billing_cycle, payment_method,
                         accent_theme, brand_color, tagline_ar, tagline_en,
-                        marketplace_opt_in, notes, status
+                        marketplace_opt_in, notes, status, reviewed_by, reviewed_at,
+                        provisioned_tenant_id
                     )
                     VALUES (
                         :id, :slug, :name, :ar_name, :en_name,
                         :contact_name, :contact_email, :city, :phone, :whatsapp,
-                        :currency, :tier, :bcycle, :pm,
+                        :currency, 'free', 'free', 'none',
                         :accent, :brand_color, :tagline_ar, :tagline_en,
-                        :opt_in, :notes, 'pending'
+                        :opt_in, :notes, 'approved', 'instant_auto_active', :now,
+                        :tid
                     )
                     RETURNING *
                     """
@@ -1474,24 +1630,23 @@ async def submit_merchant_registration(
                 {
                     "id": req_id,
                     "slug": slug,
-                    "name": payload.name.strip(),
-                    "ar_name": payload.brand_name_ar.strip() if payload.brand_name_ar else payload.name.strip(),
-                    "en_name": payload.brand_name_en.strip() if payload.brand_name_en else slug,
+                    "name": name_clean,
+                    "ar_name": ar_name,
+                    "en_name": en_name,
                     "contact_name": payload.contact_name.strip(),
-                    "contact_email": payload.contact_email.strip() if payload.contact_email else None,
-                    "city": payload.city.strip() if payload.city else None,
-                    "phone": payload.phone.strip() if payload.phone else None,
-                    "whatsapp": payload.whatsapp.strip() if payload.whatsapp else None,
+                    "contact_email": email_clean,
+                    "city": city_clean,
+                    "phone": phone_clean,
+                    "whatsapp": whatsapp_clean,
                     "currency": currency,
-                    "tier": payload.plan_tier,
-                    "bcycle": payload.billing_cycle,
-                    "pm": payload.payment_method,
                     "accent": payload.accent_theme,
                     "brand_color": brand_color,
                     "tagline_ar": payload.tagline_ar.strip() if payload.tagline_ar else None,
                     "tagline_en": payload.tagline_en.strip() if payload.tagline_en else None,
                     "opt_in": payload.marketplace_opt_in,
                     "notes": payload.notes.strip() if payload.notes else None,
+                    "now": now,
+                    "tid": tid,
                 },
             )
         )
@@ -1676,6 +1831,23 @@ async def review_merchant_registration(
             "city": req_row["city"],
         },
     )
+    await db.execute(
+        text(
+            """
+            INSERT INTO stores (store_id, slug, display_name, db_name, currency_code, status, provisioning_state)
+            VALUES (:id, :slug, :name, :db, :cur, 'ACTIVE', 'SHARED')
+            ON CONFLICT (store_id) DO NOTHING
+            """
+        ),
+        {
+            "id": tid,
+            "slug": slug,
+            "name": ar_name,
+            "db": f"spmp_store_{slug}",
+            "cur": req_row["default_currency"],
+        },
+    )
+    await ensure_default_accounts(db, tid)
     await write_governance_audit(
         db,
         tenant_id=tid,

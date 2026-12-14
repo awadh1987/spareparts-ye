@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  ClipboardList,
   Globe,
   MapPin,
   Menu,
@@ -15,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { CartDrawer, OrderStatusLookupModal } from "../components/CartDrawerAndOrderCheck.tsx";
+import { QuickPartRfqDrawer } from "../components/QuickPartRfqDrawer.tsx";
 import { StoreLogo } from "../components/BrandImages.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { CatalogItems, CatalogToolbar, useCatalogUi } from "../components/catalog/CatalogViewKit.tsx";
@@ -63,6 +65,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
     setCartDrawerOpen,
     addToCart,
     getPartStockTotals,
+    submitRfq,
   } = useSpmp();
 
   const isStorefront = activeShell === "storefront";
@@ -95,6 +98,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
   const [inspectedPart, setInspectedPart] = useState<PartRecord | null>(null);
   const catalogUi = useCatalogUi();
   const [orderCheckOpen, setOrderCheckOpen] = useState<boolean>(false);
+  const [quickRfqOpen, setQuickRfqOpen] = useState<boolean>(false);
   const [showMapsLocator, setShowMapsLocator] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
@@ -260,6 +264,14 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 </a>
                 <button
                   type="button"
+                  onClick={() => setQuickRfqOpen(true)}
+                  className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>{tr(lang, "طلب قطعة (RFQ)", "Quick RFQ")}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setOrderCheckOpen(true)}
                   className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
                 >
@@ -274,10 +286,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigateTo("hub", activeStore.slug)}
+                  onClick={() => navigateTo("marketplace")}
                   className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
                 >
-                  {tr(lang, "بوابة المنشأة", "Store Hub")}
+                  {tr(lang, "السوق الموحد", "Marketplace")}
                 </button>
               </>
             ) : (
@@ -294,6 +306,14 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 >
                   {tr(lang, "جميع المتاجر", "All Stores")}
                 </a>
+                <button
+                  type="button"
+                  onClick={() => setQuickRfqOpen(true)}
+                  className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>{tr(lang, "طلب تسعير قطعة", "Quick RFQ")}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setOrderCheckOpen(true)}
@@ -398,6 +418,17 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
+                  setQuickRfqOpen(true);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-lg border border-emerald-600/45 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 inline-flex items-center justify-center gap-1.5"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>{tr(lang, "طلب قطعة (RFQ)", "Quick RFQ")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
                   setOrderCheckOpen(true);
                 }}
                 className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] inline-flex items-center justify-center"
@@ -420,11 +451,11 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
-                      navigateTo("hub", activeStore.slug);
+                      navigateTo("marketplace");
                     }}
                     className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] inline-flex items-center justify-center"
                   >
-                    {tr(lang, "بوابة المنشأة", "Store Hub")}
+                    {tr(lang, "السوق الموحد", "Marketplace")}
                   </button>
                 </>
               ) : (
@@ -752,18 +783,21 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
               <button
                 type="button"
                 onClick={resetFilters}
-                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-semibold transition-colors"
               >
                 {tr(lang, "عرض جميع القطع", "Reset Search Filters")}
               </button>
               <button
                 type="button"
-                onClick={() => navigateTo("portal", activeStore.slug)}
-                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#214237] hover:border-emerald-600 text-xs font-semibold"
+                onClick={() => setQuickRfqOpen(true)}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-xs"
               >
-                {makeFilter !== "all"
-                  ? tr(lang, `طلب عرض سعر لقطع ${makeFilter} (RFQ)`, `Request ${makeFilter} Quote (RFQ)`)
-                  : tr(lang, "طلب عرض سعر (RFQ)", "Request a Quote (RFQ)")}
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>
+                  {makeFilter !== "all"
+                    ? tr(lang, `طلب تسعير لقطع ${makeFilter} (RFQ)`, `Request ${makeFilter} Quote (RFQ)`)
+                    : tr(lang, "طلب تسعير سريع (Quick RFQ)", "Quick Part Request (RFQ)")}
+                </span>
               </button>
             </div>
           </div>
@@ -833,7 +867,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 return (
                   <div
                     key={st.id}
-                    className="p-6 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50 dark:bg-[#0c1e18] flex flex-col justify-between space-y-5"
+                    className="p-6 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50 dark:bg-[#0c1e18] hover:-translate-y-0.5 hover:border-emerald-500/60 hover:shadow-md transition-all duration-200 flex flex-col justify-between space-y-5"
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono">
@@ -1019,6 +1053,19 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
         open={orderCheckOpen}
         onClose={() => setOrderCheckOpen(false)}
         storeSlugFilter={isStorefront ? activeStore.slug : undefined}
+      />
+      <QuickPartRfqDrawer
+        open={quickRfqOpen}
+        onClose={() => setQuickRfqOpen(false)}
+        lang={lang}
+        stores={visibleStores}
+        defaultStoreSlug={isStorefront ? activeStore.slug : visibleStores[0]?.slug || activeStore.slug}
+        lockStore={isStorefront}
+        initialPartQuery={searchQuery}
+        initialMake={makeFilter}
+        initialYear={yearFilter}
+        initialKva={kvaFilter}
+        onSubmitRfq={submitRfq}
       />
     </div>
   );

@@ -52,6 +52,11 @@ import { InboundProcurementView } from "../components/workspace/InboundProcureme
 import { OutboundDispatchPodView } from "../components/workspace/OutboundDispatchPodView.tsx";
 import { RbacAndBackupView } from "../components/workspace/RbacAndBackupView.tsx";
 import { StoreTeamChatHub } from "../components/workspace/StoreTeamChatHub.tsx";
+import {
+  StoreLaunchGuideCard,
+  WorkflowProcessStepper,
+  type WorkflowStageItem,
+} from "../components/workspace/StoreLaunchAndWorkflowGuide.tsx";
 import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import { TreasuryAndStatementsView } from "../components/workspace/TreasuryAndStatementsView.tsx";
 import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
@@ -163,12 +168,14 @@ export const StoreWorkspaceShell: React.FC = () => {
     highContrast,
     setHighContrast,
     activeStore,
+    activeStoreSlug,
     setActiveStoreSlug,
     navigateTo,
     workspaceLocked,
     setWorkspaceLocked,
     activeStaffRole,
     setActiveStaffRole,
+    resolveLoginDestination,
     canCurrentRole,
     getPartStockTotals,
     addPart,
@@ -190,11 +197,20 @@ export const StoreWorkspaceShell: React.FC = () => {
     replaceStoreNotifications,
   } = useSpmp();
   const authToken = useAuthToken();
-  const workspaceSession = useStoreWorkspaceSession(activeStore?.id || activeStore?.slug, authToken);
+  const workspaceSession = useStoreWorkspaceSession(
+    activeStore?.slug || activeStoreSlug || activeStore?.id,
+    authToken
+  );
 
   const [section, setSection] = useState<WorkspaceSectionId>("overview");
   const [coaDrilldownTarget, setCoaDrilldownTarget] = useState<{ code: string; token: number } | null>(null);
-  const [sidebarPinned, setSidebarPinned] = useState<boolean>(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("spmp_ws_sidebar_pinned") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [activeWarehouseFilter, setActiveWarehouseFilter] = useState<string>("all");
@@ -207,6 +223,33 @@ export const StoreWorkspaceShell: React.FC = () => {
     title: string;
     message?: string;
   }>({ open: false, status: "idle", title: "" });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("spmp_ws_sidebar_pinned", sidebarPinned ? "1" : "0");
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [sidebarPinned]);
+
+  useEffect(() => {
+    const onApiError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ status?: number; message?: string }>).detail;
+      const errMsg = detail?.message || tr(lang, "تعذر تنفيذ العملية على الخادم", "Server operation failed");
+      setSwProcModal((prev) =>
+        prev.open && prev.status === "loading"
+          ? {
+              open: true,
+              status: "error",
+              title: tr(lang, "فشلت العملية", "Action Failed"),
+              message: errMsg,
+            }
+          : prev
+      );
+    };
+    window.addEventListener("spmp-api-error", onApiError);
+    return () => window.removeEventListener("spmp-api-error", onApiError);
+  }, [lang]);
   const [notifDrawerOpen, setNotifDrawerOpen] = useState<boolean>(false);
   const [panelOpen, setPanelOpen] = useState<boolean>(false);
   const [panelTab, setPanelTab] = useState<"session" | "user_profile" | "users_cp" | "store_profile">("user_profile");
@@ -214,6 +257,7 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [cpSection, setCpSection] = useState<"branding" | "team" | "profile">("branding");
   const workspaceBranding = useStoreBranding(activeStore?.slug);
   const [meData, setMeData] = useState<Record<string, unknown> | null>(null);
+  const [teamMemberCount, setTeamMemberCount] = useState<number>(1);
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
 
@@ -279,6 +323,26 @@ export const StoreWorkspaceShell: React.FC = () => {
   useEffect(() => {
     if (notifDrawerOpen) void refreshStoreNotifications();
   }, [notifDrawerOpen, refreshStoreNotifications]);
+
+  useEffect(() => {
+    const slug = activeStore?.slug;
+    if (!slug || !authToken || section !== "overview") return;
+    let active = true;
+    const headers = authHeaders();
+    if (!headers.Authorization) return;
+    fetch(`/api/v1/stores/${encodeURIComponent(slug)}/members`, { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((rows) => {
+        if (!active) return;
+        if (Array.isArray(rows)) {
+          setTeamMemberCount(Math.max(1, rows.length));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [activeStore?.slug, authToken, section]);
 
   const openProfilesPanel = () => {
     setPanelOpen(true);
@@ -381,13 +445,14 @@ export const StoreWorkspaceShell: React.FC = () => {
 
   const handleCardSignedIn = async (data: LoginSuccessPayload) => {
     setMeData((data.user as Record<string, unknown>) || null);
-    const memberships = Array.isArray(data.memberships) ? data.memberships : [];
-    const memberSlugs = memberships.map((m) => String(m.slug || "")).filter(Boolean);
-    if (memberSlugs.length && !memberSlugs.includes(activeStore.slug)) {
-      const target = memberSlugs.find((slug) => state.stores.some((s) => s.slug === slug));
-      if (target) setActiveStoreSlug(target);
+    const dest = resolveLoginDestination(data, activeStore.slug || activeStoreSlug);
+    if (dest.targetShell === null) {
+      return tr(
+        lang,
+        "هذا الحساب غير مرتبط بهذا المتجر أو بأي متجر نشط.",
+        "This account is not linked to an active store membership."
+      );
     }
-    setWorkspaceLocked(false);
     await loadWorkspaceAccount();
     // Workspace context reloads automatically because the auth token changed.
   };
@@ -698,6 +763,106 @@ export const StoreWorkspaceShell: React.FC = () => {
     [state.workshopClients, activeStore.slug]
   );
 
+  const storeGrnsCount = useMemo(
+    () => (state.grns || []).filter((g) => g.storeSlug === activeStore.slug).length,
+    [state.grns, activeStore.slug]
+  );
+
+  const o2cStepper = useMemo(() => {
+    const openRfqs = storeRfqs.filter((r) => r.status === "open").length;
+    const quotedRfqs = storeRfqs.filter((r) => r.status === "quoted").length;
+    const submittedOrders = storeOrders.filter((o) => o.status === "submitted").length;
+    const confirmedOrders = storeOrders.filter((o) => o.status === "confirmed").length;
+    const stagedOrTransit =
+      storeOrders.filter((o) => o.status === "staged").length +
+      storeTrips.filter((t) => t.status === "trip_planned" || t.status === "in_transit").length;
+    const pendingProofs = storeBuyerProofs.filter((p) => p.status === "pending").length;
+    const fulfilledOrders = storeOrders.filter((o) => o.status === "fulfilled").length;
+
+    let currentIdx = 0;
+    let nextStepAr = "استعرض طلبات التسعير (RFQ) أو أنشئ فاتورة مبيعات مباشرة للعملاء.";
+    let nextStepEn = "Review incoming RFQs or confirm customer orders to start fulfillment.";
+    let nextActionLabelAr = "مراجعة الطلبات";
+    let nextActionLabelEn = "Review Orders";
+    let nextSection: WorkspaceSectionId = "sales_rfqs";
+
+    if (openRfqs > 0) {
+      currentIdx = 0;
+      nextStepAr = `يوجد ${openRfqs} طلب تسعير (RFQ) مفتوح بانتظار إرسال عرض السعر.`;
+      nextStepEn = `${openRfqs} open RFQ(s) awaiting a formal price quote.`;
+      nextActionLabelAr = "تسعير عروض RFQ";
+      nextActionLabelEn = "Quote RFQs";
+      nextSection = "sales_rfqs";
+    } else if (quotedRfqs > 0 || submittedOrders > 0) {
+      currentIdx = quotedRfqs > 0 && submittedOrders === 0 ? 1 : 2;
+      nextStepAr =
+        submittedOrders > 0
+          ? `يوجد ${submittedOrders} طلب مبيعات مرسل بانتظار التأكيد وحجز المخزون.`
+          : `تم إرسال ${quotedRfqs} عرض سعر بانتظار اعتماد العميل وتحويله لطلب.`;
+      nextStepEn =
+        submittedOrders > 0
+          ? `${submittedOrders} submitted order(s) ready to confirm & reserve stock.`
+          : `${quotedRfqs} quote(s) sent — awaiting buyer confirmation into an order.`;
+      nextActionLabelAr = "تأكيد الطلبات";
+      nextActionLabelEn = "Confirm Orders";
+      nextSection = "sales_rfqs";
+    } else if (confirmedOrders > 0) {
+      currentIdx = 3;
+      nextStepAr = `يوجد ${confirmedOrders} طلب مؤكد جاهز للتحضير والتغليف (Pick/Pack).`;
+      nextStepEn = `${confirmedOrders} confirmed order(s) ready for warehouse Pick & Pack.`;
+      nextActionLabelAr = "فتح التحضير (Pick/Pack)";
+      nextActionLabelEn = "Open Pick/Pack";
+      nextSection = "dispatch_pod";
+    } else if (stagedOrTransit > 0) {
+      currentIdx = 4;
+      nextStepAr = `يوجد ${stagedOrTransit} شحنة مجهّزة أو قيد التوصيل بانتظار تأكيد التسليم (POD).`;
+      nextStepEn = `${stagedOrTransit} staged/in-transit shipment(s) awaiting Dispatch & POD confirmation.`;
+      nextActionLabelAr = "إدارة التوصيل POD";
+      nextActionLabelEn = "Manage Dispatch POD";
+      nextSection = "dispatch_pod";
+    } else if (pendingProofs > 0 || fulfilledOrders > 0) {
+      currentIdx = 5;
+      nextStepAr =
+        pendingProofs > 0
+          ? `يوجد ${pendingProofs} إثبات سداد عملاء بانتظار المطابقة والترحيل في الخزينة.`
+          : `تم تسليم ${fulfilledOrders} طلب — راجع الفواتير والتحصيل في الخزينة.`;
+      nextStepEn =
+        pendingProofs > 0
+          ? `${pendingProofs} buyer payment proof(s) awaiting settlement review in Treasury.`
+          : `${fulfilledOrders} order(s) fulfilled — review invoices & settlements in Treasury.`;
+      nextActionLabelAr = "مراجعة التحصيل";
+      nextActionLabelEn = "Review Settlements";
+      nextSection = "treasury_accounting";
+    }
+
+    const counts = [
+      openRfqs,
+      quotedRfqs,
+      submittedOrders + confirmedOrders,
+      confirmedOrders,
+      stagedOrTransit,
+      pendingProofs || fulfilledOrders,
+    ];
+    const meta = [
+      ["rfq", "طلب RFQ", "RFQ"],
+      ["quote", "عرض سعر", "Quote"],
+      ["order", "الطلب", "Order"],
+      ["pick_pack", "التحضير", "Pick/Pack"],
+      ["dispatch_pod", "التوصيل POD", "Dispatch/POD"],
+      ["settlement", "الفوترة والتحصيل", "Invoice/Settlement"],
+    ] as const;
+
+    const stages: WorkflowStageItem[] = meta.map(([id, labelAr, labelEn], idx) => ({
+      id,
+      labelAr,
+      labelEn,
+      count: counts[idx],
+      state: idx < currentIdx ? "completed" : idx === currentIdx ? "active" : "upcoming",
+    }));
+
+    return { stages, nextStepAr, nextStepEn, nextActionLabelAr, nextActionLabelEn, nextSection };
+  }, [storeRfqs, storeOrders, storeTrips, storeBuyerProofs]);
+
   const storeCoa6Nodes = useMemo(
     () => (state.coa6Nodes || []).filter((n) => n.storeSlug === activeStore.slug),
     [state.coa6Nodes, activeStore.slug]
@@ -808,23 +973,13 @@ export const StoreWorkspaceShell: React.FC = () => {
         }
       >
         <div className="space-y-3 text-xs border-t border-slate-200 dark:border-[#1c382f] pt-4">
-          <div>
-            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5" htmlFor="workspaceTargetStore">
-              {tr(lang, "المتجر", "Target Store")}
-            </label>
-            <select
-              id="workspaceTargetStore"
-              value={activeStore.slug}
-              onChange={(e) => setActiveStoreSlug(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] font-medium"
-            >
-              {state.stores.map((s) => (
-                <option key={s.id} value={s.slug}>
-                  {tr(lang, s.nameAr, s.nameEn)} ({s.defaultCurrency})
-                </option>
-              ))}
-            </select>
-          </div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+            {tr(
+              lang,
+              "بعد تسجيل الدخول سيتم التحقق من صلاحيتك في هذا المتجر وفتح لوحة التحكم مباشرة.",
+              "After signing in, your store membership is verified and the workspace opens automatically."
+            )}
+          </p>
           {import.meta.env.DEV && isDemoDataEnabled() && (
             <details className="rounded-lg border border-slate-200 dark:border-[#1c382f] px-3 py-2">
               <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
@@ -850,13 +1005,6 @@ export const StoreWorkspaceShell: React.FC = () => {
               </div>
             </details>
           )}
-          <button
-            type="button"
-            onClick={() => navigateTo("store_login", activeStore.slug)}
-            className="w-full py-2 px-3 rounded-lg border border-emerald-600/60 text-emerald-700 dark:text-emerald-400 font-semibold hover:bg-emerald-50 dark:hover:bg-[#0e221c] transition-colors"
-          >
-            {tr(lang, "فتح بوابة الدخول المؤسسية المستقلة (Ed25519)", "Open Dedicated Store ERP Login")}
-          </button>
         </div>
       </AuthSignInCard>
     );
@@ -1448,9 +1596,18 @@ export const StoreWorkspaceShell: React.FC = () => {
             <button
               type="button"
               onClick={handleHeaderMenuToggle}
-              title={tr(lang, "فتح القائمة / تثبيت القائمة الجانبية", "Open Menu / Pin Sidebar")}
-              aria-label={tr(lang, "فتح القائمة الجانبية", "Toggle Navigation Menu")}
-              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
+              aria-expanded={sidebarPinned}
+              title={
+                sidebarPinned
+                  ? tr(lang, "طي القائمة الجانبية", "Collapse Sidebar")
+                  : tr(lang, "فتح / تثبيت القائمة الجانبية", "Expand & Pin Sidebar")
+              }
+              aria-label={tr(lang, "فتح أو طي القائمة الجانبية", "Toggle Navigation Menu")}
+              className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border transition-all duration-150 shrink-0 ${
+                sidebarPinned
+                  ? "border-emerald-600/70 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 shadow-xs"
+                  : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 hover:bg-emerald-50/50 dark:hover:bg-[#132d25] text-slate-700 dark:text-slate-200"
+              }`}
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -1730,6 +1887,48 @@ export const StoreWorkspaceShell: React.FC = () => {
             {/* 1. OVERVIEW & NOTIFICATIONS */}
             {section === "overview" && (
               <div className="space-y-6">
+                <StoreLaunchGuideCard
+                  lang={lang}
+                  storeSlug={activeStore.slug}
+                  storeNameAr={activeStore.nameAr}
+                  storeNameEn={activeStore.nameEn}
+                  cityAr={activeStore.cityAr}
+                  phone={activeStore.phone}
+                  whatsapp={activeStore.whatsapp}
+                  branding={workspaceBranding}
+                  partsCount={storeParts.length}
+                  warehousesCount={storeWarehouses.length}
+                  totalOnHand={stockAggregate.onHand}
+                  purchaseOrdersCount={storePurchaseOrders.length}
+                  grnsCount={storeGrnsCount}
+                  teamMemberCount={teamMemberCount}
+                  workshopClientsCount={storeWorkshopClients.length}
+                  ordersCount={storeOrders.length}
+                  onOpenBranding={() => {
+                    setCpSection("branding");
+                    setSection("rbac_settings");
+                  }}
+                  onOpenCatalog={() => {
+                    setSection("catalog");
+                    setAddModalOpen(true);
+                  }}
+                  onOpenBulkCsv={() => {
+                    setWarehouseInitialTab("bulk_import");
+                    setSection("warehouses");
+                  }}
+                  onOpenWarehouses={() => {
+                    setWarehouseInitialTab("inventory_grid");
+                    setSection("warehouses");
+                  }}
+                  onOpenProcurement={() => setSection("procurement")}
+                  onOpenTeam={() => {
+                    setCpSection("team");
+                    setSection("rbac_settings");
+                  }}
+                  onOpenPortalDesk={() => setSection("customers_portal")}
+                  onToast={showToast}
+                />
+
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="p-5 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16]">
                     <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1739,11 +1938,13 @@ export const StoreWorkspaceShell: React.FC = () => {
                       {storeParts.length}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      {tr(
-                        lang,
-                        `الحد الأقصى للباقة: ${currentPlan.maxParts}`,
-                        `Plan limit: ${currentPlan.maxParts}`
-                      )}
+                      {activeStore.planTier === "free"
+                        ? tr(lang, "الباقة المجانية المفتوحة (غير محدود)", "Free Plan (Unlimited SKUs)")
+                        : tr(
+                            lang,
+                            `الحد الأقصى للباقة: ${currentPlan.maxParts}`,
+                            `Plan limit: ${currentPlan.maxParts}`
+                          )}
                     </p>
                   </div>
 
@@ -1852,50 +2053,73 @@ export const StoreWorkspaceShell: React.FC = () => {
                   {/* Quick ERP Workflow Jumps */}
                   <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-5 space-y-4">
                     <h2 className="text-sm font-bold text-slate-900 dark:text-emerald-50">
-                      {tr(lang, "دورات التشغيل المحاسبية والمخزنية", "End-to-End ERP Workflows")}
+                      {tr(lang, "مسارات التشغيل والخطوة التالية", "Operational Pipelines & Next Steps")}
                     </h2>
                     <div className="space-y-2.5 text-xs">
                       <button
                         type="button"
-                        onClick={() => setSection("procurement")}
-                        className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-[#214237] hover:border-emerald-600 flex items-center justify-between font-semibold transition-colors"
+                        onClick={() => setSection(o2cStepper.nextSection)}
+                        className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-[#214237] hover:border-emerald-600 text-start space-y-1 transition-colors"
                       >
-                        <span>
-                          {tr(
-                            lang,
-                            "التوريد والمشتريات (Vendors -> PO -> GRN -> Bills)",
-                            "Inbound Procurement (PO -> QC GRN -> Vendor Bills)"
-                          )}
-                        </span>
-                        <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div className="flex items-center justify-between gap-2 font-semibold text-slate-900 dark:text-white">
+                          <span>
+                            {tr(
+                              lang,
+                              "المبيعات والتسليم: RFQ -> Quote -> Order -> Pick/Pack -> POD -> Settlement",
+                              "Order-to-Cash: RFQ -> Quote -> Order -> Pick/Pack -> Dispatch/POD -> Settlement"
+                            )}
+                          </span>
+                          <Truck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                          {tr(lang, o2cStepper.nextStepAr, o2cStepper.nextStepEn)}
+                        </p>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSection("dispatch_pod")}
-                        className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-[#214237] hover:border-emerald-600 flex items-center justify-between font-semibold transition-colors"
+                        onClick={() => setSection("procurement")}
+                        className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-[#214237] hover:border-emerald-600 text-start space-y-1 transition-colors"
                       >
-                        <span>
+                        <div className="flex items-center justify-between gap-2 font-semibold text-slate-900 dark:text-white">
+                          <span>
+                            {tr(
+                              lang,
+                              "المشتريات والتوريد: PO -> GRN (WAC) -> 3-Way Bill -> Payment",
+                              "Procure-to-Pay: PO -> GRN (WAC) -> 3-Way Bill -> Payment"
+                            )}
+                          </span>
+                          <ClipboardList className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           {tr(
                             lang,
-                            "التحضير وتجزئة الوحدات ورحلات التوصيل (POD)",
-                            "Outbound Pick/Pack, Unit Split & Dispatch POD"
+                            `${storePurchaseOrders.filter((p) => p.status !== "grn_posted").length} أمر شراء مفتوح · ${storeVendorBills.filter((b) => b.status !== "paid").length} فاتورة مورد بانتظار السداد`,
+                            `${storePurchaseOrders.filter((p) => p.status !== "grn_posted").length} open PO(s) · ${storeVendorBills.filter((b) => b.status !== "paid").length} unpaid vendor bill(s)`
                           )}
-                        </span>
-                        <Truck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        </p>
                       </button>
                       <button
                         type="button"
                         onClick={() => setSection("treasury_accounting")}
-                        className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-[#214237] hover:border-emerald-600 flex items-center justify-between font-semibold transition-colors"
+                        className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-[#214237] hover:border-emerald-600 text-start space-y-1 transition-colors"
                       >
-                        <span>
+                        <div className="flex items-center justify-between gap-2 font-semibold text-slate-900 dark:text-white">
+                          <span>
+                            {tr(
+                              lang,
+                              "الخزينة والإقفال: Treasury Recon -> VAT/WHT -> Statements -> Period Close",
+                              "Record-to-Report: Treasury Recon -> VAT/WHT -> Statements -> Period Close"
+                            )}
+                          </span>
+                          <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           {tr(
                             lang,
-                            "الخزائن الـ6 وميزان المراجعة وقائمة الدخل والميزانية",
-                            "6 Treasury Wallets, Trial Balance, P&L & Balance Sheet"
+                            `${storeBuyerProofs.filter((p) => p.status === "pending").length} إثبات سداد للمطابقة · القوائم المالية والفترات المحاسبية`,
+                            `${storeBuyerProofs.filter((p) => p.status === "pending").length} proof(s) to reconcile · Live GL statements & period close`
                           )}
-                        </span>
-                        <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        </p>
                       </button>
                       <button
                         type="button"
@@ -2267,6 +2491,26 @@ export const StoreWorkspaceShell: React.FC = () => {
                 <RbacReadOnlyBanner
                   permission="manage_sales_rfqs"
                   secondaryPermission="manage_warehouse_stock"
+                />
+
+                <WorkflowProcessStepper
+                  lang={lang}
+                  variant="o2c"
+                  stages={o2cStepper.stages}
+                  nextStepAr={o2cStepper.nextStepAr}
+                  nextStepEn={o2cStepper.nextStepEn}
+                  nextActionLabelAr={o2cStepper.nextActionLabelAr}
+                  nextActionLabelEn={o2cStepper.nextActionLabelEn}
+                  onNextAction={() => setSection(o2cStepper.nextSection)}
+                  onSelectStage={(stageId) => {
+                    if (stageId === "pick_pack" || stageId === "dispatch_pod") {
+                      setSection("dispatch_pod");
+                    } else if (stageId === "settlement") {
+                      setSection("treasury_accounting");
+                    } else {
+                      setSection("sales_rfqs");
+                    }
+                  }}
                 />
 
                 <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">
@@ -4293,6 +4537,11 @@ export const StoreWorkspaceShell: React.FC = () => {
         status={swProcModal.status}
         title={swProcModal.title}
         message={swProcModal.message}
+        actionHint={tr(
+          lang,
+          "راجع البيانات المدخلة أو الصلاحيات ثم أعد المحاولة.",
+          "Check your submitted fields or permissions and try again."
+        )}
         onClose={() => setSwProcModal((m) => ({ ...m, open: false }))}
       />
     </div>

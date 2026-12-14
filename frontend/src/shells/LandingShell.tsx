@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Eye,
   EyeOff,
   ArrowLeft,
@@ -12,6 +13,8 @@ import {
   ExternalLink,
   Globe,
   KeyRound,
+  LayoutDashboard,
+  Loader2,
   Lock,
   Menu,
   MessageCircle,
@@ -22,10 +25,10 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Store,
   Sun,
   UserCheck,
-  Wallet,
   X,
 } from "lucide-react";
 import { StoreLogo } from "../components/BrandImages.tsx";
@@ -34,7 +37,6 @@ import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperati
 import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
 import { useSpmp, type InstantProvisionResult } from "../context/SpmpContext.tsx";
 import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
-import type { Currency, PaymentMethod, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
 import {
   ANDROID_APK,
@@ -74,10 +76,6 @@ export const LandingShell: React.FC = () => {
   const cfg = state.platformConfig;
   const provFormRef = useRef<HTMLDivElement | null>(null);
 
-  const [planCurrency, setPlanCurrency] = useState<Currency>("USD");
-  const [billingCycleUi, setBillingCycleUi] = useState<"monthly" | "yearly">("yearly");
-  const [selectedPlanTier, setSelectedPlanTier] = useState<PlanTierId>("pro");
-
   // Public QR / Voucher & Invoice Verification state
   const [verifyInput, setVerifyInput] = useState("");
   const [verifiedDoc, setVerifiedDoc] = useState<QrVerifiedDocumentResult | null>(null);
@@ -103,27 +101,65 @@ export const LandingShell: React.FC = () => {
     }
   };
 
-  const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedCreds, setCopiedCreds] = useState(false);
 
-  // Instant Provisioning Form state
+  // 3-Step Store Launch Wizard state
+  type AvailabilityStatus = {
+    state: "idle" | "checking" | "available" | "unavailable";
+    reason?: string | null;
+  };
+
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [provBrandAr, setProvBrandAr] = useState("");
+  const [provBrandEn, setProvBrandEn] = useState("");
   const [provSlug, setProvSlug] = useState("");
-  const [provOwnerName, setProvOwnerName] = useState("");
+  const [provSlugTouched, setProvSlugTouched] = useState(false);
+  const [provCity, setProvCity] = useState("صنعاء");
   const [provPhone, setProvPhone] = useState("");
+  const [provWhatsapp, setProvWhatsapp] = useState("");
+  const [provWhatsappTouched, setProvWhatsappTouched] = useState(false);
+  const [provMarketplaceOptIn, setProvMarketplaceOptIn] = useState(true);
+
+  const [provOwnerName, setProvOwnerName] = useState("");
   const [provEmail, setProvEmail] = useState("");
   const [provUsername, setProvUsername] = useState("");
+  const [provUsernameTouched, setProvUsernameTouched] = useState(false);
   const [provConfirmPassword, setProvConfirmPassword] = useState("");
   const [provShowPassword, setProvShowPassword] = useState(false);
   const [provCustomPassword, setProvCustomPassword] = useState("");
-  const [provPaymentChannel, setProvPaymentChannel] = useState<"bank_transfer" | "ewallet">(
-    "bank_transfer"
-  );
-  const [provWalletMethod, setProvWalletMethod] = useState<PaymentMethod>("kuraimi");
-  const [provTransferRef, setProvTransferRef] = useState("");
   const [provSubmitting, setProvSubmitting] = useState(false);
   const [provError, setProvError] = useState("");
   const [activatedStore, setActivatedStore] = useState<InstantProvisionResult | null>(null);
+  const [slugAvail, setSlugAvail] = useState<AvailabilityStatus>({ state: "idle" });
+  const [usernameAvail, setUsernameAvail] = useState<AvailabilityStatus>({ state: "idle" });
+
+  const suggestSlugFromBrands = (enVal: string, arVal: string): string => {
+    const arabicMap: Record<string, string> = {
+      ا: "a", أ: "a", إ: "a", آ: "a", ب: "b", ت: "t", ث: "th", ج: "j", ح: "h", خ: "kh",
+      د: "d", ذ: "dh", ر: "r", ز: "z", س: "s", ش: "sh", ص: "s", ض: "d", ط: "t", ظ: "z",
+      ع: "a", غ: "gh", ف: "f", ق: "q", ك: "k", ل: "l", م: "m", ن: "n", ه: "h", و: "w",
+      ي: "y", ى: "a", ة: "a", ؤ: "w", ئ: "y", ء: "",
+    };
+    const source = enVal.trim() || arVal.trim();
+    if (!source) return "";
+    let ascii = "";
+    for (const ch of source.toLowerCase()) {
+      if (/[a-z0-9]/.test(ch)) ascii += ch;
+      else if (ch in arabicMap) ascii += arabicMap[ch];
+      else if (/\s|-|_|\./.test(ch)) ascii += "-";
+    }
+    return ascii.replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  };
+
+  const suggestUsernameFromContext = (emailVal: string, slugVal: string): string => {
+    const local = emailVal.split("@")[0] || "";
+    const cleaned = (local || slugVal)
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "")
+      .replace(/^[^a-z0-9]+/, "")
+      .slice(0, 28);
+    return cleaned.length >= 3 ? cleaned : "";
+  };
 
   const activeStores = useMemo(
     () => state.stores.filter((s) => s.isActive),
@@ -159,25 +195,6 @@ export const LandingShell: React.FC = () => {
     return Math.round(total);
   }, [state.stockBuckets, state.parts]);
 
-  const plansList = useMemo(() => state.plans || [], [state.plans]);
-
-  const activePlanDef = useMemo(
-    () => plansList.find((p) => p.id === selectedPlanTier) || plansList[0],
-    [plansList, selectedPlanTier]
-  );
-
-  const getPlanPrice = (planId: PlanTierId, cur: Currency, cycle: "monthly" | "yearly") => {
-    const found = plansList.find((p) => p.id === planId);
-    const monthly = found?.prices?.[cur] ?? 0;
-    return cycle === "yearly" ? Math.round(monthly * 10) : monthly;
-  };
-
-  const computedAmount = useMemo(
-    () => getPlanPrice(selectedPlanTier, planCurrency, billingCycleUi),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedPlanTier, planCurrency, billingCycleUi, plansList]
-  );
-
   const previewSlug = useMemo(() => {
     const raw = provSlug
       .trim()
@@ -186,6 +203,86 @@ export const LandingShell: React.FC = () => {
       .replace(/^-+|-+$/g, "");
     return raw || "your-store";
   }, [provSlug]);
+
+  useEffect(() => {
+    const candidate = provSlug.trim().toLowerCase();
+    if (!candidate || wizardStep === 3) {
+      setSlugAvail({ state: "idle" });
+      return;
+    }
+    if (!/^[a-z0-9](?:[a-z0-9-]{1,60}[a-z0-9])$/.test(candidate)) {
+      setSlugAvail({ state: "unavailable", reason: "invalid_format" });
+      return;
+    }
+    const ctrl = new AbortController();
+    setSlugAvail({ state: "checking" });
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/v1/public/stores/check-availability?slug=${encodeURIComponent(candidate)}`,
+          { signal: ctrl.signal }
+        );
+        if (!res.ok) {
+          setSlugAvail({ state: "idle" });
+          return;
+        }
+        const data = (await res.json()) as {
+          slug_available?: boolean;
+          slug_reason?: string | null;
+        };
+        setSlugAvail({
+          state: data.slug_available ? "available" : "unavailable",
+          reason: data.slug_reason,
+        });
+      } catch {
+        if (!ctrl.signal.aborted) setSlugAvail({ state: "idle" });
+      }
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [provSlug, wizardStep]);
+
+  useEffect(() => {
+    const candidate = provUsername.trim().toLowerCase();
+    if (!candidate || wizardStep !== 2) {
+      setUsernameAvail({ state: "idle" });
+      return;
+    }
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(candidate) || candidate.includes("..")) {
+      setUsernameAvail({ state: "unavailable", reason: "invalid_format" });
+      return;
+    }
+    const ctrl = new AbortController();
+    setUsernameAvail({ state: "checking" });
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/v1/public/stores/check-availability?username=${encodeURIComponent(candidate)}`,
+          { signal: ctrl.signal }
+        );
+        if (!res.ok) {
+          setUsernameAvail({ state: "idle" });
+          return;
+        }
+        const data = (await res.json()) as {
+          username_available?: boolean;
+          username_reason?: string | null;
+        };
+        setUsernameAvail({
+          state: data.username_available ? "available" : "unavailable",
+          reason: data.username_reason,
+        });
+      } catch {
+        if (!ctrl.signal.aborted) setUsernameAvail({ state: "idle" });
+      }
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [provUsername, wizardStep]);
 
   const ArrowIcon = lang === "ar" ? ArrowLeft : ArrowRight;
 
@@ -223,68 +320,103 @@ export const LandingShell: React.FC = () => {
     navigateTo("marketplace");
   };
 
-  const handleCopySettlement = async () => {
-    const text = [
-      `SPMP Yemen (spareparts-ye.online)`,
-      `Plan: ${selectedPlanTier.toUpperCase()} (${billingCycleUi === "yearly" ? "365d" : "30d"})`,
-      `Required Amount: ${formatMoney(computedAmount, planCurrency)}`,
-      `Kuraimi Corporate Account: ${cfg.kuraimiAccount} (YER/SAR/USD)`,
-      `Jawali / OneCash / Jeeb Merchant ID: ${cfg.ewalletMerchantId}`,
-    ].join(" | ");
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedSummary(true);
-      window.setTimeout(() => setCopiedSummary(false), 2000);
-    } catch {
-      // ignore
-    }
-  };
-
   const handleCopyCredentials = async () => {
     if (!activatedStore) return;
+    const slug = activatedStore.slug || "";
     const text = [
-      `Store Hub: ${activatedStore.subdomainUrl}`,
-      `Admin Email: ${activatedStore.adminEmail}`,
-      `Username: ${activatedStore.adminUsername}`,
-      `License: ${activatedStore.licenseSignature}`,
+      `Store: ${activatedStore.storeNameAr || ""} / ${activatedStore.storeNameEn || slug}`,
+      `Status: FREE · ACTIVE`,
+      `Control Panel: ${window.location.origin}${activatedStore.workspaceUrl || `/app/${slug}`}`,
+      `Storefront: ${activatedStore.storefrontUrl || activatedStore.subdomainUrl || `https://${slug}.spareparts-ye.online`}`,
+      `Client Portal: ${window.location.origin}${activatedStore.portalUrl || `/portal/${slug}`}`,
+      `Username: ${activatedStore.adminUsername || ""}`,
+      `Email: ${activatedStore.adminEmail || ""}`,
+      `Password: Use the password chosen during registration (not stored in summary).`,
     ].join("\n");
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCreds(true);
+      showToast("تم نسخ ملخص المتجر وبيانات الدخول", "Store & login summary copied");
       window.setTimeout(() => setCopiedCreds(false), 2200);
     } catch {
       // ignore
     }
   };
 
+  const handleWizardStep1Next = () => {
+    setProvError("");
+    if (!provBrandAr.trim() && !provBrandEn.trim()) {
+      setProvError(tr(lang, "يرجى إدخال اسم المتجر بالعربية أو الإنجليزية", "Please enter the store name in Arabic or English"));
+      return;
+    }
+    const cleanSlug = provSlug.trim().toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9-]{1,60}[a-z0-9])$/.test(cleanSlug)) {
+      setProvError(tr(lang, "يرجى إدخال رابط فرعي صالح (أحرف إنجليزية وأرقام وشرطة، 3 أحرف فأكثر)", "Please enter a valid subdomain slug (3+ lowercase letters, digits, or hyphens)"));
+      return;
+    }
+    if (slugAvail.state === "unavailable") {
+      setProvError(
+        slugAvail.reason === "reserved"
+          ? tr(lang, "هذا العنوان محجوز للنظام — اختر عنواناً آخر", "This store address is reserved — choose another")
+          : tr(lang, "عنوان المتجر مستخدم مسبقاً — اختر عنواناً آخر", "This store address is already taken — choose another")
+      );
+      return;
+    }
+    if (!provPhone.trim()) {
+      setProvError(tr(lang, "يرجى إدخال رقم الجوال أو واتساب المتجر", "Please enter store phone or WhatsApp number"));
+      return;
+    }
+    if (!provUsernameTouched && !provUsername.trim()) {
+      const autoUser = suggestUsernameFromContext(provEmail, cleanSlug);
+      if (autoUser) setProvUsername(autoUser);
+    }
+    setWizardStep(2);
+  };
+
   const handleInstantProvisionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setProvError("");
+    if (!provOwnerName.trim()) {
+      setProvError(tr(lang, "يرجى إدخال اسم مالك المتجر", "Please enter the store owner name"));
+      return;
+    }
+    if (!provEmail.trim() || !provEmail.includes("@")) {
+      setProvError(tr(lang, "يرجى إدخال بريد إلكتروني صحيح", "Please enter a valid email address"));
+      return;
+    }
+    if (usernameAvail.state === "unavailable") {
+      setProvError(
+        usernameAvail.reason === "invalid_format"
+          ? tr(lang, "اسم المستخدم يجب أن يكون 3-32 حرفاً (a-z, 0-9, ., _, -)", "Username must be 3-32 chars (a-z, 0-9, ., _, -)")
+          : tr(lang, "اسم المستخدم غير متاح — اختر اسماً آخر", "Username is unavailable — choose another")
+      );
+      return;
+    }
+    if (provCustomPassword.length < 8 || !/[A-Za-z]/.test(provCustomPassword) || !/\d/.test(provCustomPassword)) {
+      setProvError(tr(lang, "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حروف وأرقام", "Password must be 8+ characters with letters and digits"));
+      return;
+    }
     if (provCustomPassword !== provConfirmPassword) {
       setProvError(tr(lang, "كلمتا المرور غير متطابقتين", "Passwords do not match"));
       return;
     }
     setProvSubmitting(true);
     try {
-      const effectiveMethod: PaymentMethod =
-        provPaymentChannel === "bank_transfer" ? "bank_transfer" : provWalletMethod;
       const result = await instantProvisionStore({
-        brandNameAr: provBrandAr,
-        brandNameEn: provSlug.trim() || undefined,
-        slug: provSlug.trim() || undefined,
-        ownerName: provOwnerName,
-        phone: provPhone,
-        email: provEmail,
+        brandNameAr: provBrandAr.trim() || provBrandEn.trim(),
+        brandNameEn: provBrandEn.trim() || provBrandAr.trim() || provSlug.trim(),
+        slug: provSlug.trim(),
+        cityAr: provCity.trim() || "صنعاء",
+        ownerName: provOwnerName.trim(),
+        phone: provPhone.trim(),
+        whatsapp: (provWhatsapp || provPhone).trim(),
+        email: provEmail.trim(),
         username: provUsername.trim(),
-        planTier: selectedPlanTier,
-        billingCycle: billingCycleUi,
-        currency: planCurrency,
-        amount: computedAmount,
-        passwordMode: "custom",
+        marketplaceOptIn: provMarketplaceOptIn,
+        planTier: "free",
+        billingCycle: "free",
+        currency: "YER",
         customPassword: provCustomPassword,
-        paymentChannel: provPaymentChannel,
-        paymentMethod: effectiveMethod,
-        transferReference: provTransferRef,
       });
       if (!result.ok) {
         setProvError(
@@ -297,12 +429,37 @@ export const LandingShell: React.FC = () => {
         return;
       }
       setActivatedStore(result);
+      setWizardStep(3);
       setProvCustomPassword("");
       setProvConfirmPassword("");
       setProvShowPassword(false);
     } finally {
       setProvSubmitting(false);
     }
+  };
+
+  const resetLaunchWizard = () => {
+    setActivatedStore(null);
+    setWizardStep(1);
+    setProvError("");
+    setProvBrandAr("");
+    setProvBrandEn("");
+    setProvSlug("");
+    setProvSlugTouched(false);
+    setProvCity("صنعاء");
+    setProvPhone("");
+    setProvWhatsapp("");
+    setProvWhatsappTouched(false);
+    setProvMarketplaceOptIn(true);
+    setProvOwnerName("");
+    setProvEmail("");
+    setProvUsername("");
+    setProvUsernameTouched(false);
+    setProvCustomPassword("");
+    setProvConfirmPassword("");
+    setProvShowPassword(false);
+    setSlugAvail({ state: "idle" });
+    setUsernameAvail({ state: "idle" });
   };
 
   return (
@@ -815,540 +972,436 @@ export const LandingShell: React.FC = () => {
         {/* Interactive Google Maps Store Hubs, Warehouses & Delivery Route Planner */}
         <SpmpGoogleMapsHub scope="platform" compact />
 
-        {/* Instant Subscription & Store Activation */}
+        {/* Instant Free 3-Step Store Launch Wizard */}
         {cfg.showInstantProvisioning && (
           <section id="instant-activation" className="space-y-6 pt-2">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {tr(
+                      lang,
+                      "مجاني بالكامل · تفعيل فوري بدون انتظار موافقة",
+                      "100% Free · Instant Activation · No Admin Approval Required"
+                    )}
+                  </span>
+                </div>
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
                   {tr(
                     lang,
-                    "اشترك وفعّل منشأتك التجارية فوراً",
-                    "Subscribe & Activate Your Spare Parts Store Immediately"
+                    "أطلق متجر قطع الغيار الخاص بك في 3 خطوات",
+                    "Launch Your Spare Parts Store in 3 Fast Steps"
                   )}
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {tr(
                     lang,
-                    "اختر الباقة والعملة وطريقة الدفع، ويصدر ترخيصك الموقّع ومساحة العمل المعزولة فور التفعيل.",
-                    "Choose your plan, currency, and settlement method to provision your isolated store subdomain and signed license immediately."
+                    "يتم إنشاء النطاق الفرعي المعزول، المستودع الرئيسي، شجرة الحسابات المتوازنة، وبوابة العملاء مع تسجيل دخولك تلقائياً.",
+                    "Instantly provisions your isolated subdomain, main warehouse, balanced 6-tier COA, and client portal with automatic session sign-in."
                   )}
                 </p>
               </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] p-1 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => setBillingCycleUi("monthly")}
-                    className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      billingCycleUi === "monthly"
-                        ? "bg-emerald-600 text-white"
-                        : "text-slate-600 dark:text-slate-300"
-                    }`}
-                  >
-                    {tr(lang, "شهري (30 يوماً)", "Monthly (30d)")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBillingCycleUi("yearly")}
-                    className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      billingCycleUi === "yearly"
-                        ? "bg-emerald-600 text-white"
-                        : "text-slate-600 dark:text-slate-300"
-                    }`}
-                  >
-                    {tr(lang, "سنوي (365 يوماً)", "Annual (365d)")}
-                  </button>
-                </div>
-
-                <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] p-1 text-xs font-mono font-semibold">
-                  {(["USD", "SAR", "YER"] as Currency[]).map((cur) => (
-                    <button
-                      key={cur}
-                      type="button"
-                      onClick={() => setPlanCurrency(cur)}
-                      className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                        planCurrency === cur
-                          ? "bg-emerald-600 text-white"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {cur}
-                    </button>
-                  ))}
-                </div>
-              </div>
             </div>
 
-            {/* 3 Concrete Plan Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {plansList.map((plan) => {
-                const isSelected = selectedPlanTier === plan.id;
-                const priceVal = getPlanPrice(plan.id, planCurrency, billingCycleUi);
-                const durationDays = billingCycleUi === "yearly" ? 365 : 30;
-                return (
-                  <div
-                    key={plan.id}
-                    onClick={() => setSelectedPlanTier(plan.id)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedPlanTier(plan.id);
-                      }
-                    }}
-                    className={`spmp-card cursor-pointer rounded-xl border p-6 flex flex-col justify-between gap-5 transition-colors ${
-                      isSelected
-                        ? "spmp-cycle-always border-emerald-500 bg-emerald-50/40 dark:bg-[#102329]"
-                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e]"
-                    }`}
-                  >
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                          {tr(lang, plan.nameAr, plan.nameEn)}
-                        </h3>
-                        <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                          {plan.id === "pro"
-                            ? tr(lang, "الأكثر طلباً", "Most Popular")
-                            : isSelected
-                              ? tr(lang, "محددة", "Selected")
-                              : ""}
-                        </span>
-                      </div>
-
-                      <div className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {formatMoney(priceVal, planCurrency)}{" "}
-                        <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
-                          /{" "}
-                          {billingCycleUi === "yearly"
-                            ? tr(lang, "سنة", "year")
-                            : tr(lang, "شهر", "month")}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2 py-3 border-y border-slate-200 dark:border-slate-800 text-center">
-                        <div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {tr(lang, "مستخدمون", "Users")}
-                          </p>
-                          <p className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                            {plan.maxStaffSeats}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {tr(lang, "فروع/مستودعات", "Warehouses")}
-                          </p>
-                          <p className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                            {plan.maxWarehouses}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {tr(lang, "مدة (يوم)", "Days")}
-                          </p>
-                          <p className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                            {durationDays}
-                          </p>
-                        </div>
-                      </div>
-
-                      <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                        <li className="flex items-center gap-2">
-                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>
-                            {tr(
-                              lang,
-                              `حتى ${plan.maxParts.toLocaleString()} صنف متعدد الوحدات (حبة / طقم / كرتون)`,
-                              `Up to ${plan.maxParts.toLocaleString()} multi-unit SKUs (Piece / Set / Box)`
-                            )}
-                          </span>
-                        </li>
-                        <li className="flex items-center gap-2">
-                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>
-                            {tr(
-                              lang,
-                              "بوابة عملاء مستقلة وطلبات وكشوف حساب بـ 3 عملات",
-                              "Isolated workshop client portal & 3-currency statements"
-                            )}
-                          </span>
-                        </li>
-                        <li className="flex items-center gap-2">
-                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>
-                            {tr(
-                              lang,
-                              "شجرة حسابات من 6 أجيال وتوثيق QR وتصدير PDF / Excel",
-                              "6-tier Chart of Accounts, QR verification & PDF/Excel exports"
-                            )}
-                          </span>
-                        </li>
-                      </ul>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedPlanTier(plan.id);
-                      }}
-                      className={`w-full py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        isSelected
-                          ? "bg-emerald-600 text-white"
-                          : "border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            <div
+              id="store-registration-form"
+              ref={provFormRef}
+              className="spmp-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 sm:p-7 space-y-6 scroll-mt-6"
+            >
+              {/* 3-Step Progress Stepper */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-5 border-b border-slate-200 dark:border-slate-800">
+                {[
+                  {
+                    step: 1 as const,
+                    titleAr: "١. هوية المتجر",
+                    titleEn: "1. Store Identity",
+                    subAr: "الاسم، الرابط الفرعي، المدينة والتواصل",
+                    subEn: "Name, subdomain slug, city & contact",
+                  },
+                  {
+                    step: 2 as const,
+                    titleAr: "٢. حساب المالك",
+                    titleEn: "2. Owner Account",
+                    subAr: "بيانات المالك واسم المستخدم وكلمة المرور",
+                    subEn: "Owner profile, username & password",
+                  },
+                  {
+                    step: 3 as const,
+                    titleAr: "٣. الإطلاق الفوري",
+                    titleEn: "3. Instant Launch",
+                    subAr: "دخول مباشر إلى لوحة التحكم والمتجر",
+                    subEn: "Auto-signed in & ready to operate",
+                  },
+                ].map((item) => {
+                  const isCurrent = wizardStep === item.step;
+                  const isDone = wizardStep > item.step || (item.step === 3 && Boolean(activatedStore));
+                  return (
+                    <div
+                      key={item.step}
+                      className={`rounded-xl border px-3.5 py-2.5 flex items-center gap-3 transition-colors ${
+                        isCurrent
+                          ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35"
+                          : isDone
+                            ? "border-emerald-500/40 bg-emerald-500/5"
+                            : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0b1324]/60 opacity-75"
                       }`}
                     >
-                      {isSelected
-                        ? tr(lang, "الباقة المختارة للتفعيل", "Selected for Activation")
-                        : tr(lang, "اختيار الباقة", "Choose Plan")}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 2-Column Split: Official Settlement Accounts + Instant Provisioning Form */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-5 spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    {tr(lang, "حسابات التسوية الرسمية", "Official Settlement Accounts")}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySettlement()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap shrink-0"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>
-                      {copiedSummary ? tr(lang, "تم النسخ", "Copied") : tr(lang, "نسخ", "Copy")}
-                    </span>
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between py-3 border-y border-slate-200 dark:border-slate-800 text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {tr(lang, "المبلغ المطلوب", "Required Amount")}
-                  </span>
-                  <span className="font-mono text-base font-bold text-slate-900 dark:text-white tabular-nums">
-                    {formatMoney(computedAmount, planCurrency)}
-                  </span>
-                </div>
-
-                <div className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
-                  <div className="flex items-center justify-between">
-                    <span>
-                      {tr(lang, "بنك الكريمي (YER / SAR / USD):", "Kuraimi Bank (Multi-CCY):")}
-                    </span>
-                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {cfg.kuraimiAccount}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>
-                      {tr(lang, "محفظة جوالي / ون كاش / جيب:", "Jawali / OneCash / Jeeb:")}
-                    </span>
-                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {cfg.ewalletMerchantId}
-                    </span>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed pt-1">
-                  {tr(
-                    lang,
-                    "أدخل بيانات منشأتك في نموذج التفعيل الفوري المقابل (أو احفظها كمسودة / صدّرها إلى PDF وExcel)، وسيتم إنشاء النطاق الفرعي وحساب المدير والمستودع الرئيسي وشجرة الحسابات فوراً.",
-                    "Complete the Instant Activation form (or save as draft / export to PDF & Excel) to immediately provision your subdomain, admin credentials, main warehouse, and 6-tier COA."
-                  )}
-                </p>
-              </div>
-
-              <div
-                id="store-registration-form"
-                ref={provFormRef}
-                className="lg:col-span-7 spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 space-y-5 scroll-mt-6"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    {tr(lang, "التفعيل الفوري للمتجر", "Instant Store Provisioning")}
-                  </h3>
-                  <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                    {activePlanDef ? tr(lang, activePlanDef.nameAr, activePlanDef.nameEn) : ""}
-                  </span>
-                </div>
-                <div
-                  data-testid="trial-30d-banner"
-                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1"
-                >
-                  <p className="font-bold">
-                    {tr(lang, "فترة تجريبية مجانية لمدة شهر واحد (30 يوماً)", "1-Month (30-Day) Free Trial Included")}
-                  </p>
-                  <p className="text-[11px] opacity-90">
-                    {tr(
-                      lang,
-                      "يبدأ المتجر فوراً بفترة تجريبية 30 يوماً، وفي حال عدم السداد بعد انتهائها يتم تعليق المتجر مؤقتاً (SUSPENDED) حتى اعتماد الدفع.",
-                      "Starts on a 30-day free trial; if unpaid after 30 days, the store is suspended (SUSPENDED) until payment is approved."
-                    )}
-                  </p>
-                </div>
-
-                {activatedStore ? (
-                  <div className="space-y-4 text-xs">
-                    <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>
-                            {tr(
-                              lang,
-                              "تم تفعيل مساحة العمل وإصدار الترخيص بنجاح!",
-                              "Store Workspace Activated & License Issued!"
-                            )}
-                          </span>
-                        </div>
-                        <p className="text-slate-500 dark:text-slate-400">
-                          {tr(
-                            lang,
-                            "انسخ بيانات دخول المدير أدناه أو انتقل مباشرة إلى بوابة متجرك المعزولة.",
-                            "Save your admin credentials below or jump straight into your isolated store hub."
-                          )}
+                      <span
+                        className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold shrink-0 ${
+                          isDone || isCurrent
+                            ? "bg-emerald-600 text-white"
+                            : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        {isDone && !isCurrent ? <Check className="w-3.5 h-3.5" /> : item.step}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {tr(lang, item.titleAr, item.titleEn)}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {tr(lang, item.subAr, item.subEn)}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyCredentials()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>
-                          {copiedCreds
-                            ? tr(lang, "تم نسخ البيانات", "Copied")
-                            : tr(lang, "نسخ بيانات الدخول", "Copy Credentials")}
-                        </span>
-                      </button>
                     </div>
+                  );
+                })}
+              </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">
-                          {tr(lang, "رابط المتجر المعزول:", "Isolated Store Subdomain:")}
-                        </span>
-                        <span
-                          className="font-mono font-bold text-emerald-600 dark:text-emerald-400"
-                          dir="ltr"
-                        >
-                          {activatedStore.subdomainUrl}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">
-                          {tr(lang, "توقيع الترخيص (Ed25519):", "License Signature:")}
-                        </span>
-                        <span
-                          className="font-mono font-semibold text-slate-800 dark:text-slate-200"
-                          dir="ltr"
-                        >
-                          {activatedStore.licenseSignature}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">
-                          {tr(lang, "اسم المستخدم:", "Username:")}
-                        </span>
-                        <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
-                          {activatedStore.adminUsername}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 dark:text-slate-400 block">
-                          {tr(lang, "البريد الإلكتروني:", "Email:")}
-                        </span>
-                        <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
-                          {activatedStore.adminEmail}
-                        </span>
-                      </div>
-                      <div className="sm:col-span-2 text-slate-500 dark:text-slate-400">
-                        {tr(
-                          lang,
-                          "سجّل الدخول بكلمة المرور التي اخترتها أثناء التسجيل.",
-                          "Sign in with the password you chose during registration."
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activatedStore.slug) {
-                            setActiveStoreSlug(activatedStore.slug);
-                            navigateTo("hub", activatedStore.slug);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold whitespace-nowrap shrink-0"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>
-                          {tr(lang, "الدخول إلى بوابة المتجر المفعّل", "Open Activated Store Hub")}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activatedStore.slug) {
-                            setActiveStoreSlug(activatedStore.slug);
-                            navigateTo("store_login", activatedStore.slug);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
-                      >
-                        <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
-                        <span>{tr(lang, "تسجيل الدخول الآن", "Sign in now")}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActivatedStore(null);
-                          setProvBrandAr("");
-                          setProvSlug("");
-                          setProvTransferRef("");
-                        }}
-                        className="px-3 py-2 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 whitespace-nowrap shrink-0"
-                      >
-                        {tr(lang, "تفعيل متجر آخر", "Activate Another Store")}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <form onSubmit={handleInstantProvisionSubmit} className="space-y-4 text-xs">
+              {/* STEP 1: Store Identity */}
+              {wizardStep === 1 && !activatedStore && (
+                <div className="space-y-4 text-xs" data-testid="wizard-step-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-                        {tr(lang, "اسم المنشأة التجارية / المتجر", "Commercial Store Name")}
+                        {tr(lang, "اسم المتجر (بالعربية)", "Store Name (Arabic)")}
                       </label>
                       <input
                         type="text"
                         name="commercial_store_name"
                         required
                         value={provBrandAr}
-                        onChange={(e) => setProvBrandAr(e.target.value)}
+                        onChange={(e) => {
+                          const nextAr = e.target.value;
+                          setProvBrandAr(nextAr);
+                          if (!provSlugTouched) {
+                            const suggested = suggestSlugFromBrands(provBrandEn, nextAr);
+                            if (suggested) setProvSlug(suggested);
+                          }
+                        }}
                         placeholder={tr(
                           lang,
-                          "مثال: وكالة النصيري لقطع الغيار والمولدات",
-                          "e.g. Al-Nusairi Auto & Generator Parts"
+                          "مثال: وكالة النصيري لقطع الغيار",
+                          "e.g. وكالة النصيري لقطع الغيار"
                         )}
                         className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
-
                     <div>
                       <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-                        {tr(lang, "عنوان مساحة العمل (اختياري)", "Workspace Subdomain (Optional)")}
+                        {tr(lang, "اسم المتجر (بالإنجليزية)", "Store Name (English)")}
                       </label>
                       <input
                         type="text"
+                        name="commercial_store_name_en"
+                        value={provBrandEn}
+                        onChange={(e) => {
+                          const nextEn = e.target.value;
+                          setProvBrandEn(nextEn);
+                          if (!provSlugTouched) {
+                            const suggested = suggestSlugFromBrands(nextEn, provBrandAr);
+                            if (suggested) setProvSlug(suggested);
+                          }
+                        }}
+                        placeholder="e.g. Al-Nusairi Auto Parts"
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <label className="font-semibold text-slate-700 dark:text-slate-200">
+                        {tr(lang, "رابط المتجر الفريد (Subdomain)", "Store Subdomain Address")}
+                      </label>
+                      <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400" dir="ltr">
+                        {previewSlug}.spareparts-ye.online
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type="text"
                         name="workspace_slug"
+                        required
                         value={provSlug}
-                        onChange={(e) => setProvSlug(e.target.value)}
-                        placeholder="my-spareparts-store"
+                        onChange={(e) => {
+                          setProvSlugTouched(true);
+                          setProvSlug(
+                            e.target.value
+                              .toLowerCase()
+                              .replace(/[^a-z0-9-]+/g, "-")
+                          );
+                        }}
+                        placeholder="al-nusairi-parts"
                         dir="ltr"
                         className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                       />
-                      <p
-                        className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono"
-                        dir="ltr"
-                      >
-                        {tr(lang, "معاينة:", "Preview:")} {previewSlug}.spareparts-ye.online
-                      </p>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      <div>
-                        <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-                          {tr(lang, "اسم المالك / المدير", "Owner / Manager Name")}
-                        </label>
-                        <input
-                          type="text"
-                          name="owner_name"
-                          required
-                          value={provOwnerName}
-                          onChange={(e) => setProvOwnerName(e.target.value)}
-                          placeholder={tr(lang, "م. أحمد الحميري", "Eng. Ahmed Al-Humairi")}
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-                          {tr(lang, "الجوال / واتساب", "Mobile / WhatsApp")}
-                        </label>
-                        <input
-                          type="text"
-                          name="owner_phone"
-                          required
-                          value={provPhone}
-                          onChange={(e) => setProvPhone(e.target.value)}
-                          placeholder="+967 77..."
-                          dir="ltr"
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
-                        />
-                      </div>
+                    <div className="mt-1.5 min-h-[18px] flex items-center gap-1.5 text-[11px]">
+                      {slugAvail.state === "checking" && (
+                        <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>{tr(lang, "جاري التحقق من التوفر...", "Checking availability...")}</span>
+                        </span>
+                      )}
+                      {slugAvail.state === "available" && (
+                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {tr(
+                              lang,
+                              `متاح فوراً: ${previewSlug}.spareparts-ye.online`,
+                              `Available: ${previewSlug}.spareparts-ye.online`
+                            )}
+                          </span>
+                        </span>
+                      )}
+                      {slugAvail.state === "unavailable" && (
+                        <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          <span>
+                            {slugAvail.reason === "invalid_format"
+                              ? tr(lang, "استخدم 3 أحرف إنجليزية صغيرة أو أرقام أو (-) على الأقل", "Use 3+ lowercase letters, digits, or hyphens")
+                              : slugAvail.reason === "reserved"
+                                ? tr(lang, "هذا العنوان محجوز للنظام", "This address is reserved")
+                                : tr(lang, "هذا العنوان محجوز مسبقاً — جرّب اسماً آخر", "Already taken — try another address")}
+                          </span>
+                        </span>
+                      )}
                     </div>
+                  </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     <div>
                       <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-                        {tr(lang, "البريد الإلكتروني لمدير المتجر", "Admin Email Address")}
+                        {tr(lang, "المدينة", "City")}
+                      </label>
+                      <input
+                        type="text"
+                        name="store_city"
+                        list="yemen-cities-list"
+                        value={provCity}
+                        onChange={(e) => setProvCity(e.target.value)}
+                        placeholder={tr(lang, "صنعاء", "Sana'a")}
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                      <datalist id="yemen-cities-list">
+                        <option value="صنعاء" />
+                        <option value="عدن" />
+                        <option value="تعز" />
+                        <option value="الحديدة" />
+                        <option value="إب" />
+                        <option value="المكلا" />
+                        <option value="مأرب" />
+                      </datalist>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "رقم الجوال", "Phone Number")}
+                      </label>
+                      <input
+                        type="text"
+                        name="owner_phone"
+                        required
+                        value={provPhone}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setProvPhone(val);
+                          if (!provWhatsappTouched) setProvWhatsapp(val);
+                        }}
+                        placeholder="+967 77..."
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "واتساب الطلبات", "WhatsApp Number")}
+                      </label>
+                      <input
+                        type="text"
+                        name="owner_whatsapp"
+                        value={provWhatsapp}
+                        onChange={(e) => {
+                          setProvWhatsappTouched(true);
+                          setProvWhatsapp(e.target.value);
+                        }}
+                        placeholder="+967 77..."
+                        dir="ltr"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324]/70 px-4 py-3 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        {tr(lang, "إظهار المتجر في السوق العام الموحد", "Show Store in Public Parts Marketplace")}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {tr(
+                          lang,
+                          "يتيح للعملاء والورش اكتشاف قطع الغيار المنشورة من متجرك عبر منصة السوق الموحدة.",
+                          "Allows workshops and buyers to discover your published parts in the unified marketplace."
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={provMarketplaceOptIn}
+                      onClick={() => setProvMarketplaceOptIn((v) => !v)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        provMarketplaceOptIn ? "bg-emerald-600" : "bg-slate-300 dark:bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          provMarketplaceOptIn
+                            ? lang === "ar"
+                              ? "-translate-x-5"
+                              : "translate-x-5"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {provError && (
+                    <p role="alert" className="text-rose-600 dark:text-rose-400 font-semibold">
+                      {provError}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={handleWizardStep1Next}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors whitespace-nowrap"
+                    >
+                      <span>{tr(lang, "التالي: حساب المالك", "Next: Owner Account")}</span>
+                      <ArrowIcon className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2: Owner Account */}
+              {wizardStep === 2 && !activatedStore && (
+                <form onSubmit={handleInstantProvisionSubmit} className="space-y-4 text-xs" data-testid="wizard-step-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "اسم المالك / المدير", "Owner Full Name")}
+                      </label>
+                      <input
+                        type="text"
+                        name="owner_name"
+                        required
+                        value={provOwnerName}
+                        onChange={(e) => setProvOwnerName(e.target.value)}
+                        placeholder={tr(lang, "م. أحمد الحميري", "Eng. Ahmed Al-Humairi")}
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                        {tr(lang, "البريد الإلكتروني للمالك", "Owner Email Address")}
                       </label>
                       <input
                         type="email"
                         name="admin_email"
                         required
                         value={provEmail}
-                        onChange={(e) => setProvEmail(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setProvEmail(val);
+                          if (!provUsernameTouched) {
+                            const autoUser = suggestUsernameFromContext(val, provSlug);
+                            if (autoUser) setProvUsername(autoUser);
+                          }
+                        }}
                         placeholder="owner@company.ye"
                         dir="ltr"
                         className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
+                  </div>
 
-                    <div>
-                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
-                        {tr(lang, "اسم المستخدم", "Username")}
-                      </label>
-                      <input
-                        type="text"
-                        name="admin_username"
-                        required
-                        minLength={3}
-                        maxLength={32}
-                        pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
-                        autoComplete="username"
-                        value={provUsername}
-                        onChange={(e) => setProvUsername(e.target.value)}
-                        placeholder={tr(lang, "مثال: ahmed.parts", "e.g. ahmed.parts")}
-                        dir="ltr"
-                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
-                      />
+                  <div>
+                    <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                      {tr(lang, "اسم المستخدم للدخول", "Login Username")}
+                    </label>
+                    <input
+                      type="text"
+                      name="admin_username"
+                      required
+                      minLength={3}
+                      maxLength={32}
+                      pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
+                      autoComplete="username"
+                      value={provUsername}
+                      onChange={(e) => {
+                        setProvUsernameTouched(true);
+                        setProvUsername(e.target.value.toLowerCase());
+                      }}
+                      placeholder="ahmed.parts"
+                      dir="ltr"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                    />
+                    <div className="mt-1.5 min-h-[18px] flex items-center gap-1.5 text-[11px]">
+                      {usernameAvail.state === "checking" && (
+                        <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>{tr(lang, "جاري التحقق من اسم المستخدم...", "Checking username...")}</span>
+                        </span>
+                      )}
+                      {usernameAvail.state === "available" && (
+                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{tr(lang, "اسم المستخدم متاح", "Username is available")}</span>
+                        </span>
+                      )}
+                      {usernameAvail.state === "unavailable" && (
+                        <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          <span>
+                            {usernameAvail.reason === "invalid_format"
+                              ? tr(lang, "3-32 حرفاً (a-z, 0-9, ., _, -)", "3-32 chars (a-z, 0-9, ., _, -)")
+                              : tr(lang, "اسم المستخدم مستخدم مسبقاً", "Username is already taken")}
+                          </span>
+                        </span>
+                      )}
                     </div>
+                  </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="block font-semibold text-slate-700 dark:text-slate-200">
-                          {tr(lang, "كلمة المرور", "Password")}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setProvShowPassword((v) => !v)}
-                          className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                        >
-                          {provShowPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          <span>{provShowPassword ? tr(lang, "إخفاء", "Hide") : tr(lang, "إظهار", "Show")}</span>
-                        </button>
-                      </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-semibold text-slate-700 dark:text-slate-200">
+                        {tr(lang, "كلمة المرور", "Password")}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setProvShowPassword((v) => !v)}
+                        className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      >
+                        {provShowPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        <span>{provShowPassword ? tr(lang, "إخفاء", "Hide") : tr(lang, "إظهار", "Show")}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
                         type={provShowPassword ? "text" : "password"}
                         name="admin_password"
@@ -1374,108 +1427,201 @@ export const LandingShell: React.FC = () => {
                         className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
+                  </div>
 
-                    <div className="space-y-2">
-                      <span className="block font-semibold text-slate-700 dark:text-slate-200">
-                        {tr(lang, "طريقة الدفع", "Payment Method")}
+                  {provError && (
+                    <p role="alert" className="text-rose-600 dark:text-rose-400 font-semibold">
+                      {provError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProvError("");
+                        setWizardStep(1);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors"
+                    >
+                      <span>{tr(lang, "السابق: هوية المتجر", "Back: Store Identity")}</span>
+                    </button>
+
+                    <button
+                      type="submit"
+                      disabled={provSubmitting}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {provSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>
+                        {provSubmitting
+                          ? tr(lang, "جاري إنشاء وتفعيل المتجر...", "Launching Free Store...")
+                          : tr(lang, "إطلاق المتجر مجاناً الآن", "Launch Free Store Now")}
                       </span>
-                      <div className="grid grid-cols-2 gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setProvPaymentChannel("bank_transfer")}
-                          className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border font-semibold whitespace-nowrap ${
-                            provPaymentChannel === "bank_transfer"
-                              ? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
-                              : "border-slate-300 dark:border-slate-700"
-                          }`}
-                        >
-                          <Building2 className="w-3.5 h-3.5" />
-                          <span>{tr(lang, "تحويل بنكي", "Bank Transfer")}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setProvPaymentChannel("ewallet")}
-                          className={`flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border font-semibold whitespace-nowrap ${
-                            provPaymentChannel === "ewallet"
-                              ? "border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
-                              : "border-slate-300 dark:border-slate-700"
-                          }`}
-                        >
-                          <Wallet className="w-3.5 h-3.5" />
-                          <span>{tr(lang, "محفظة إلكترونية", "E-Wallet")}</span>
-                        </button>
-                      </div>
-                      {provPaymentChannel === "ewallet" && (
-                        <select
-                          name="ewallet_provider"
-                          value={provWalletMethod}
-                          onChange={(e) => setProvWalletMethod(e.target.value as PaymentMethod)}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324]"
-                        >
-                          <option value="kuraimi">
-                            {tr(lang, "ام فلوس / الكريمي", "Kuraimi M-Floos")}
-                          </option>
-                          <option value="jawali">
-                            {tr(lang, "محفظة جوالي (Jawali)", "Jawali Wallet")}
-                          </option>
-                          <option value="onecash">
-                            {tr(lang, "محفظة ون كاش (OneCash)", "OneCash Wallet")}
-                          </option>
-                          <option value="jeeb">
-                            {tr(lang, "محفظة جيب (Jeeb)", "Jeeb Wallet")}
-                          </option>
-                        </select>
-                      )}
-                    </div>
+                    </button>
+                  </div>
+                </form>
+              )}
 
-                    <div>
-                      <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+              {/* STEP 3: Instant Launch Summary */}
+              {wizardStep === 3 && activatedStore && (
+                <div className="space-y-5 text-xs" data-testid="wizard-step-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
+                        <CheckCircle2 className="w-5 h-5 shrink-0" />
+                        <span>
+                          {tr(
+                            lang,
+                            "تم تفعيل متجرك مجاناً وتسجيل دخولك بنجاح!",
+                            "Your Store is Live (Free) & Session Auto-Authenticated!"
+                          )}
+                        </span>
+                      </div>
+                      <p className="text-slate-500 dark:text-slate-400">
                         {tr(
                           lang,
-                          "رقم مرجع التحويل (إن وُجد)",
-                          "Transfer Reference (If available)"
+                          "متجرك جاهز للعمل فوراً بدون موافقة إدارية أو رسوم. انتقل مباشرة إلى لوحة التحكم أو افتح المتجر العام.",
+                          "Your store is active immediately with no approval queue or payment required. Jump straight into your control panel or storefront."
                         )}
-                      </label>
-                      <input
-                        type="text"
-                        name="transfer_reference"
-                        value={provTransferRef}
-                        onChange={(e) => setProvTransferRef(e.target.value)}
-                        placeholder="KUR-884120"
-                        dir="ltr"
-                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
-                      />
-                    </div>
-
-                    {provError && (
-                      <p role="alert" className="text-rose-600 dark:text-rose-400 font-semibold">
-                        {provError}
                       </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200 dark:border-slate-800">
-                      <div className="text-xs">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {tr(lang, "الإجمالي:", "Total:")}{" "}
-                        </span>
-                        <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums">
-                          {formatMoney(computedAmount, planCurrency)}
-                        </span>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={provSubmitting}
-                        className="px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
-                      >
-                        {provSubmitting
-                          ? tr(lang, "جاري التفعيل...", "Activating...")
-                          : tr(lang, "متابعة وتفعيل", "Continue & Activate")}
-                      </button>
                     </div>
-                  </form>
-                )}
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCredentials()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-emerald-500 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>
+                        {copiedCreds
+                          ? tr(lang, "تم نسخ الملخص", "Summary Copied")
+                          : tr(lang, "نسخ ملخص المتجر والدخول", "Copy Store & Login Summary")}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">
+                      <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                        {tr(lang, "اسم المتجر:", "Store Name:")}
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {tr(
+                          lang,
+                          activatedStore.storeNameAr || activatedStore.slug || "",
+                          activatedStore.storeNameEn || activatedStore.slug || ""
+                        )}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">
+                      <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                        {tr(lang, "المتجر العام (Storefront):", "Public Storefront:")}
+                      </span>
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 break-all" dir="ltr">
+                        {activatedStore.storefrontUrl || activatedStore.subdomainUrl}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">
+                      <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                        {tr(lang, "حالة المتجر والخطة:", "Status & Plan:")}
+                      </span>
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                        {tr(lang, "نشط فوراً · مجاني (FREE)", "ACTIVE · FREE (No Payment)")}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">
+                      <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                        {tr(lang, "اسم المستخدم:", "Username:")}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
+                        {activatedStore.adminUsername}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">
+                      <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                        {tr(lang, "البريد الإلكتروني:", "Email:")}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white break-all" dir="ltr">
+                        {activatedStore.adminEmail}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">
+                      <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                        {tr(lang, "بوابة العملاء ولوحة التحكم:", "Portal & Workspace:")}
+                      </span>
+                      <span className="font-mono text-slate-700 dark:text-slate-200" dir="ltr">
+                        {activatedStore.workspaceUrl} · {activatedStore.portalUrl}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activatedStore.slug) {
+                          setActiveStoreSlug(activatedStore.slug);
+                          navigateTo("workspace", activatedStore.slug);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold whitespace-nowrap shrink-0"
+                    >
+                      <LayoutDashboard className="w-3.5 h-3.5" />
+                      <span>
+                        {tr(
+                          lang,
+                          `دخول لوحة تحكم المتجر (/app/${activatedStore.slug})`,
+                          `Enter Store Control Panel (/app/${activatedStore.slug})`
+                        )}
+                      </span>
+                    </button>
+
+                    <a
+                      href={
+                        activatedStore.storefrontUrl ||
+                        activatedStore.subdomainUrl ||
+                        `https://${activatedStore.slug}.spareparts-ye.online`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>
+                        {tr(lang, "فتح الواجهة العامة للمتجر", "Open Public Storefront")}
+                      </span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activatedStore.slug) {
+                          setActiveStoreSlug(activatedStore.slug);
+                          navigateTo("portal", activatedStore.slug);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold whitespace-nowrap shrink-0"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>
+                        {tr(
+                          lang,
+                          `فتح بوابة العملاء (/portal/${activatedStore.slug})`,
+                          `Open Client Portal (/portal/${activatedStore.slug})`
+                        )}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={resetLaunchWizard}
+                      className="px-3 py-2 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 whitespace-nowrap shrink-0"
+                    >
+                      {tr(lang, "تسجيل متجر جديد آخر", "Register Another Store")}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         )}

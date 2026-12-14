@@ -28,6 +28,19 @@ class PlanDefinition(TypedDict):
 
 
 PLAN_CATALOG: dict[str, PlanDefinition] = {
+    "free": {
+        "name_en": "Free",
+        "name_ar": "المجانية",
+        "limits": {"parts": None, "warehouses": None},
+        "prices": {
+            "free": {
+                "currency": "YER",
+                "amount": "0.00",
+                "alternate_currency": "USD",
+                "alternate_amount": "0.00",
+            },
+        },
+    },
     "starter": {
         "name_en": "Starter",
         "name_ar": "البداية",

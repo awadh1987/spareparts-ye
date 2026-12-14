@@ -122,7 +122,6 @@ export const AuthSignInCard: React.FC<AuthSignInCardProps> = ({
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [tokenOpen, setTokenOpen] = useState(false);
-  const [licenseOpen, setLicenseOpen] = useState(false);
   const [lanOpen, setLanOpen] = useState(false);
   const [apiToken, setApiToken] = useState("");
   const [resetToken, setResetToken] = useState("");
@@ -339,10 +338,6 @@ export const AuthSignInCard: React.FC<AuthSignInCardProps> = ({
   const hostLabel = storeMode
     ? `https://${activeStore.slug}.spareparts-ye.online`
     : "https://spareparts-ye.online";
-  const licenseCode = storeMode
-    ? activeStore.licenseSignature ||
-      `Ed25519-SPMP-${activeStore.slug.slice(0, 6).toUpperCase()}-2026-VERIFIED`
-    : "Ed25519-SPMP-PLATFORM-ROOT-2026-VERIFIED";
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#06100d] text-slate-900 dark:text-slate-100 flex flex-col justify-between">
@@ -448,84 +443,6 @@ export const AuthSignInCard: React.FC<AuthSignInCardProps> = ({
             <p dir="ltr" className="font-mono text-xs text-emerald-700 dark:text-emerald-400 pt-0.5">
               {hostLabel}
             </p>
-          </div>
-
-          {/* Segmented Mode Bar (Sign In / Recovery / Reset Token) */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#08130f] border border-slate-200 dark:border-[#19332a] text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => switchMode("signin")}
-              className={`py-1.5 px-2 rounded-lg transition-colors whitespace-nowrap truncate ${
-                mode === "signin"
-                  ? "bg-white dark:bg-[#112720] text-slate-900 dark:text-emerald-300 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              }`}
-            >
-              {tr(lang, "تسجيل الدخول", "Sign In")}
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode("forgot")}
-              className={`py-1.5 px-2 rounded-lg transition-colors whitespace-nowrap truncate ${
-                mode === "forgot"
-                  ? "bg-white dark:bg-[#112720] text-slate-900 dark:text-emerald-300 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              }`}
-            >
-              {tr(lang, "استعادة الحساب", "Recovery")}
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode("reset")}
-              className={`py-1.5 px-2 rounded-lg transition-colors whitespace-nowrap truncate ${
-                mode === "reset"
-                  ? "bg-white dark:bg-[#112720] text-slate-900 dark:text-emerald-300 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              }`}
-            >
-              {tr(lang, "تعيين بالرمز", "Reset Token")}
-            </button>
-          </div>
-
-          {/* License & Activation Status (Ed25519) */}
-          <div className="rounded-xl border border-emerald-600/35 bg-emerald-50/40 dark:bg-emerald-950/20">
-            <button
-              type="button"
-              onClick={() => setLicenseOpen((prev) => !prev)}
-              aria-expanded={licenseOpen}
-              className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
-            >
-              <span className="inline-flex items-center gap-2">
-                <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {tr(
-                    lang,
-                    "شهادة الترخيص والتخزين المحلي (Ed25519)",
-                    "License & Local DB Vault Status (Ed25519)"
-                  )}
-                </span>
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 transition-transform ${licenseOpen ? "rotate-180" : ""}`}
-              />
-            </button>
-            {licenseOpen && (
-              <div className="px-3.5 pb-3 pt-1.5 border-t border-emerald-500/20 text-[11px] space-y-1 text-slate-700 dark:text-slate-300">
-                <div className="flex items-center justify-between">
-                  <span>{tr(lang, "حالة الترخيص:", "Certificate:")}</span>
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                    {tr(lang, "موقّع ونشط", "Verified & Active")}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>{tr(lang, "قاعدة البيانات المحلية:", "Local IndexedDB:")}</span>
-                  <span className="font-mono">{localDbTelemetry.deviceId}</span>
-                </div>
-                <div className="pt-1 font-mono text-[10px] text-slate-500 break-all" dir="ltr">
-                  {licenseCode}
-                </div>
-              </div>
-            )}
           </div>
 
           {notice && (
@@ -694,6 +611,13 @@ export const AuthSignInCard: React.FC<AuthSignInCardProps> = ({
                 <Mail className="w-4 h-4" />
                 <span>{tr(lang, "إصدار رمز الاستعادة", "Issue Recovery Token")}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => switchMode("signin")}
+                className="w-full py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400"
+              >
+                {tr(lang, "العودة لتسجيل الدخول", "Back to Sign In")}
+              </button>
             </form>
           )}
 
@@ -758,104 +682,134 @@ export const AuthSignInCard: React.FC<AuthSignInCardProps> = ({
                 <KeyRound className="w-4 h-4" />
                 <span>{tr(lang, "تحديث كلمة المرور", "Set New Password")}</span>
               </button>
-            </form>
-          )}
-
-          {onApiToken && mode === "signin" && (
-            <div className="rounded-xl border border-slate-200 dark:border-[#1c382f]">
               <button
                 type="button"
-                onClick={() => setTokenOpen((open) => !open)}
-                aria-expanded={tokenOpen}
-                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300"
+                onClick={() => switchMode("signin")}
+                className="w-full py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400"
               >
-                <span>{tr(lang, "الدخول برمز API / مفتاح التشغيل", "API / Operator Token Sign-In")}</span>
-                <ChevronDown className={`w-4 h-4 transition-transform ${tokenOpen ? "rotate-180" : ""}`} />
+                {tr(lang, "العودة لتسجيل الدخول", "Back to Sign In")}
               </button>
-              {tokenOpen && (
-                <div className="px-3.5 pb-3.5 space-y-2 border-t border-slate-200 dark:border-[#1c382f] pt-2.5">
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    dir="ltr"
-                    value={apiToken}
-                    onChange={(e) => setApiToken(e.target.value)}
-                    placeholder={tr(lang, "الصق الرمز المعتمد هنا", "Paste operator token")}
-                    className={inputCls}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy || !apiToken.trim()}
-                    onClick={() => void handleApiToken()}
-                    className="w-full py-2 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
-                  >
-                    {tr(lang, "التحقق والدخول بالرمز", "Verify & Enter with Token")}
-                  </button>
-                </div>
-              )}
-            </div>
+            </form>
           )}
 
           {children}
 
-          {/* Cloud / LAN / Offline Connection Diagnostic Accordion */}
-          <div className="pt-2 border-t border-slate-200 dark:border-[#193229] space-y-2">
+          {/* Expandable Advanced / API Token & Recovery Disclosure */}
+          <div
+            data-testid="advanced-auth-disclosure"
+            className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/60 dark:bg-[#091511]"
+          >
             <button
               type="button"
-              onClick={() => setLanOpen((prev) => !prev)}
-              aria-expanded={lanOpen}
-              className="w-full flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 py-1"
+              onClick={() => setTokenOpen((open) => !open)}
+              aria-expanded={tokenOpen}
+              className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
               <span className="inline-flex items-center gap-1.5">
-                <Network className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>
-                  {tr(
-                    lang,
-                    "وضع الاتصال (Cloud / LAN / Offline DB)",
-                    "Connection Mode (Cloud / LAN / Offline DB)"
-                  )}
-                </span>
+                <KeyRound className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>{tr(lang, "خيارات متقدمة / رمز API", "Advanced / API Token")}</span>
               </span>
-              <ChevronDown className={`w-4 h-4 transition-transform ${lanOpen ? "rotate-180" : ""}`} />
+              <ChevronDown className={`w-4 h-4 transition-transform ${tokenOpen ? "rotate-180" : ""}`} />
             </button>
+            {tokenOpen && (
+              <div className="px-3.5 pb-3.5 space-y-3 border-t border-slate-200 dark:border-[#1c382f] pt-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => switchMode("forgot")}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0c1d17] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                  >
+                    {tr(lang, "نسيت كلمة المرور؟", "Forgot Password")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode("reset")}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0c1d17] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                  >
+                    {tr(lang, "تعيين برمز الاستعادة", "Enter Recovery Token")}
+                  </button>
+                </div>
 
-            {lanOpen && (
-              <div className="rounded-xl border border-slate-200 dark:border-[#1f3c32] bg-slate-50 dark:bg-[#091511] p-3 text-[11px] space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">{tr(lang, "النطاق النشط:", "Endpoint:")}</span>
-                  <span className="font-mono" dir="ltr">
-                    {hostLabel}
-                  </span>
+                {onApiToken && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-[#1c382f]">
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {tr(lang, "الدخول برمز API / مفتاح التشغيل", "API / Operator Token Sign-In")}
+                    </label>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      dir="ltr"
+                      value={apiToken}
+                      onChange={(e) => setApiToken(e.target.value)}
+                      placeholder={tr(lang, "الصق الرمز المعتمد هنا", "Paste operator token")}
+                      className={inputCls}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !apiToken.trim()}
+                      onClick={() => void handleApiToken()}
+                      className="w-full py-2 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
+                    >
+                      {tr(lang, "التحقق والدخول بالرمز", "Verify & Enter with Token")}
+                    </button>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-slate-200 dark:border-[#1c382f]">
+                  <button
+                    type="button"
+                    onClick={() => setLanOpen((prev) => !prev)}
+                    aria-expanded={lanOpen}
+                    className="w-full flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300 py-1"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Network className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>{tr(lang, "حالة الاتصال وقاعدة البيانات المحلية", "Connection & Local DB Status")}</span>
+                    </span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${lanOpen ? "rotate-180" : ""}`} />
+                  </button>
+                  {lanOpen && (
+                    <div className="mt-2 rounded-lg border border-slate-200 dark:border-[#1f3c32] bg-white dark:bg-[#08130f] p-2.5 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">{tr(lang, "النطاق النشط:", "Endpoint:")}</span>
+                        <span className="font-mono" dir="ltr">{hostLabel}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">{tr(lang, "الجهاز المحلي:", "Local DB:")}</span>
+                        <span className="font-mono">{localDbTelemetry.deviceId}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">{tr(lang, "حالة الخادم:", "Server Probe:")}</span>
+                        <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                          {healthInfo.ok && localDbTelemetry.effectiveOnline
+                            ? `${tr(lang, "متصل", "Connected")} (${healthInfo.latencyMs} ms)`
+                            : tr(lang, "وضع محلي (Offline)", "Offline IndexedDB Vault")}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void probeServerConnection()}
+                        className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
+                      >
+                        {tr(lang, "إعادة فحص الاتصال", "Re-test Connection")}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">{tr(lang, "حالة الخادم:", "Server Probe:")}</span>
-                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                    {healthInfo.ok && localDbTelemetry.effectiveOnline
-                      ? `${tr(lang, "متصل", "Connected")} (${healthInfo.latencyMs} ms)`
-                      : tr(lang, "قاعدة البيانات المحلية (Offline)", "Offline IndexedDB Vault")}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void probeServerConnection()}
-                  className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
-                >
-                  {tr(lang, "إعادة فحص الاتصال", "Re-test Connection")}
-                </button>
               </div>
             )}
-
-            <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5 pt-1">
-              <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-              <span>
-                {tr(
-                  lang,
-                  "بوابة دخول موحدة مشفرة مع عزل كامل للجلسات والمتاجر",
-                  "Standardized encrypted sign-in with strict tenant & session isolation"
-                )}
-              </span>
-            </p>
           </div>
+
+          <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 flex items-center justify-center gap-1.5">
+            <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              {tr(
+                lang,
+                "دخول موحد مشفّر مع توجيه تلقائي لمتجرك وعزل كامل للجلسات",
+                "Encrypted sign-in with automatic store routing & strict tenant isolation"
+              )}
+            </span>
+          </p>
         </div>
       </main>
 
@@ -887,37 +841,62 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
     setAdminLocked,
     activeStaffRole,
     setActiveStaffRole,
+    resolveLoginDestination,
     showToast,
   } = useSpmp();
 
   const [demoRolesOpen, setDemoRolesOpen] = useState(false);
-  const [selectedGlobalSlug, setSelectedGlobalSlug] = useState<string>(
-    activeStore.slug || state.stores[0]?.slug || ""
-  );
   const existingToken = getAuthToken();
 
   const handleSignedIn = (payload: LoginSuccessPayload) => {
-    const user = (payload.user || {}) as Record<string, unknown>;
-    const role = String(user.platform_role || "");
-    if (
-      scope === "global" &&
-      ["SUPER_ADMIN", "PLATFORM_ADMIN", "OPS_SUPPORT"].includes(role)
-    ) {
-      setAdminLocked(false);
+    const dest = resolveLoginDestination(
+      payload,
+      scope === "store" ? activeStore.slug : undefined
+    );
+    if (dest.targetShell === "admin") {
       showToast("تم تسجيل الدخول لإدارة المنصة المركزية", "Signed in to Platform Super-Admin");
-      navigateTo("admin");
       return;
     }
-    const targetSlug = scope === "store" ? activeStore.slug : selectedGlobalSlug;
-    setActiveStoreSlug(targetSlug);
-    setWorkspaceLocked(false);
-    showToast("تم تسجيل الدخول إلى نظام المتجر بنجاح", "Signed in to Store ERP Workspace");
-    navigateTo("workspace", targetSlug);
+    if (dest.targetShell === "workspace" && dest.targetSlug) {
+      showToast("تم تسجيل الدخول إلى نظام المتجر بنجاح", "Signed in to Store ERP Workspace");
+      return;
+    }
+    return tr(
+      lang,
+      "لا يوجد متجر مرتبط بهذا الحساب بعد — يمكنك إطلاق متجرك مجاناً من الصفحة الرئيسية.",
+      "No store workspace is linked to this account yet — launch a free store from the home page."
+    );
+  };
+
+  const handleApiTokenSignIn = async (token: string): Promise<string | void> => {
+    try {
+      const resp = await fetch("/api/v1/auth/verify", {
+        headers: { "X-API-Key": token },
+      });
+      if (!resp.ok) throw new Error("invalid");
+      const info = (await resp.json().catch(() => ({}))) as { is_admin?: boolean };
+      setAuthToken(token, "api");
+      if (info.is_admin && scope === "global") {
+        setAdminLocked(false);
+        navigateTo("admin");
+        return;
+      }
+      const targetSlug = activeStore.slug || state.stores[0]?.slug || "";
+      if (targetSlug) {
+        setActiveStoreSlug(targetSlug);
+        setWorkspaceLocked(false);
+        navigateTo("workspace", targetSlug);
+        return;
+      }
+      return tr(lang, "لم يتم العثور على متجر نشط لهذا الرمز.", "No active store found for this token.");
+    } catch {
+      return tr(lang, "تعذر التحقق من رمز API.", "Could not verify the API token.");
+    }
   };
 
   const handleDemoRoleEnter = (roleId: StaffRoleId) => {
     if (!import.meta.env.DEV || !isDemoDataEnabled()) return;
-    const targetSlug = scope === "store" ? activeStore.slug : selectedGlobalSlug;
+    const targetSlug = activeStore.slug || state.stores[0]?.slug || "";
     setActiveStoreSlug(targetSlug);
     setActiveStaffRole(roleId);
     setWorkspaceLocked(false);
@@ -940,22 +919,23 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
       title={
         scope === "store"
           ? tr(lang, activeStore.nameAr, activeStore.nameEn)
-          : tr(lang, "تسجيل الدخول الموحد للمنصة", "Unified Platform Sign In")
+          : tr(lang, "تسجيل الدخول إلى متجرك", "Sign In to Your Store")
       }
       subtitle={
         scope === "store"
           ? tr(
               lang,
-              "ادخل إلى نظام إدارة الأصناف والمستودعات والمحاسبة والاعتمادات التشغيلية للمنشأة.",
-              "Access your store's catalog, 4-bucket warehouses, accounting, and operational approvals."
+              "أدخل اسم المستخدم أو البريد الإلكتروني وكلمة المرور للدخول إلى مساحة عمل المتجر.",
+              "Enter your username or email and password to open your store workspace."
             )
           : tr(
               lang,
-              "نموذج دخول موحد يوجه حسابك تلقائياً إلى مساحة عمل متجرك المعزولة أو وحدة التشغيل المخصصة.",
-              "Standardized sign-in form routing your account automatically to your authorized workspace."
+              "أدخل اسم المستخدم أو البريد الإلكتروني وكلمة المرور ليتم توجيهك تلقائياً إلى لوحة تحكم متجرك (/app/<slug>).",
+              "Sign in with your username or email and password — your store workspace (/app/<slug>) opens automatically."
             )
       }
       onSignedIn={handleSignedIn}
+      onApiToken={handleApiTokenSignIn}
       existingSession={
         existingToken
           ? {
@@ -964,33 +944,35 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
                   ? tr(lang, activeStore.nameAr, activeStore.nameEn)
                   : tr(lang, "جلسة موثقة حالية", "Authenticated Session"),
               onContinue: () => {
-                const slug = scope === "store" ? activeStore.slug : selectedGlobalSlug;
+                const slug = activeStore.slug || state.stores[0]?.slug || "";
                 setWorkspaceLocked(false);
-                navigateTo("workspace", slug);
+                if (slug) navigateTo("workspace", slug);
+                else navigateTo("landing");
               },
               onSignOut: () => clearAuthToken(),
             }
           : undefined
       }
     >
-      {/* Target Store Picker when on Global Login (#/login) */}
       {scope === "global" && (
-        <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#091511] p-3 space-y-2 text-xs">
-          <label className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-            <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>{tr(lang, "المنشأة / المتجر المستهدف للدخول:", "Target Store Workspace:")}</span>
-          </label>
-          <select
-            value={selectedGlobalSlug}
-            onChange={(e) => setSelectedGlobalSlug(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0c1d17] text-xs font-semibold"
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/20 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-emerald-900 dark:text-emerald-200 font-medium">
+            <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>
+              {tr(
+                lang,
+                "يتم التعرف على متجرك تلقائياً فور تسجيل الدخول.",
+                "Your store is detected automatically upon sign-in."
+              )}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => navigateTo("landing")}
+            className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline whitespace-nowrap"
           >
-            {state.stores.map((s) => (
-              <option key={s.id} value={s.slug}>
-                {tr(lang, s.nameAr, s.nameEn)} ({s.slug})
-              </option>
-            ))}
-          </select>
+            {tr(lang, "ليس لديك متجر؟ أطلق متجرك مجاناً", "New merchant? Launch free")}
+          </button>
         </div>
       )}
 
@@ -1049,12 +1031,11 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
         </p>
         <button
           type="button"
-          onClick={() =>
-            navigateTo(
-              "portal",
-              scope === "store" ? activeStore.slug : selectedGlobalSlug
-            )
-          }
+          onClick={() => {
+            const slug = activeStore.slug || state.stores[0]?.slug || "";
+            if (slug) navigateTo("portal", slug);
+            else navigateTo("marketplace");
+          }}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-600/60 bg-emerald-600/10 hover:bg-emerald-600 text-emerald-800 dark:text-emerald-300 hover:text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
         >
           <UserCheck className="w-3.5 h-3.5" />

@@ -25,6 +25,11 @@ export interface ProcessingModalProps {
   step?: number;
   /** Total cycle steps (defaults to 12 to match the 12-spoke & 12-capsule design) */
   totalSteps?: number;
+  /** Optional guidance shown under error/status callouts */
+  actionHint?: string;
+  /** Optional retry callback rendered as a primary action when status === "error" */
+  onRetry?: () => void;
+  retryLabel?: string;
 }
 
 const TOTAL_SPOKES = 12;
@@ -52,6 +57,9 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
   accentHex,
   step,
   totalSteps = TOTAL_SPOKES,
+  actionHint,
+  onRetry,
+  retryLabel = "إعادة المحاولة / Retry",
 }) => {
   const safeTotal = Math.max(4, Math.min(16, totalSteps));
   const [animatedStep, setAnimatedStep] = useState<number>(1);
@@ -85,6 +93,15 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
 
     return () => window.clearInterval(timer);
   }, [open, status, step, safeTotal]);
+
+  useEffect(() => {
+    if (!open || status === "loading") return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, status, onClose]);
 
   // Auto-resolve brand domain & logo from DOM / current URL when legacy callers omit props
   const resolvedBrand = useMemo(() => {
@@ -238,10 +255,19 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
           <h3 className="text-sm font-bold text-white leading-snug break-words">
             {title}
           </h3>
-          {secondaryLine && (
-            <p className="text-[11px] text-slate-400 leading-relaxed break-words">
-              {secondaryLine}
-            </p>
+          {status === "error" && secondaryLine ? (
+            <div className="mt-1.5 rounded-xl border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-[11px] text-rose-100 leading-relaxed break-words select-text">
+              <p>{secondaryLine}</p>
+              {actionHint && (
+                <p className="mt-1 text-[10px] text-rose-200/80">{actionHint}</p>
+              )}
+            </div>
+          ) : (
+            secondaryLine && (
+              <p className="text-[11px] text-slate-400 leading-relaxed break-words">
+                {secondaryLine}
+              </p>
+            )
           )}
         </div>
 
@@ -279,17 +305,28 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
         </div>
 
         {status !== "loading" && (
-          <button
-            type="button"
-            onClick={onClose}
-            className={`mt-4 w-full py-2 px-4 rounded-xl text-xs font-bold transition-colors ${
-              status === "error"
-                ? "bg-rose-600 hover:bg-rose-500 text-white"
-                : "spmp-identity-btn"
-            }`}
-          >
-            {closeLabel}
-          </button>
+          <div className="mt-4 flex flex-col gap-2">
+            {status === "error" && onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="w-full py-2 px-4 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors"
+              >
+                {retryLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className={`w-full py-2 px-4 rounded-xl text-xs font-bold transition-colors ${
+                status === "error"
+                  ? "bg-rose-600 hover:bg-rose-500 text-white"
+                  : "spmp-identity-btn"
+              }`}
+            >
+              {closeLabel}
+            </button>
+          </div>
         )}
       </div>
     </div>

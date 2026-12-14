@@ -205,7 +205,13 @@ export const PlatformAdminShell: React.FC = () => {
   }, []);
 
   const [adminGateNotice, setAdminGateNotice] = useState("");
-  const [sidebarPinned, setSidebarPinned] = useState<boolean>(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("spmp_admin_sidebar_pinned") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [secondaryGroupOpen, setSecondaryGroupOpen] = useState<boolean>(true);
   const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
@@ -220,6 +226,33 @@ export const PlatformAdminShell: React.FC = () => {
     title: string;
     message?: string;
   }>({ open: false, status: "idle", title: "" });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("spmp_admin_sidebar_pinned", sidebarPinned ? "1" : "0");
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [sidebarPinned]);
+
+  useEffect(() => {
+    const onApiError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ status?: number; message?: string }>).detail;
+      const errMsg = detail?.message || tr(lang, "تعذر تنفيذ العملية على الخادم", "Server operation failed");
+      setProcModal((prev) =>
+        prev.open && prev.status === "loading"
+          ? {
+              open: true,
+              status: "error",
+              title: tr(lang, "فشلت العملية", "Operation Failed"),
+              message: errMsg,
+            }
+          : prev
+      );
+    };
+    window.addEventListener("spmp-api-error", onApiError);
+    return () => window.removeEventListener("spmp-api-error", onApiError);
+  }, [lang]);
 
   const [meData, setMeData] = useState<Record<string, unknown> | null>(null);
   const [adminNotifications, setAdminNotifications] = useState<
@@ -1624,8 +1657,18 @@ export const PlatformAdminShell: React.FC = () => {
             <button
               type="button"
               onClick={handleHeaderMenuToggle}
-              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f1828] spmp-identity-border-hover transition-colors shrink-0"
-              title={tr(lang, "فتح القائمة / تثبيت القائمة الجانبية", "Open Menu / Pin Sidebar")}
+              aria-expanded={sidebarPinned}
+              className={`min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg border spmp-identity-border-hover transition-all duration-150 shrink-0 ${
+                sidebarPinned
+                  ? "spmp-identity-border spmp-identity-soft-bg shadow-xs"
+                  : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f1828]"
+              }`}
+              title={
+                sidebarPinned
+                  ? tr(lang, "طي القائمة الجانبية", "Collapse Sidebar")
+                  : tr(lang, "فتح / تثبيت القائمة الجانبية", "Expand & Pin Sidebar")
+              }
+              aria-label={tr(lang, "فتح أو طي القائمة الجانبية", "Toggle Navigation Menu")}
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -4652,6 +4695,11 @@ export const PlatformAdminShell: React.FC = () => {
         status={procModal.status}
         title={procModal.title}
         message={procModal.message}
+        actionHint={tr(
+          lang,
+          "تحقق من صحة البيانات أو حالة جلسة المشرف العام ثم أعد المحاولة.",
+          "Verify the submitted values or Super-Admin session and try again."
+        )}
         onClose={() => setProcModal((m) => ({ ...m, open: false }))}
       />
     </div>

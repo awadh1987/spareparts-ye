@@ -27,6 +27,7 @@ import {
 } from "../../utils/formatters.ts";
 import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
+import { WorkflowProcessStepper, type WorkflowStageItem } from "./StoreLaunchAndWorkflowGuide.tsx";
 
 type ProcurementSubTab = "pos_grn" | "bills" | "vendors";
 
@@ -122,6 +123,75 @@ export const InboundProcurementView: React.FC = () => {
 
   const unpaidBillsTotalCount = storeVendorBills.filter((b) => b.status !== "paid").length;
 
+  const p2pStepper = useMemo(() => {
+    const openPos = storePurchaseOrders.filter((p) => p.status !== "grn_posted").length;
+    const postedGrns = storeGrns.length;
+    const paidBills = storeVendorBills.filter((b) => b.status === "paid").length;
+
+    let currentIdx = 0;
+    let nextStepAr = "أنشئ أمر شراء (PO) لمورد معتمد لبدء دورة التوريد.";
+    let nextStepEn = "Create a Purchase Order (PO) to start an inbound procurement cycle.";
+    let nextActionLabelAr = "+ أمر شراء جديد";
+    let nextActionLabelEn = "+ New PO";
+    let nextSubTab: ProcurementSubTab = "pos_grn";
+
+    if (unpaidBillsTotalCount > 0) {
+      currentIdx = 2;
+      nextStepAr = `يوجد ${unpaidBillsTotalCount} فاتورة مورد مطابقة بانتظار السداد من الخزينة.`;
+      nextStepEn = `${unpaidBillsTotalCount} 3-way matched vendor bill(s) awaiting payment settlement.`;
+      nextActionLabelAr = "مراجعة فواتير الموردين";
+      nextActionLabelEn = "Open Vendor Bills";
+      nextSubTab = "bills";
+    } else if (openPos > 0) {
+      currentIdx = 1;
+      nextStepAr = `يوجد ${openPos} أمر شراء مفتوح — نفّذ الاستلام وفحص الجودة (GRN) لتحديث متوسط التكلفة WAC.`;
+      nextStepEn = `${openPos} open PO(s) — post QC GRN receipt to update WAC stock valuation.`;
+      nextActionLabelAr = "استلام GRN";
+      nextActionLabelEn = "Receive GRN";
+      nextSubTab = "pos_grn";
+    } else if (paidBills > 0) {
+      currentIdx = 3;
+      nextStepAr = `تم سداد ${paidBills} فاتورة مورد بنجاح وتحديث دفتر الأستاذ العام.`;
+      nextStepEn = `${paidBills} vendor bill(s) paid and reconciled in the general ledger.`;
+      nextActionLabelAr = "سجل الفواتير المسددة";
+      nextActionLabelEn = "View Paid Bills";
+      nextSubTab = "bills";
+    }
+
+    const stages: WorkflowStageItem[] = [
+      {
+        id: "po",
+        labelAr: "أمر الشراء PO",
+        labelEn: "PO",
+        count: storePurchaseOrders.length,
+        state: currentIdx > 0 ? "completed" : "active",
+      },
+      {
+        id: "grn",
+        labelAr: "الاستلام GRN (WAC)",
+        labelEn: "GRN (WAC)",
+        count: postedGrns,
+        state: currentIdx > 1 ? "completed" : currentIdx === 1 ? "active" : "upcoming",
+      },
+      {
+        id: "bill",
+        labelAr: "المطابقة الثلاثية",
+        labelEn: "3-Way Bill",
+        count: unpaidBillsTotalCount,
+        state: currentIdx > 2 ? "completed" : currentIdx === 2 ? "active" : "upcoming",
+      },
+      {
+        id: "payment",
+        labelAr: "السداد للمورد",
+        labelEn: "Payment",
+        count: paidBills,
+        state: currentIdx === 3 ? "active" : "upcoming",
+      },
+    ];
+
+    return { stages, nextStepAr, nextStepEn, nextActionLabelAr, nextActionLabelEn, nextSubTab };
+  }, [storePurchaseOrders, storeGrns.length, storeVendorBills, unpaidBillsTotalCount]);
+
   const openGrnModal = (po: PurchaseOrderRecord) => {
     const firstLine = po.lines[0];
     setReceivingPo(po);
@@ -203,6 +273,21 @@ export const InboundProcurementView: React.FC = () => {
       <RbacReadOnlyBanner
         permission="manage_procurement"
         secondaryPermission="manage_warehouse_stock"
+      />
+
+      <WorkflowProcessStepper
+        lang={lang}
+        variant="p2p"
+        stages={p2pStepper.stages}
+        nextStepAr={p2pStepper.nextStepAr}
+        nextStepEn={p2pStepper.nextStepEn}
+        nextActionLabelAr={p2pStepper.nextActionLabelAr}
+        nextActionLabelEn={p2pStepper.nextActionLabelEn}
+        onNextAction={() => setSubTab(p2pStepper.nextSubTab)}
+        onSelectStage={(stageId) => {
+          if (stageId === "bill" || stageId === "payment") setSubTab("bills");
+          else setSubTab("pos_grn");
+        }}
       />
 
       {/* Top Summary & Segmented Sub-Navigation */}

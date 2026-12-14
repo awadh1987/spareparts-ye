@@ -21,7 +21,7 @@ import type {
   WarehouseStockBucket,
   WorkshopClientAccount,
 } from "../types/spmp.ts";
-import { getAuthToken } from "../utils/authSession.ts";
+import { clearAuthToken, getAuthToken, getAuthTokenKind } from "../utils/authSession.ts";
 import { extractStoreSlugFromLocation, storeBrandAssetUrl } from "../utils/brandUrls.ts";
 import { normalizeIdentityTheme } from "../utils/identityThemes.ts";
 import { isDemoDataEnabled, type SpmpSeedState } from "../data/mockSpmpData.ts";
@@ -33,6 +33,31 @@ import {
 
 type Row = Record<string, unknown>;
 const token = () => getAuthToken();
+const staffToken = (): string => {
+  const tok = token();
+  if (!tok || tok.startsWith("spmp_portal_")) return "";
+  return tok;
+};
+
+export function isStaffOrAdminSurface(): boolean {
+  if (typeof window === "undefined") return false;
+  const hash = (window.location.hash || "").trim();
+  const routePath = hash.startsWith("#/") ? hash.slice(1) : window.location.pathname || "/";
+  if (
+    routePath === "/app" ||
+    routePath.startsWith("/app/") ||
+    routePath === "/admin" ||
+    routePath.startsWith("/admin/")
+  ) {
+    return true;
+  }
+  if ((routePath === "/" || routePath === "") && typeof document !== "undefined") {
+    const surface =
+      document.documentElement.dataset.initialSection || document.body?.dataset.surface || "";
+    return surface === "workspace" || surface === "admin";
+  }
+  return false;
+}
 const num = (value: unknown, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 const str = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
 const list = (value: unknown): Row[] =>
@@ -60,7 +85,7 @@ export class LiveApiError extends Error {
 function buildHeaders(storeSlug?: string, includeAuth = false, extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
   if (storeSlug) headers["X-Tenant-Slug"] = storeSlug;
-  const tok = token();
+  const tok = staffToken();
   if (includeAuth && tok) {
     headers["Authorization"] = `Bearer ${tok}`;
     headers["X-API-Key"] = tok;
@@ -376,8 +401,55 @@ function mergeById<T extends { id: string }>(seedItems: T[], remoteItems: T[]): 
   return Array.from(map.values());
 }
 
-export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState> {
-  const storesRows = await get(token() ? "/api/v1/tenants" : "/api/v1/public/tenants", undefined, !!token());
+export interface LoadLiveStateOptions {
+  allowStaffEndpoints?: boolean;
+  targetStoreSlug?: string;
+}
+
+export async function loadLiveState(
+  seed: SpmpSeedState,
+  options?: LoadLiveStateOptions
+): Promise<SpmpSeedState> {
+  const allowStaff = options?.allowStaffEndpoints ?? isStaffOrAdminSurface();
+  let activeStaffTok = allowStaff ? staffToken() : "";
+  if (activeStaffTok) {
+    try {
+      const probe = await fetch("/api/v1/auth/me", {
+        headers: {
+          Authorization: `Bearer ${activeStaffTok}`,
+          "X-API-Key": activeStaffTok,
+        },
+      });
+      if (!probe.ok) {
+        activeStaffTok = "";
+      } else {
+        const me = (await probe.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!me || me.authenticated !== true) {
+          activeStaffTok = "";
+          if (getAuthTokenKind() === "session") {
+            clearAuthToken();
+          }
+        }
+      }
+    } catch {
+      // Keep token on transient network error; subsequent fetches remain guarded
+    }
+  }
+
+  let storesRows = await get(
+    activeStaffTok ? "/api/v1/tenants" : "/api/v1/public/tenants",
+    undefined,
+    Boolean(activeStaffTok)
+  );
+  if (activeStaffTok && !Array.isArray(storesRows)) {
+    activeStaffTok = "";
+    storesRows = await get("/api/v1/public/tenants");
+  }
+  const authorizedStaffSlugs = new Set<string>(
+    activeStaffTok && Array.isArray(storesRows)
+      ? storesRows.map((r) => asStore(r).slug).filter(Boolean)
+      : []
+  );
   const remoteStores = storesRows?.length ? storesRows.map(asStore) : [];
   const storeMap = new Map<string, StoreRecord>();
   // Production: server is always authoritative for stores and server-backed records.
@@ -428,11 +500,15 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
   const workshopClients: WorkshopClientAccount[] = [];
 
   for (const store of stores) {
+    const canFetchStoreStaff =
+      Boolean(activeStaffTok) &&
+      authorizedStaffSlugs.has(store.slug) &&
+      (!options?.targetStoreSlug || store.slug === options.targetStoreSlug);
     const [partRows, warehouseRows, bucketRows, movementRows] = await Promise.all([
       get(`/api/v1/parts?tenant_slug=${encodeURIComponent(store.slug)}&limit=200`, store.slug),
       get(`/api/v1/warehouses?tenant_slug=${encodeURIComponent(store.slug)}`, store.slug),
-      token() ? get("/api/v1/inventory", store.slug, true) : Promise.resolve(undefined),
-      token() ? get(`/api/v1/stock/movements?limit=200&tenant_slug=${encodeURIComponent(store.slug)}`, store.slug, true) : Promise.resolve(undefined),
+      canFetchStoreStaff ? get("/api/v1/inventory", store.slug, true) : Promise.resolve(undefined),
+      canFetchStoreStaff ? get(`/api/v1/stock/movements?limit=200&tenant_slug=${encodeURIComponent(store.slug)}`, store.slug, true) : Promise.resolve(undefined),
     ]);
     if (partRows) parts.push(...partRows.map(asPart));
     if (warehouseRows)
@@ -485,7 +561,7 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
           createdAt: str(row.created_at),
         }))
       );
-    if (token()) {
+    if (canFetchStoreStaff) {
       const [
         orderRows,
         rfqRows,
@@ -788,7 +864,7 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
         })
       : items;
 
-  const authed = Boolean(token());
+  const authed = Boolean(activeStaffTok) && authorizedStaffSlugs.size > 0;
   return {
     ...seed,
     stores,

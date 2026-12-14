@@ -22,10 +22,12 @@ import {
   Plus,
   PlusCircle,
   Printer,
+  Search,
   Send,
   ShieldCheck,
   ShoppingBag,
   Star,
+  Store,
   Sun,
   Trash2,
   Truck,
@@ -41,7 +43,8 @@ import {
   BrandedPrintModal,
   type BrandedPrintDocument,
 } from "../components/BrandedPrintModal.tsx";
-import { CartDrawer } from "../components/CartDrawerAndOrderCheck.tsx";
+import { CartDrawer, OrderStatusLookupModal } from "../components/CartDrawerAndOrderCheck.tsx";
+import { QuickPartRfqDrawer } from "../components/QuickPartRfqDrawer.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
@@ -181,6 +184,8 @@ export const StoreClientPortalShell: React.FC = () => {
   const [guestAuthTab, setGuestAuthTab] = useState<GuestAuthSubTab>("login");
   const [portalTab, setPortalTab] = useState<ClientPortalTabId>("new_order");
   const [printDoc, setPrintDoc] = useState<BrandedPrintDocument | null>(null);
+  const [quickRfqOpen, setQuickRfqOpen] = useState<boolean>(false);
+  const [orderCheckOpen, setOrderCheckOpen] = useState<boolean>(false);
   const [portalToken, setPortalToken] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     try {
@@ -191,9 +196,15 @@ export const StoreClientPortalShell: React.FC = () => {
   });
   const [portalNotifications, setPortalNotifications] = useState<NotificationFeedItem[]>([]);
   const [portalUnreadCount, setPortalUnreadCount] = useState<number>(0);
+  const [portalSessionVerified, setPortalSessionVerified] = useState<boolean>(false);
+  const [loginSubmitting, setLoginSubmitting] = useState<boolean>(false);
+  const [regSubmitting, setRegSubmitting] = useState<boolean>(false);
+  const loginInFlightRef = React.useRef<boolean>(false);
+  const regInFlightRef = React.useRef<boolean>(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    setPortalSessionVerified(false);
     try {
       setPortalToken(sessionStorage.getItem(`spmp_portal_token:${activeStore.slug}`));
     } catch {
@@ -201,8 +212,74 @@ export const StoreClientPortalShell: React.FC = () => {
     }
   }, [activeStore.slug]);
 
+  useEffect(() => {
+    let active = true;
+    const slug = activeStore?.slug;
+    if (!slug || !portalToken) {
+      setPortalSessionVerified(false);
+      return;
+    }
+
+    const hydratePortalSession = async () => {
+      try {
+        const res = await fetch("/api/v1/portal/me", {
+          headers: {
+            Authorization: `Bearer ${portalToken}`,
+            "X-Tenant-Slug": slug,
+          },
+        });
+        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!active) return;
+
+        if (!res.ok || !data || data.authenticated !== true || !data.client || typeof data.client !== "object") {
+          try {
+            sessionStorage.removeItem(`spmp_portal_token:${slug}`);
+          } catch {
+            // ignore
+          }
+          setPortalToken(null);
+          setPortalSessionVerified(false);
+          setPortalNotifications([]);
+          setPortalUnreadCount(0);
+          return;
+        }
+
+        const c = data.client as Record<string, unknown>;
+        setPortalSessionVerified(true);
+        const remoteId = typeof c.id === "string" ? c.id : "";
+        if (!activeClient || (remoteId && activeClient.id !== remoteId)) {
+          registerWorkshopClient({
+            storeSlug: slug,
+            nameAr: String(c.workshop_name || ""),
+            nameEn: String(c.workshop_name || ""),
+            contactPerson: String(c.contact_name || c.workshop_name || ""),
+            phone: String(c.phone || ""),
+            email: typeof c.email === "string" ? c.email : undefined,
+            cityAr: activeStore.cityAr || "",
+            pinCode: "••••",
+            creditLimit: Number(c.credit_limit || 0),
+            autoActivate: String(c.status || "ACTIVE").toUpperCase() === "ACTIVE",
+            skipServerPersist: true,
+            silent: true,
+            remoteId,
+            remoteCode: typeof c.client_code === "string" ? c.client_code : undefined,
+            remoteCoaCode: typeof c.coa_account_code === "string" ? c.coa_account_code : undefined,
+          });
+        }
+      } catch {
+        // Ignore transient offline error during portal session probe
+      }
+    };
+
+    void hydratePortalSession();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStore.slug, portalToken]);
+
   const loadPortalNotifications = useCallback(async () => {
-    if (!activeStore?.slug || !portalToken) return;
+    if (!activeStore?.slug || !portalToken || !portalSessionVerified) return;
     const hdrs: Record<string, string> = {
       Authorization: `Bearer ${portalToken}`,
       "X-Tenant-Slug": activeStore.slug,
@@ -245,7 +322,7 @@ export const StoreClientPortalShell: React.FC = () => {
     } catch {
       // Keep cached portal alerts when offline
     }
-  }, [activeStore.slug, portalToken]);
+  }, [activeStore.slug, portalToken, portalSessionVerified]);
 
   useEffect(() => {
     void loadPortalNotifications();
@@ -570,85 +647,249 @@ export const StoreClientPortalShell: React.FC = () => {
   // Handlers
   const handleClientLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loginInFlightRef.current || loginSubmitting) return;
     setAuthError("");
-    const client = loginWorkshopClient(activeStore.slug, loginId, loginPin);
-    if (!client) {
+    const ident = loginId.trim();
+    const pin = loginPin.trim();
+    if (!ident || !pin) {
       setAuthError(
-        tr(
-          lang,
-          "بيانات العميل أو رمز PIN غير صحيح. جرّب إحدى بطاقات العملاء المعتمدة أدناه أو سجّل حساباً جديداً.",
-          "Invalid phone/email or PIN. Use a verified workshop card below or register a new account."
-        )
+        tr(lang, "أدخل رقم الجوال أو البريد الإلكتروني مع رمز PIN.", "Enter mobile/email and PIN.")
       );
       return;
     }
-    void fetch(`/api/v1/stores/${encodeURIComponent(activeStore.slug)}/portal/auth`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identifier: loginId.trim(), pin_code: loginPin }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: Record<string, unknown> | null) => {
-        if (data && typeof data.access_token === "string") {
-          try {
-            sessionStorage.setItem(`spmp_portal_token:${activeStore.slug}`, data.access_token);
-          } catch {
-            // ignore
-          }
-          setPortalToken(data.access_token);
+
+    loginInFlightRef.current = true;
+    setLoginSubmitting(true);
+    try {
+      const res = await fetch(
+        `/api/v1/stores/${encodeURIComponent(activeStore.slug)}/portal/login`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier: ident, password: pin }),
         }
-      })
-      .catch(() => undefined);
-    setLoginPin("");
+      );
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (res.ok && data && typeof data.access_token === "string") {
+        try {
+          sessionStorage.setItem(`spmp_portal_token:${activeStore.slug}`, data.access_token);
+        } catch {
+          // ignore
+        }
+        setPortalToken(data.access_token);
+        setPortalSessionVerified(true);
+        const c = (data.client && typeof data.client === "object"
+          ? data.client
+          : null) as Record<string, unknown> | null;
+        if (c) {
+          registerWorkshopClient({
+            storeSlug: activeStore.slug,
+            nameAr: String(c.workshop_name || ident),
+            nameEn: String(c.workshop_name || ident),
+            contactPerson: String(c.contact_name || c.workshop_name || ident),
+            phone: String(c.phone || ""),
+            email: typeof c.email === "string" ? c.email : undefined,
+            cityAr: activeStore.cityAr || "",
+            pinCode: pin,
+            creditLimit: Number(c.credit_limit || 0),
+            autoActivate: String(c.status || "ACTIVE").toUpperCase() === "ACTIVE",
+            skipServerPersist: true,
+            silent: true,
+            remoteId: typeof c.id === "string" ? c.id : undefined,
+            remoteCode: typeof c.client_code === "string" ? c.client_code : undefined,
+            remoteCoaCode: typeof c.coa_account_code === "string" ? c.coa_account_code : undefined,
+          });
+        }
+        setLoginPin("");
+        setPortalTab("new_order");
+        return;
+      }
+
+      if (isDemoDataEnabled()) {
+        const localDemoClient = loginWorkshopClient(activeStore.slug, ident, pin);
+        if (localDemoClient) {
+          setLoginPin("");
+          setPortalTab("new_order");
+          return;
+        }
+      }
+
+      const detail =
+        data && typeof data.detail === "string"
+          ? data.detail
+          : tr(
+              lang,
+              "بيانات العميل أو رمز PIN غير صحيح. تأكد من المدخلات أو سجّل حساباً جديداً.",
+              "Invalid mobile/email or PIN. Check your details or register a new account."
+            );
+      setAuthError(detail);
+    } catch {
+      if (isDemoDataEnabled()) {
+        const localDemoClient = loginWorkshopClient(activeStore.slug, ident, pin);
+        if (localDemoClient) {
+          setLoginPin("");
+          setPortalTab("new_order");
+          return;
+        }
+      }
+      setAuthError(
+        tr(
+          lang,
+          "تعذر الاتصال بالخادم للتحقق من بيانات الدخول.",
+          "Could not reach server to verify portal credentials."
+        )
+      );
+    } finally {
+      loginInFlightRef.current = false;
+      setLoginSubmitting(false);
+    }
   };
 
   const handleClientRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (regInFlightRef.current || regSubmitting) return;
     setAuthError("");
-    if (regPin.trim().length < 4) {
-      setAuthError(tr(lang, "رمز PIN يجب ألا يقل عن 4 خانات.", "PIN must be at least 4 characters."));
+
+    const fullName = regNameAr.trim();
+    const contactName = (regContact.trim() || fullName).trim();
+    const rawPhone = regPhone.trim();
+    const phoneDigits = rawPhone.replace(/\D/g, "");
+    const cleanEmail = regEmail.trim().toLowerCase();
+    const cleanPin = regPin.trim();
+
+    if (fullName.length < 2) {
+      setAuthError(
+        tr(
+          lang,
+          "يرجى إدخال اسم الورشة أو العميل (حرفان على الأقل).",
+          "Please enter the workshop or client name (at least 2 characters)."
+        )
+      );
       return;
     }
-    const created = registerWorkshopClient({
-      storeSlug: activeStore.slug,
-      nameAr: regNameAr,
-      nameEn: regNameAr,
-      contactPerson: regContact || regNameAr,
-      phone: regPhone,
-      email: regEmail,
-      cityAr: regCity || activeStore.cityAr,
-      taxOrCrNumber: regTaxCr,
-      pinCode: regPin.trim(),
-      autoActivate: true,
-    });
-    if (created) {
-      void fetch(`/api/v1/stores/${encodeURIComponent(activeStore.slug)}/portal/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name_ar: regNameAr,
-          contact_person: regContact || regNameAr,
-          phone: regPhone,
-          email: regEmail,
-          city_ar: regCity,
-          tax_or_cr_number: regTaxCr,
-          pin_code: regPin.trim(),
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: Record<string, unknown> | null) => {
-          if (data && typeof data.access_token === "string") {
-            try {
-              sessionStorage.setItem(`spmp_portal_token:${activeStore.slug}`, data.access_token);
-            } catch {
-              // ignore
-            }
-            setPortalToken(data.access_token);
+    if (phoneDigits.length < 7) {
+      setAuthError(
+        tr(
+          lang,
+          "يرجى إدخال رقم جوال صالح (7 أرقام على الأقل).",
+          "Please enter a valid phone number (at least 7 digits)."
+        )
+      );
+      return;
+    }
+    if (cleanEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+      setAuthError(
+        tr(lang, "البريد الإلكتروني غير صالح.", "Please enter a valid email address.")
+      );
+      return;
+    }
+    if (cleanPin.length < 4) {
+      setAuthError(
+        tr(
+          lang,
+          "رمز الدخول PIN يجب ألا يقل عن 4 خانات.",
+          "PIN must be at least 4 characters."
+        )
+      );
+      return;
+    }
+
+    regInFlightRef.current = true;
+    setRegSubmitting(true);
+    try {
+      const payload: Record<string, unknown> = {
+        full_name: fullName,
+        workshop_name: fullName,
+        contact_name: contactName,
+        phone: rawPhone,
+        pin: cleanPin,
+        pin_code: cleanPin,
+        password: cleanPin,
+      };
+      if (cleanEmail) {
+        payload.email = cleanEmail;
+      }
+
+      const res = await fetch(
+        `/api/v1/stores/${encodeURIComponent(activeStore.slug)}/portal/register`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!res.ok || !data || typeof data.access_token !== "string") {
+        let serverDetail = tr(
+          lang,
+          "تعذر إتمام التسجيل. تحقق من صحة البيانات المدخلة.",
+          "Could not complete registration. Please check the submitted fields."
+        );
+        if (data && typeof data.detail === "string") {
+          serverDetail = data.detail;
+        } else if (data && Array.isArray(data.detail) && data.detail.length > 0) {
+          const firstErr = data.detail[0] as Record<string, unknown> | undefined;
+          if (firstErr && typeof firstErr.msg === "string") {
+            serverDetail = firstErr.msg;
           }
-        })
-        .catch(() => undefined);
+        }
+        setAuthError(serverDetail);
+        return;
+      }
+
+      try {
+        sessionStorage.setItem(`spmp_portal_token:${activeStore.slug}`, data.access_token);
+      } catch {
+        // ignore
+      }
+      setPortalToken(data.access_token);
+      setPortalSessionVerified(true);
+
+      const remoteClient = (
+        data.client && typeof data.client === "object" ? data.client : null
+      ) as Record<string, unknown> | null;
+
+      registerWorkshopClient({
+        storeSlug: activeStore.slug,
+        nameAr: String(remoteClient?.workshop_name || fullName),
+        nameEn: String(remoteClient?.workshop_name || fullName),
+        contactPerson: String(remoteClient?.contact_name || contactName),
+        phone: String(remoteClient?.phone || rawPhone),
+        email:
+          typeof remoteClient?.email === "string"
+            ? remoteClient.email
+            : cleanEmail || undefined,
+        cityAr: regCity || activeStore.cityAr,
+        taxOrCrNumber: regTaxCr,
+        pinCode: cleanPin,
+        creditLimit:
+          remoteClient && remoteClient.credit_limit !== undefined
+            ? Number(remoteClient.credit_limit)
+            : undefined,
+        autoActivate: true,
+        skipServerPersist: true,
+        remoteId: typeof remoteClient?.id === "string" ? remoteClient.id : undefined,
+        remoteCode:
+          typeof remoteClient?.client_code === "string" ? remoteClient.client_code : undefined,
+        remoteCoaCode:
+          typeof remoteClient?.coa_account_code === "string"
+            ? remoteClient.coa_account_code
+            : undefined,
+      });
+
       setRegPin("");
       setPortalTab("new_order");
+    } catch {
+      setAuthError(
+        tr(
+          lang,
+          "تعذر الاتصال بالخادم لإتمام التسجيل. حاول مرة أخرى.",
+          "Network error while registering portal account. Please try again."
+        )
+      );
+    } finally {
+      regInFlightRef.current = false;
+      setRegSubmitting(false);
     }
   };
 
@@ -1377,15 +1618,26 @@ export const StoreClientPortalShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  const tokToRevoke = portalToken;
                   try {
                     sessionStorage.removeItem(`spmp_portal_token:${activeStore.slug}`);
                   } catch {
                     // ignore
                   }
                   setPortalToken(null);
+                  setPortalSessionVerified(false);
                   setPortalNotifications([]);
                   setPortalUnreadCount(0);
                   logoutWorkshopClient(activeStore.slug);
+                  if (tokToRevoke && activeStore.slug) {
+                    void fetch(
+                      `/api/v1/stores/${encodeURIComponent(activeStore.slug)}/portal/logout`,
+                      {
+                        method: "POST",
+                        headers: { Authorization: `Bearer ${tokToRevoke}` },
+                      }
+                    ).catch(() => undefined);
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/60 bg-rose-500/10 hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white font-bold transition-colors whitespace-nowrap shrink-0"
               >
@@ -1409,6 +1661,42 @@ export const StoreClientPortalShell: React.FC = () => {
               <MessageCircle className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{tr(lang, "واتساب", "WhatsApp")}</span>
             </a>
+
+            <button
+              type="button"
+              onClick={() => setQuickRfqOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all duration-150 whitespace-nowrap shrink-0 font-bold"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>{tr(lang, "طلب قطعة سريع", "Quick RFQ")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOrderCheckOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#1f3d33] bg-slate-50 dark:bg-[#0c1d17] text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:bg-emerald-50/60 dark:hover:bg-[#112820] transition-colors whitespace-nowrap shrink-0 font-semibold"
+            >
+              <Search className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{tr(lang, "تتبع طلب", "Track Order")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo("storefront", activeStore.slug)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#1f3d33] bg-slate-50 dark:bg-[#0c1d17] text-slate-700 dark:text-slate-200 hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0 font-semibold"
+            >
+              <Store className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{tr(lang, "واجهة المتجر", "Storefront")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo("marketplace")}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#1f3d33] bg-slate-50 dark:bg-[#0c1d17] text-slate-700 dark:text-slate-200 hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0 font-semibold"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{tr(lang, "السوق الموحد", "Marketplace")}</span>
+            </button>
 
             <button
               type="button"
@@ -1601,9 +1889,12 @@ export const StoreClientPortalShell: React.FC = () => {
 
                       <button
                         type="submit"
-                        className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors"
+                        disabled={loginSubmitting}
+                        className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold transition-colors"
                       >
-                        {tr(lang, "دخول إلى حساب العميل", "Sign In to Client Account")}
+                        {loginSubmitting
+                          ? tr(lang, "جارٍ تسجيل الدخول...", "Signing in...")
+                          : tr(lang, "دخول إلى حساب العميل", "Sign In to Client Account")}
                       </button>
                     </form>
                   )}
@@ -1723,13 +2014,16 @@ export const StoreClientPortalShell: React.FC = () => {
                       <div className="sm:col-span-2 pt-1">
                         <button
                           type="submit"
-                          className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors"
+                          disabled={regSubmitting}
+                          className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold transition-colors"
                         >
-                          {tr(
-                            lang,
-                            "إنشاء حساب العميل وفتح حساب فرعي (1121xx)",
-                            "Create Workshop Account & Open AR Sub-Ledger"
-                          )}
+                          {regSubmitting
+                            ? tr(lang, "جارٍ إنشاء الحساب...", "Creating account...")
+                            : tr(
+                                lang,
+                                "إنشاء حساب العميل وفتح حساب فرعي (1121xx)",
+                                "Create Workshop Account & Open AR Sub-Ledger"
+                              )}
                         </button>
                       </div>
                     </form>
@@ -3262,6 +3556,26 @@ export const StoreClientPortalShell: React.FC = () => {
       />
 
       <CartDrawer storeSlugContext={activeStore.slug} />
+
+      <OrderStatusLookupModal
+        open={orderCheckOpen}
+        onClose={() => setOrderCheckOpen(false)}
+        storeSlugFilter={activeStore.slug}
+      />
+
+      <QuickPartRfqDrawer
+        open={quickRfqOpen}
+        onClose={() => setQuickRfqOpen(false)}
+        lang={lang}
+        stores={state.stores}
+        defaultStoreSlug={activeStore.slug}
+        lockStore
+        initialPartQuery={catalogSearch}
+        initialMake={catalogBrandFilter}
+        defaultCustomerName={activeClient?.nameAr}
+        defaultCustomerPhone={activeClient?.phone}
+        onSubmitRfq={submitRfq}
+      />
     </div>
   );
 };

@@ -27,6 +27,7 @@ import {
 import { SpmpGoogleMapsHub } from "../SpmpGoogleMapsHub.tsx";
 import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
+import { WorkflowProcessStepper, type WorkflowStageItem } from "./StoreLaunchAndWorkflowGuide.tsx";
 
 export const OutboundDispatchPodView: React.FC = () => {
   const {
@@ -63,10 +64,79 @@ export const OutboundDispatchPodView: React.FC = () => {
     [state.orders, activeStore.slug]
   );
 
+  const storeRfqs = useMemo(
+    () => state.rfqs.filter((r) => r.storeSlug === activeStore.slug),
+    [state.rfqs, activeStore.slug]
+  );
+
   const storeTrips = useMemo(
     () => state.dispatchTrips.filter((t) => t.storeSlug === activeStore.slug),
     [state.dispatchTrips, activeStore.slug]
   );
+
+  const o2cDispatchStepper = useMemo(() => {
+    const openRfqs = storeRfqs.filter((r) => r.status === "open").length;
+    const quotedRfqs = storeRfqs.filter((r) => r.status === "quoted").length;
+    const submittedOrders = storeOrders.filter((o) => o.status === "submitted").length;
+    const confirmedPickCount = storeOrders.filter((o) => o.status === "confirmed").length;
+    const stagedCount = storeOrders.filter((o) => o.status === "staged" && !o.dispatchTripId).length;
+    const inTransitCount = storeTrips.filter(
+      (t) => t.status === "trip_planned" || t.status === "in_transit"
+    ).length;
+    const deliveredCount = storeTrips.filter(
+      (t) => t.status === "delivered" || t.status === "partial_return"
+    ).length;
+
+    let currentIdx = 3;
+    let nextStepAr = "تابع التحضير (Pick/Pack) ثم أنشئ رحلة توصيل لتوثيق إثبات التسليم (POD).";
+    let nextStepEn = "Stage confirmed orders with Pick/Pack, then dispatch a trip to capture POD.";
+    if (confirmedPickCount > 0) {
+      currentIdx = 3;
+      nextStepAr = `يوجد ${confirmedPickCount} طلب مؤكد بانتظار التحضير والتغليف (reserved -> staged).`;
+      nextStepEn = `${confirmedPickCount} confirmed order(s) waiting for Pick & Pack staging.`;
+    } else if (stagedCount > 0 || inTransitCount > 0) {
+      currentIdx = 4;
+      nextStepAr =
+        inTransitCount > 0
+          ? `يوجد ${inTransitCount} رحلة قيد التوصيل بانتظار تأكيد POD.`
+          : `يوجد ${stagedCount} شحنة جاهزة لإنشاء رحلة توصيل (Dispatch Trip).`;
+      nextStepEn =
+        inTransitCount > 0
+          ? `${inTransitCount} active dispatch trip(s) awaiting POD confirmation.`
+          : `${stagedCount} staged order(s) ready to assign to a dispatch trip.`;
+    } else if (deliveredCount > 0) {
+      currentIdx = 5;
+      nextStepAr = `تم توثيق ${deliveredCount} رحلة تسليم POD — راجع الفواتير والتحصيل في الخزينة.`;
+      nextStepEn = `${deliveredCount} trip(s) delivered with POD — proceed to invoicing & settlement.`;
+    }
+
+    const counts = [
+      openRfqs,
+      quotedRfqs,
+      submittedOrders + confirmedPickCount,
+      confirmedPickCount,
+      stagedCount + inTransitCount,
+      deliveredCount,
+    ];
+    const meta = [
+      ["rfq", "طلب RFQ", "RFQ"],
+      ["quote", "عرض سعر", "Quote"],
+      ["order", "الطلب", "Order"],
+      ["pick_pack", "التحضير", "Pick/Pack"],
+      ["dispatch_pod", "التوصيل POD", "Dispatch/POD"],
+      ["settlement", "الفوترة والتحصيل", "Invoice/Settlement"],
+    ] as const;
+
+    const stages: WorkflowStageItem[] = meta.map(([id, labelAr, labelEn], idx) => ({
+      id,
+      labelAr,
+      labelEn,
+      count: counts[idx],
+      state: idx < currentIdx ? "completed" : idx === currentIdx ? "active" : "upcoming",
+    }));
+
+    return { stages, nextStepAr, nextStepEn };
+  }, [storeRfqs, storeOrders, storeTrips]);
 
   const confirmedOrdersForPick = useMemo(
     () => storeOrders.filter((o) => o.status === "confirmed"),
@@ -216,6 +286,14 @@ export const OutboundDispatchPodView: React.FC = () => {
           permission={!canDispatch ? "manage_dispatch_pod" : "manage_warehouse_stock"}
         />
       )}
+
+      <WorkflowProcessStepper
+        lang={lang}
+        variant="o2c"
+        stages={o2cDispatchStepper.stages}
+        nextStepAr={o2cDispatchStepper.nextStepAr}
+        nextStepEn={o2cDispatchStepper.nextStepEn}
+      />
 
       {/* 1. ORDER PICK, PACK & SHORT-PICK WORKBENCH */}
       <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-4">

@@ -18,7 +18,7 @@ export type OrderStatus =
   | "fulfilled"
   | "cancelled";
 
-export type PlanTierId = "starter" | "pro" | "enterprise";
+export type PlanTierId = "free" | "starter" | "pro" | "enterprise";
 
 export type SchematicKind =
   | "gear"
@@ -224,7 +224,7 @@ export interface StoreRecord {
   ownerEmail?: string;
   defaultCurrency: Currency;
   planTier: PlanTierId;
-  billingCycle: "monthly" | "quarterly" | "yearly";
+  billingCycle: "free" | "monthly" | "quarterly" | "yearly";
   billingStatus: "active" | "trial" | "past_due" | "suspended";
   marketplaceOptIn: boolean;
   isActive: boolean;

@@ -235,13 +235,21 @@ class RegisterIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     workshop_name: str = Field(
-        validation_alias=AliasChoices("workshop_name", "name_ar", "name_en"), min_length=2, max_length=160
+        validation_alias=AliasChoices("workshop_name", "full_name", "name_ar", "name_en"),
+        min_length=2,
+        max_length=160,
     )
-    contact_name: str | None = Field(default=None, max_length=160)
+    contact_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("contact_name", "contact_person", "full_name"),
+        max_length=160,
+    )
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=160)
     password: str = Field(
-        validation_alias=AliasChoices("password", "pin_code", "pin"), min_length=6, max_length=128
+        validation_alias=AliasChoices("password", "pin_code", "pin"),
+        min_length=4,
+        max_length=128,
     )
 
 
@@ -415,6 +423,61 @@ async def portal_me(
     tenant_id = await db.scalar(text("SELECT id FROM tenants WHERE slug = :s"), {"s": store})
     summary = await compute_portal_client_credit_summary(db, tenant_id=tenant_id, client_row=row)
     return {"client": _safe_client(row, summary)}
+
+
+@staff_router.get("/portal/me")
+async def portal_me_probe(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+    store_slug: str | None = None,
+) -> dict[str, Any]:
+    """Soft portal session probe returning HTTP 200 for unauthenticated/expired sessions."""
+    auth_raw = (authorization or "").strip()
+    raw = auth_raw.split(" ", 1)[1].strip() if auth_raw.lower().startswith("bearer ") else ""
+    if not raw.startswith(TOKEN_PREFIX):
+        return {"authenticated": False, "client": None}
+
+    clean_slug = (x_tenant_slug or store_slug or "").strip().lower()
+    if clean_slug and not SLUG_RE.match(clean_slug):
+        return {"authenticated": False, "client": None}
+
+    params: dict[str, Any] = {"th": _hash_token(raw)}
+    store_filter = ""
+    if clean_slug:
+        store_filter = " AND s.store_slug = :s AND c.store_slug = :s"
+        params["s"] = clean_slug
+
+    row = (
+        await db.execute(
+            text(f"""
+                SELECT t.id AS tenant_id,
+                       c.id, c.store_slug, c.client_code, c.workshop_name, c.contact_name, c.phone, c.email,
+                       c.status, c.credit_status, c.credit_limit, c.currency, c.coa_account_code,
+                       COALESCE(c.tax_exempt, FALSE) AS tax_exempt, c.tax_exemption_reason, c.tax_number,
+                       c.created_at
+                FROM portal_client_sessions s
+                JOIN portal_clients c ON c.id = s.client_id
+                JOIN tenants t ON t.slug = c.store_slug AND t.is_active = TRUE
+                WHERE s.token_hash = :th
+                  AND s.revoked_at IS NULL
+                  AND s.expires_at > NOW()
+                  AND c.status = 'ACTIVE'
+                  {store_filter}
+                LIMIT 1
+            """),
+            params,
+        )
+    ).mappings().first()
+    if not row:
+        return {"authenticated": False, "client": None}
+
+    summary = await compute_portal_client_credit_summary(db, tenant_id=row["tenant_id"], client_row=row)
+    return {
+        "authenticated": True,
+        "store_slug": str(row["store_slug"]),
+        "client": _safe_client(row, summary),
+    }
 
 
 @router.post("/logout")

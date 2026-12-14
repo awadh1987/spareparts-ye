@@ -493,11 +493,17 @@ async def login(payload: LoginIn, request: Request) -> dict[str, Any]:
         memberships = (
             await db.execute(
                 text("""
-                    SELECT m.membership_id, m.store_id, s.slug, s.display_name AS name,
+                    SELECT m.membership_id, m.store_id,
+                           COALESCE(s.slug, t.slug) AS slug,
+                           COALESCE(s.display_name, t.name) AS name,
                            m.role_code, m.title_label, m.permissions, m.is_active
                     FROM store_memberships m
-                    JOIN stores s ON s.store_id = m.store_id
+                    LEFT JOIN stores s ON s.store_id = m.store_id
+                    LEFT JOIN tenants t ON t.id = m.store_id
                     WHERE m.user_id = :uid AND m.is_active = TRUE
+                      AND COALESCE(s.slug, t.slug) IS NOT NULL
+                    ORDER BY CASE m.role_code WHEN 'STORE_OWNER' THEN 0 WHEN 'STORE_MANAGER' THEN 1 ELSE 2 END,
+                             m.created_at ASC
                 """),
                 {"uid": user["user_id"]},
             )
@@ -786,11 +792,18 @@ async def get_me(
         memberships = (
             await db.execute(
                 text("""
-                    SELECT m.membership_id, m.store_id, s.slug, s.display_name AS name,
+                    SELECT m.membership_id, m.store_id,
+                           COALESCE(s.slug, t.slug) AS slug,
+                           COALESCE(s.display_name, t.name) AS name,
                            m.role_code, m.title_label, m.permissions, m.is_active
                     FROM store_memberships m
-                    JOIN stores s ON s.store_id = m.store_id
+                    LEFT JOIN stores s ON s.store_id = m.store_id
+                    LEFT JOIN tenants t ON t.id = m.store_id
                     WHERE m.user_id = :uid
+                      AND COALESCE(s.slug, t.slug) IS NOT NULL
+                    ORDER BY m.is_active DESC,
+                             CASE m.role_code WHEN 'STORE_OWNER' THEN 0 WHEN 'STORE_MANAGER' THEN 1 ELSE 2 END,
+                             m.created_at ASC
                 """),
                 {"uid": user["user_id"]},
             )
@@ -1137,6 +1150,10 @@ async def upload_store_banner(
 STORE_PROFILE_SELECT = """
     SELECT t.id AS tenant_id, t.slug, t.name, t.default_currency,
            t.marketplace_opt_in, t.is_active,
+           COALESCE(t.status, 'active') AS status,
+           LOWER(COALESCE(t.subscription_status, 'active')) AS subscription_status,
+           COALESCE(b.payment_status, t.payment_status, 'not_required') AS payment_status,
+           COALESCE(b.payment_method, 'none') AS payment_method,
            b.brand_name_ar, b.brand_name_en, b.tagline_ar, b.tagline_en,
            b.city, b.phone, b.whatsapp, b.support_email,
            b.address_ar, b.address_en, b.working_hours, b.tax_or_cr_number,
@@ -1170,6 +1187,7 @@ async def get_store_profile(
     out["subdomain_host"] = out.get("subdomain_host") or out["default_subdomain_host"]
     out["storefront_url"] = f"https://{out['subdomain_host']}/"
     out["portal_url"] = f"https://{out['subdomain_host']}/portal/{out['slug']}"
+    out["workspace_url"] = f"/app/{out['slug']}"
     return out
 
 

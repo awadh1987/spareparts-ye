@@ -28,6 +28,7 @@ import { buildReceiptWhatsAppUrl } from "../../utils/whatsappShare.ts";
 import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { AuthoritativeStatementsPanel } from "./AuthoritativeStatementsPanel.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
+import { WorkflowProcessStepper, type WorkflowStageItem } from "./StoreLaunchAndWorkflowGuide.tsx";
 import { TreasuryTaxAndClosingTabs } from "./TreasuryTaxAndClosingTabs.tsx";
 
 type TreasurySubTab =
@@ -132,6 +133,88 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
         .sort((a, b) => a.code.localeCompare(b.code)),
     [state.coa6Nodes, activeStore.slug]
   );
+
+  const pendingBuyerProofsCount = useMemo(
+    () =>
+      state.paymentProofs.filter(
+        (p) => p.storeSlug === activeStore.slug && p.scope === "buyer_order" && p.status === "pending"
+      ).length,
+    [state.paymentProofs, activeStore.slug]
+  );
+
+  const r2rStepper = useMemo(() => {
+    const activeStageIdx =
+      subTab === "banking_pdc_petty" || subTab === "settlements"
+        ? 0
+        : subTab === "tax_vat_wht"
+          ? 1
+          : subTab === "fiscal_closing"
+            ? 3
+            : 2;
+
+    let nextStepAr = "راجع القوائم المالية الحية (ميزان المراجعة، الدخل، المركز المالي) ثم نفّذ إقفال الفترة.";
+    let nextStepEn = "Verify live Trial Balance, P&L & Balance Sheet, then proceed to Period Close.";
+    let nextActionLabelAr = "فتح الضرائب VAT/WHT";
+    let nextActionLabelEn = "Review VAT/WHT";
+    let nextSubTab: TreasurySubTab = "tax_vat_wht";
+
+    if (pendingBuyerProofsCount > 0) {
+      nextStepAr = `يوجد ${pendingBuyerProofsCount} إثبات سداد بانتظار المطابقة البنكية قبل احتساب الضرائب وإصدار القوائم.`;
+      nextStepEn = `${pendingBuyerProofsCount} pending payment proof(s) awaiting Treasury reconciliation.`;
+      nextActionLabelAr = "مطابقة التحصيل";
+      nextActionLabelEn = "Reconcile Treasury";
+      nextSubTab = "settlements";
+    } else if (subTab === "tax_vat_wht") {
+      nextStepAr = "راجع إقرارات ضريبة القيمة المضافة والاستقطاع، ثم افتح القوائم المالية الختامية.";
+      nextStepEn = "Review VAT/WHT schedules, then inspect authoritative financial statements.";
+      nextActionLabelAr = "عرض القوائم المالية";
+      nextActionLabelEn = "Open Statements";
+      nextSubTab = "statements";
+    } else if (subTab === "statements") {
+      nextStepAr = "تأكد من توازن القوائم (Σ DR = Σ CR) قبل الانتقال إلى إقفال الفترة المحاسبية.";
+      nextStepEn = "Confirm GL balance (Σ DR = Σ CR), then run Period Close.";
+      nextActionLabelAr = "إقفال الفترة";
+      nextActionLabelEn = "Period Close";
+      nextSubTab = "fiscal_closing";
+    } else if (subTab === "fiscal_closing") {
+      nextStepAr = "نفّذ فحص ما قبل الإقفال وقفل الفترة المحاسبية لحماية القيود المرحلة.";
+      nextStepEn = "Run pre-close checks and lock the fiscal period to protect posted journals.";
+      nextActionLabelAr = "العودة للقوائم";
+      nextActionLabelEn = "Back to Statements";
+      nextSubTab = "statements";
+    }
+
+    const stages: WorkflowStageItem[] = [
+      {
+        id: "recon",
+        labelAr: "مطابقة الخزينة والبنوك",
+        labelEn: "Treasury Recon",
+        count: pendingBuyerProofsCount || undefined,
+        state: activeStageIdx > 0 ? "completed" : "active",
+      },
+      {
+        id: "tax",
+        labelAr: "الضرائب VAT / WHT",
+        labelEn: "VAT/WHT",
+        state: activeStageIdx > 1 ? "completed" : activeStageIdx === 1 ? "active" : "upcoming",
+      },
+      {
+        id: "statements",
+        labelAr: "القوائم المالية",
+        labelEn: "Statements",
+        count: storeJournals.length,
+        state: activeStageIdx > 2 ? "completed" : activeStageIdx === 2 ? "active" : "upcoming",
+      },
+      {
+        id: "close",
+        labelAr: "إقفال الفترة",
+        labelEn: "Period Close",
+        state: activeStageIdx === 3 ? "active" : "upcoming",
+      },
+    ];
+
+    return { stages, nextStepAr, nextStepEn, nextActionLabelAr, nextActionLabelEn, nextSubTab };
+  }, [subTab, pendingBuyerProofsCount, storeJournals.length]);
 
   const filteredJournals = useMemo(
     () =>
@@ -291,6 +374,23 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
   return (
     <div className="space-y-6">
       <RbacReadOnlyBanner permission="manage_treasury_accounting" />
+
+      <WorkflowProcessStepper
+        lang={lang}
+        variant="r2r"
+        stages={r2rStepper.stages}
+        nextStepAr={r2rStepper.nextStepAr}
+        nextStepEn={r2rStepper.nextStepEn}
+        nextActionLabelAr={r2rStepper.nextActionLabelAr}
+        nextActionLabelEn={r2rStepper.nextActionLabelEn}
+        onNextAction={() => setSubTab(r2rStepper.nextSubTab)}
+        onSelectStage={(stageId) => {
+          if (stageId === "recon") setSubTab("banking_pdc_petty");
+          else if (stageId === "tax") setSubTab("tax_vat_wht");
+          else if (stageId === "close") setSubTab("fiscal_closing");
+          else setSubTab("statements");
+        }}
+      />
 
       {/* 6 TREASURY CASHBOXES & DIGITAL WALLETS STRIP */}
       <section className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-6 space-y-5">

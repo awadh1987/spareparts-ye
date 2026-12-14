@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { getAuthToken, subscribeAuthToken } from "../utils/authSession.ts";
+import {
+  clearAuthToken,
+  getAuthToken,
+  getAuthTokenKind,
+  setAuthToken,
+  subscribeAuthToken,
+} from "../utils/authSession.ts";
 import {
   extractStoreSlugFromLocation,
   normalizeStoreSlug,
@@ -11,7 +17,14 @@ import {
   isDemoDataEnabled,
   type SpmpSeedState,
 } from "../data/mockSpmpData.ts";
-import { asCoa6Node, asJournalEntry, loadLiveState, persistLiveAction, requestLiveJson } from "../api/liveState.ts";
+import {
+  asCoa6Node,
+  asJournalEntry,
+  isStaffOrAdminSurface,
+  loadLiveState,
+  persistLiveAction,
+  requestLiveJson,
+} from "../api/liveState.ts";
 import { buildDocumentQrCode } from "../utils/qrVerify.tsx";
 import { createStoreCoa6Nodes } from "../utils/coa6Engine.ts";
 import {
@@ -301,18 +314,20 @@ export interface InstantProvisionStoreInput {
   slug?: string;
   ownerName: string;
   phone: string;
+  whatsapp?: string;
   email: string;
   username: string;
   cityAr?: string;
-  planTier: PlanTierId;
-  billingCycle: "monthly" | "yearly";
-  currency: Currency;
-  amount: number;
-  passwordMode: "auto" | "custom";
+  marketplaceOptIn?: boolean;
+  planTier?: PlanTierId;
+  billingCycle?: "free" | "monthly" | "yearly";
+  currency?: Currency;
+  amount?: number;
+  passwordMode?: "auto" | "custom";
   customPassword?: string;
-  paymentChannel: "bank_transfer" | "ewallet";
-  paymentMethod: PaymentMethod;
-  transferReference: string;
+  paymentChannel?: "bank_transfer" | "ewallet";
+  paymentMethod?: PaymentMethod | "none";
+  transferReference?: string;
   primaryVertical?: PartVertical;
 }
 
@@ -321,10 +336,23 @@ export interface InstantProvisionResult {
   errorAr?: string;
   errorEn?: string;
   slug?: string;
+  storeNameAr?: string;
+  storeNameEn?: string;
+  ownerName?: string;
+  city?: string;
+  phone?: string;
+  whatsapp?: string;
+  marketplaceOptIn?: boolean;
+  workspaceUrl?: string;
+  storefrontUrl?: string;
+  portalUrl?: string;
   subdomainUrl?: string;
   adminEmail?: string;
   adminUsername?: string;
-  adminPassword?: string;
+  accessToken?: string;
+  status?: string;
+  planTier?: string;
+  paymentStatus?: string;
   licenseSignature?: string;
   receiptCode?: string;
 }
@@ -354,6 +382,11 @@ export interface RegisterWorkshopClientInput {
   creditLimit?: number;
   openingBalance?: number;
   autoActivate?: boolean;
+  skipServerPersist?: boolean;
+  silent?: boolean;
+  remoteId?: string;
+  remoteCode?: string;
+  remoteCoaCode?: string;
 }
 
 export interface ClientStatementRow {
@@ -662,6 +695,14 @@ interface SpmpContextValue {
     durationMs?: number;
   }) => void;
   dismissProcessingFeedback: () => void;
+  resolveLoginDestination: (
+    payload: {
+      access_token?: string;
+      user?: Record<string, unknown> | null;
+      memberships?: Array<Record<string, unknown>>;
+    },
+    preferredSlug?: string
+  ) => { targetShell: "admin" | "workspace" | null; targetSlug: string };
 }
 
 const SpmpContext = createContext<SpmpContextValue | null>(null);
@@ -953,12 +994,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     () => ({})
   );
 
+  const stateRef = React.useRef(state);
+  stateRef.current = state;
+  const activeShellRef = React.useRef(activeShell);
+  activeShellRef.current = activeShell;
+  const activeStoreSlugRef = React.useRef(activeStoreSlug);
+  activeStoreSlugRef.current = activeStoreSlug;
+
   // Sync current authenticated user, reload live state on token change, and surface API errors.
   useEffect(() => {
     let active = true;
     const syncAuthProfile = async () => {
       const tok = getAuthToken();
-      if (!tok) {
+      if (!tok || tok.startsWith("spmp_portal_")) {
         if (active) setCurrentUser(null);
         return;
       }
@@ -983,6 +1031,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         } else {
           setCurrentUser(null);
+          if (getAuthTokenKind() === "session") {
+            clearAuthToken();
+          }
         }
       } catch {
         // Ignore transient network errors during session probe
@@ -998,23 +1049,33 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.addEventListener("spmp-api-error", onApiError);
 
     const unsub = subscribeAuthToken(() => {
-      if (!getAuthToken()) {
+      const nextTok = getAuthToken();
+      if (!nextTok) {
         setWorkspaceLocked(true);
         setAdminLocked(true);
         setCurrentUser(null);
-      } else {
+      } else if (!nextTok.startsWith("spmp_portal_")) {
         void syncAuthProfile();
-        void loadLiveState(state).then((liveState) => {
-          if (!active) return;
-          setState((prev) => {
-            const currentSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
-            const prevActive = currentSlug ? prev.stores.find((s) => s.slug === currentSlug) : undefined;
-            if (prevActive && !liveState.stores.some((s) => s.slug === currentSlug)) {
-              return { ...liveState, stores: [prevActive, ...liveState.stores] };
-            }
-            return liveState;
-          });
-        }).catch(() => undefined);
+        const shellNow = activeShellRef.current;
+        const onStaffSurface =
+          shellNow === "workspace" || shellNow === "admin" || isStaffOrAdminSurface();
+        if (onStaffSurface) {
+          const slugNow = normalizeStoreSlug(activeStoreSlugRef.current) || extractStoreSlugFromLocation();
+          void loadLiveState(stateRef.current, {
+            allowStaffEndpoints: true,
+            targetStoreSlug: shellNow === "workspace" ? slugNow || undefined : undefined,
+          }).then((liveState) => {
+            if (!active) return;
+            setState((prev) => {
+              const currentSlug = normalizeStoreSlug(activeStoreSlugRef.current) || extractStoreSlugFromLocation();
+              const prevActive = currentSlug ? prev.stores.find((s) => s.slug === currentSlug) : undefined;
+              if (prevActive && !liveState.stores.some((s) => s.slug === currentSlug)) {
+                return { ...liveState, stores: [prevActive, ...liveState.stores] };
+              }
+              return liveState;
+            });
+          }).catch(() => undefined);
+        }
       }
     });
 
@@ -1037,13 +1098,23 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     title: "",
   });
   const processingTimerRef = React.useRef<number | null>(null);
+  const staffSyncKeyRef = React.useRef<string>("");
 
   useEffect(() => {
     let active = true;
-    void loadLiveState(state).then((liveState) => {
+    const staffSurfaceOnBoot =
+      initialRoute.shell === "workspace" || initialRoute.shell === "admin" || isStaffOrAdminSurface();
+    const bootSlug = normalizeStoreSlug(initialRoute.slug) || extractStoreSlugFromLocation();
+    if (staffSurfaceOnBoot && getAuthToken()) {
+      staffSyncKeyRef.current = `${initialRoute.shell}:${bootSlug}`;
+    }
+    void loadLiveState(state, {
+      allowStaffEndpoints: staffSurfaceOnBoot,
+      targetStoreSlug: initialRoute.shell === "workspace" ? bootSlug || undefined : undefined,
+    }).then((liveState) => {
       if (!active) return;
       setState((prev) => {
-        const currentSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
+        const currentSlug = normalizeStoreSlug(activeStoreSlugRef.current) || extractStoreSlugFromLocation();
         const prevActive = currentSlug ? prev.stores.find((s) => s.slug === currentSlug) : undefined;
         if (prevActive && !liveState.stores.some((s) => s.slug === currentSlug)) {
           return { ...liveState, stores: [prevActive, ...liveState.stores] };
@@ -1058,6 +1129,34 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Load server state once; later user edits remain optimistic local UI state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Reload store staff telemetry only when entering a staff workspace or admin surface with a staff token.
+  useEffect(() => {
+    const tok = getAuthToken();
+    if (!tok || tok.startsWith("spmp_portal_")) return;
+    if (activeShell !== "workspace" && activeShell !== "admin") return;
+    const cleanSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
+    const key = `${activeShell}:${cleanSlug}`;
+    if (staffSyncKeyRef.current === key) return;
+    staffSyncKeyRef.current = key;
+    let active = true;
+    void loadLiveState(stateRef.current, {
+      allowStaffEndpoints: true,
+      targetStoreSlug: activeShell === "workspace" ? cleanSlug || undefined : undefined,
+    }).then((liveState) => {
+      if (!active) return;
+      setState((prev) => {
+        const prevActive = cleanSlug ? prev.stores.find((s) => s.slug === cleanSlug) : undefined;
+        if (prevActive && !liveState.stores.some((s) => s.slug === cleanSlug)) {
+          return { ...liveState, stores: [prevActive, ...liveState.stores] };
+        }
+        return liveState;
+      });
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [activeShell, activeStoreSlug]);
 
   useEffect(() => {
     try {
@@ -1355,7 +1454,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveStoreSlugState(storeSlug);
     }
     setActiveShell(shell);
-    if (shell === "workspace" && !getAuthToken()) setWorkspaceLocked(true);
+    if (shell === "workspace") setWorkspaceLocked(!getAuthToken());
     if (shell === "admin" && !getAuthToken()) setAdminLocked(true);
     const targetHash = buildHashForRoute(shell, targetSlug);
     if (window.location.hash.startsWith("#/")) {
@@ -1388,10 +1487,125 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const resolveLoginDestination = (
+    payload: {
+      access_token?: string;
+      user?: Record<string, unknown> | null;
+      memberships?: Array<Record<string, unknown>>;
+    },
+    preferredSlug?: string
+  ): { targetShell: "admin" | "workspace" | null; targetSlug: string } => {
+    const activeMemberships = (Array.isArray(payload.memberships) ? payload.memberships : []).filter(
+      (m) => m && m.is_active !== false && typeof m.slug === "string" && String(m.slug).trim()
+    );
+
+    if (activeMemberships.length > 0) {
+      setState((prev) => {
+        const missing: StoreRecord[] = [];
+        for (const m of activeMemberships) {
+          const slug = normalizeStoreSlug(String(m.slug || ""));
+          if (!slug || prev.stores.some((s) => s.slug === slug) || missing.some((s) => s.slug === slug)) {
+            continue;
+          }
+          const storeName = String(m.name || slug).trim() || slug;
+          const storeNameEn = String(m.name_en || storeName).trim() || slug;
+          missing.push({
+            id: String(m.store_id || m.tenant_id || `st-${slug}`),
+            slug,
+            nameAr: storeName,
+            nameEn: storeNameEn,
+            taglineAr: "",
+            taglineEn: "",
+            cityAr: "صنعاء",
+            cityEn: "Sana'a",
+            phone: "",
+            whatsapp: "",
+            logoUrl: storeBrandAssetUrl(slug, "logo.svg"),
+            faviconUrl: storeBrandAssetUrl(slug, "favicon.svg"),
+            defaultCurrency: "YER",
+            planTier: "free",
+            billingCycle: "free",
+            billingStatus: "active",
+            marketplaceOptIn: true,
+            isActive: true,
+            verifiedYear: new Date().getFullYear(),
+            primaryVertical: "auto_vehicle",
+          });
+        }
+        return missing.length ? { ...prev, stores: [...missing, ...prev.stores] } : prev;
+      });
+    }
+
+    const platformRole = String((payload.user || {})?.platform_role || "").toUpperCase();
+    const isPlatformAdmin = ["SUPER_ADMIN", "PLATFORM_ADMIN", "OPS_SUPPORT"].includes(platformRole);
+    const cleanPreferred = normalizeStoreSlug(preferredSlug);
+    const memberSlugs = activeMemberships
+      .map((m) => normalizeStoreSlug(String(m.slug || "")))
+      .filter(Boolean);
+
+    if (!cleanPreferred && isPlatformAdmin && memberSlugs.length === 0) {
+      setAdminLocked(false);
+      navigateTo("admin");
+      return { targetShell: "admin", targetSlug: "" };
+    }
+
+    let targetSlug = "";
+    if (cleanPreferred && (memberSlugs.includes(cleanPreferred) || isPlatformAdmin)) {
+      targetSlug = cleanPreferred;
+    } else if (memberSlugs.length > 0) {
+      targetSlug = memberSlugs[0];
+    } else if (isPlatformAdmin) {
+      setAdminLocked(false);
+      navigateTo("admin");
+      return { targetShell: "admin", targetSlug: "" };
+    } else {
+      return { targetShell: null, targetSlug: "" };
+    }
+
+    const matchedMembership = activeMemberships.find(
+      (m) => normalizeStoreSlug(String(m.slug || "")) === targetSlug
+    );
+    const roleCode = String(matchedMembership?.role_code || "").toUpperCase();
+    const roleMap: Record<string, StaffRoleId> = {
+      STORE_OWNER: "store_admin",
+      STORE_MANAGER: "store_admin",
+      ACCOUNTANT: "accountant",
+      WAREHOUSE_KEEPER: "warehouse_operator",
+      DISPATCH_COORDINATOR: "dispatch_coordinator",
+      PROCUREMENT_OFFICER: "purchasing_officer",
+      SALES_AGENT: "sales_reviewer",
+      AUDITOR: "auditor_readonly",
+      READ_ONLY: "auditor_readonly",
+    };
+    if (roleCode && roleMap[roleCode]) {
+      setActiveStaffRole(roleMap[roleCode]);
+    } else if (isPlatformAdmin) {
+      setActiveStaffRole("store_admin");
+    }
+
+    setActiveStoreSlugState(targetSlug);
+    setWorkspaceLocked(false);
+    navigateTo("workspace", targetSlug);
+    return { targetShell: "workspace", targetSlug };
+  };
+
   const activeStore = useMemo(() => {
-    const matched = state.stores.find((s) => s.slug === activeStoreSlug) || state.stores[0];
-    if (matched) return matched;
-    const fallbackSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
+    const requestedSlug = normalizeStoreSlug(activeStoreSlug);
+    if (requestedSlug) {
+      const matched = state.stores.find((s) => s.slug === requestedSlug);
+      if (matched) return matched;
+      return {
+        ...NO_STORE_PLACEHOLDER,
+        id: requestedSlug,
+        slug: requestedSlug,
+        nameAr: requestedSlug,
+        nameEn: requestedSlug,
+        isActive: true,
+      };
+    }
+    const firstStore = state.stores[0];
+    if (firstStore) return firstStore;
+    const fallbackSlug = extractStoreSlugFromLocation();
     return fallbackSlug ? { ...NO_STORE_PLACEHOLDER, slug: fallbackSlug } : NO_STORE_PLACEHOLDER;
   }, [state.stores, activeStoreSlug]);
 
@@ -4414,7 +4628,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // =========================================================================
-  // INSTANT SUBSCRIPTION & STORE PROVISIONING (Main Landing)
+  // INSTANT FREE STORE PROVISIONING (Main Landing)
   // =========================================================================
   const instantProvisionStore = async (
     input: InstantProvisionStoreInput
@@ -4469,11 +4683,24 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    const brandAr = input.brandNameAr.trim() || input.brandNameEn?.trim() || cleanSlug;
+    const brandEn = input.brandNameEn?.trim() || brandAr || cleanSlug;
+    const phone = input.phone.trim() || "+967 770 000 000";
+    const whatsapp = (input.whatsapp || "").trim() || phone;
+    const city = input.cityAr?.trim() || "صنعاء";
+    const marketplaceOptIn = input.marketplaceOptIn ?? true;
+    const currency: Currency = input.currency || "YER";
+
+    let resolvedSlug = cleanSlug;
     let adminUsername = input.username.trim().toLowerCase();
-    let licenseSignature = `Ed25519-SPMP-${cleanSlug.slice(0, 6).toUpperCase()}-${Date.now()
-      .toString(16)
-      .slice(-4)
-      .toUpperCase()}`;
+    let adminEmail = input.email.trim().toLowerCase();
+    let resolvedStoreNameAr = brandAr;
+    let resolvedStoreNameEn = brandEn;
+    let resolvedOwnerName = input.ownerName.trim() || adminUsername;
+    let workspaceUrl = `/app/${cleanSlug}`;
+    let storefrontUrl = `https://${cleanSlug}.spareparts-ye.online`;
+    let portalUrl = `/portal/${cleanSlug}`;
+    let accessToken = "";
 
     try {
       const resp = await fetch("/api/v1/public/stores/instant-provision", {
@@ -4481,30 +4708,31 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           slug: cleanSlug,
-          brand_name_ar: input.brandNameAr.trim(),
-          brand_name_en: input.brandNameEn?.trim() || cleanSlug,
-          owner_name: input.ownerName.trim() || "مدير المتجر",
-          phone: input.phone.trim() || "+967 770 000 000",
-          email: input.email.trim(),
-          city: input.cityAr?.trim() || "صنعاء",
-          plan_tier: input.planTier,
-          billing_cycle: input.billingCycle,
-          default_currency: input.currency,
-          amount: input.amount,
-          username: input.username.trim().toLowerCase(),
+          brand_name_ar: brandAr,
+          brand_name_en: brandEn,
+          owner_name: resolvedOwnerName,
+          phone,
+          whatsapp,
+          email: adminEmail,
+          city,
+          marketplace_opt_in: marketplaceOptIn,
+          default_currency: currency,
+          username: adminUsername,
           password: chosenPassword,
-          payment_method: input.paymentMethod,
-          transfer_reference: input.transferReference.trim(),
         }),
       });
       if (resp.ok) {
         const body = (await resp.json()) as Record<string, unknown>;
-        if (typeof body.admin_username === "string" && body.admin_username) {
-          adminUsername = body.admin_username;
-        }
-        if (typeof body.license_signature === "string" && body.license_signature) {
-          licenseSignature = body.license_signature;
-        }
+        if (typeof body.slug === "string" && body.slug) resolvedSlug = body.slug;
+        if (typeof body.admin_username === "string" && body.admin_username) adminUsername = body.admin_username;
+        if (typeof body.admin_email === "string" && body.admin_email) adminEmail = body.admin_email;
+        if (typeof body.store_name_ar === "string" && body.store_name_ar) resolvedStoreNameAr = body.store_name_ar;
+        if (typeof body.store_name_en === "string" && body.store_name_en) resolvedStoreNameEn = body.store_name_en;
+        if (typeof body.owner_name === "string" && body.owner_name) resolvedOwnerName = body.owner_name;
+        if (typeof body.workspace_url === "string" && body.workspace_url) workspaceUrl = body.workspace_url;
+        if (typeof body.storefront_url === "string" && body.storefront_url) storefrontUrl = body.storefront_url;
+        if (typeof body.portal_url === "string" && body.portal_url) portalUrl = body.portal_url;
+        if (typeof body.access_token === "string" && body.access_token) accessToken = body.access_token;
       } else {
         let detail = "";
         try {
@@ -4531,26 +4759,25 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const ts = nowFormatted();
-    const whId = `wh-${cleanSlug}-01`;
-    const whCode = `WH-${cleanSlug.slice(0, 3).toUpperCase()}-01`;
-    const receiptCode = `SUB-SAAS-${Math.floor(510 + Math.random() * 480)}`;
+    const whId = `wh-${resolvedSlug}-01`;
+    const whCode = "WH-MAIN";
     const demoClient: WorkshopClientAccount | null = isDemoDataEnabled()
       ? {
-          id: `cli-${cleanSlug}-01`,
-          code: `CUS-${cleanSlug.slice(0, 3).toUpperCase()}-01`,
-          storeSlug: cleanSlug,
+          id: `cli-${resolvedSlug}-01`,
+          code: `CUS-${resolvedSlug.slice(0, 3).toUpperCase()}-01`,
+          storeSlug: resolvedSlug,
           coaSubAccountCode: "112111",
-          nameAr: `ورشة عملاء ${input.brandNameAr.trim()} المعتمدة`,
-          nameEn: `${input.brandNameEn?.trim() || cleanSlug} Verified Workshop`,
-          contactPerson: input.ownerName.trim() || "مهندس الصيانة",
-          phone: input.phone.trim() || "+967 770 100 200",
-          email: `client@${cleanSlug}.ye`,
-          cityAr: input.cityAr?.trim() || "صنعاء",
-          cityEn: "Sana'a",
+          nameAr: `ورشة عملاء ${resolvedStoreNameAr} المعتمدة`,
+          nameEn: `${resolvedStoreNameEn} Verified Workshop`,
+          contactPerson: resolvedOwnerName,
+          phone,
+          email: `client@${resolvedSlug}.ye`,
+          cityAr: city,
+          cityEn: city,
           pinCode: "1234",
           status: "active",
-          currency: input.currency,
-          creditLimit: input.currency === "YER" ? 1500000 : 3000,
+          currency,
+          creditLimit: currency === "YER" ? 1500000 : 3000,
           openingBalance: 0,
           repeatPartIds: [],
           fleetAssets: [],
@@ -4559,40 +4786,39 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       : null;
 
     const newStore: StoreRecord = {
-      id: `st-${cleanSlug}`,
-      slug: cleanSlug,
-      nameAr: input.brandNameAr.trim(),
-      nameEn: input.brandNameEn?.trim() || cleanSlug,
+      id: `st-${resolvedSlug}`,
+      slug: resolvedSlug,
+      nameAr: resolvedStoreNameAr,
+      nameEn: resolvedStoreNameEn,
       taglineAr: "وكالة ومتجر قطع غيار ومعدات معتمدة — منظومة مالية ومستودعية متكاملة",
       taglineEn: "Verified Spare Parts & Fleet Supply — Enterprise ERP & Client Portal",
-      cityAr: input.cityAr?.trim() || "صنعاء",
-      cityEn: "Sana'a",
-      phone: input.phone.trim() || "+967 770 000 000",
-      whatsapp: input.phone.trim() || "+967 770 000 000",
-      logoUrl: storeBrandAssetUrl(cleanSlug, "logo.svg"),
-      faviconUrl: storeBrandAssetUrl(cleanSlug, "favicon.svg"),
-      defaultCurrency: input.currency,
-      planTier: input.planTier,
-      billingCycle: input.billingCycle === "yearly" ? "yearly" : "monthly",
+      cityAr: city,
+      cityEn: city,
+      phone,
+      whatsapp,
+      logoUrl: storeBrandAssetUrl(resolvedSlug, "logo.svg"),
+      faviconUrl: storeBrandAssetUrl(resolvedSlug, "favicon.svg"),
+      defaultCurrency: currency,
+      planTier: "free",
+      billingCycle: "free",
       billingStatus: "active",
-      marketplaceOptIn: true,
+      marketplaceOptIn,
       isActive: true,
-      verifiedYear: 2026,
+      verifiedYear: new Date().getFullYear(),
       primaryVertical: input.primaryVertical || "auto_vehicle",
       publicQrVerifyEnabled: true,
-      licenseSignature,
       portalPriceListDate: ts.slice(0, 10),
     };
 
-    const coaNodes = createStoreCoa6Nodes(cleanSlug, demoClient ? [demoClient] : [], []);
+    const coaNodes = createStoreCoa6Nodes(resolvedSlug, demoClient ? [demoClient] : [], []);
 
     setState((prev) => ({
       ...prev,
-      stores: [newStore, ...prev.stores],
+      stores: [newStore, ...prev.stores.filter((s) => s.slug !== resolvedSlug)],
       warehouses: [
         {
           id: whId,
-          storeSlug: cleanSlug,
+          storeSlug: resolvedSlug,
           code: whCode,
           nameAr: `المستودع الرئيسي — ${newStore.nameAr}`,
           nameEn: `Main Warehouse — ${newStore.nameEn}`,
@@ -4604,55 +4830,54 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ],
       workshopClients: demoClient ? [demoClient, ...prev.workshopClients] : prev.workshopClients,
       coa6Nodes: [...coaNodes, ...prev.coa6Nodes],
-      paymentProofs: [
-        {
-          id: `pp-sub-${Date.now()}`,
-          referenceCode: receiptCode,
-          qrVerifyCode: buildDocumentQrCode("RCP", cleanSlug, receiptCode),
-          scope: "store_subscription",
-          storeSlug: cleanSlug,
-          planTier: input.planTier,
-          payerName: input.ownerName.trim() || newStore.nameAr,
-          method: input.paymentMethod,
-          amount: input.amount,
-          currency: input.currency,
-          transferReference: input.transferReference.trim() || `ACT-${Date.now().toString().slice(-6)}`,
-          notes: `Instant Provisioning (${input.billingCycle})`,
-          status: "approved",
-          reviewerNote: "Instant license issued",
-          createdAt: ts,
-        },
-        ...prev.paymentProofs,
-      ],
       auditLogs: [
         {
           id: `aud-prov-${Date.now()}`,
           scope: "platform",
-          storeSlug: cleanSlug,
-          actor: input.email.trim(),
-          actionAr: `تفعيل فوري لمتجر جديد وإصدار ترخيص (${cleanSlug})`,
-          actionEn: `Instant store activation & license issuance (${cleanSlug})`,
-          target: `${cleanSlug}.spareparts-ye.online`,
-          notes: `${input.planTier.toUpperCase()} · ${formatMoney(input.amount, input.currency)}`,
+          storeSlug: resolvedSlug,
+          actor: adminUsername,
+          actionAr: `إطلاق متجر مجاني وتفعيل فوري (${resolvedSlug})`,
+          actionEn: `Instant free store activation (${resolvedSlug})`,
+          target: `${resolvedSlug}.spareparts-ye.online`,
+          notes: "FREE · ACTIVE",
           timestamp: ts,
         },
         ...prev.auditLogs,
       ],
     }));
 
+    setActiveStoreSlugState(resolvedSlug);
+    setActiveStaffRole("store_admin");
+    if (accessToken) {
+      setAuthToken(accessToken, "session");
+      setWorkspaceLocked(false);
+    }
+
     showToast(
-      `تم تفعيل مساحة العمل ${cleanSlug}.spareparts-ye.online فوراً`,
-      `Workspace ${cleanSlug}.spareparts-ye.online activated immediately`
+      `تم تفعيل مساحة العمل ${resolvedSlug}.spareparts-ye.online مجاناً وبشكل فوري`,
+      `Workspace ${resolvedSlug}.spareparts-ye.online activated free and immediately`
     );
 
     return {
       ok: true,
-      slug: cleanSlug,
-      subdomainUrl: `https://${cleanSlug}.spareparts-ye.online`,
-      adminEmail: input.email.trim(),
+      slug: resolvedSlug,
+      storeNameAr: resolvedStoreNameAr,
+      storeNameEn: resolvedStoreNameEn,
+      ownerName: resolvedOwnerName,
+      city,
+      phone,
+      whatsapp,
+      marketplaceOptIn,
+      workspaceUrl,
+      storefrontUrl,
+      portalUrl,
+      subdomainUrl: storefrontUrl,
+      adminEmail,
       adminUsername,
-      licenseSignature,
-      receiptCode,
+      accessToken: accessToken || undefined,
+      status: "active",
+      planTier: "free",
+      paymentStatus: "not_required",
     };
   };
 
@@ -5649,19 +5874,26 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const registerWorkshopClient = (
     input: RegisterWorkshopClientInput
   ): WorkshopClientAccount | null => {
-    const store = state.stores.find((s) => s.slug === input.storeSlug);
-    if (!store || !input.nameAr.trim() || !input.phone.trim()) return null;
+    const store =
+      state.stores.find((s) => s.slug === input.storeSlug) ||
+      (activeStore.slug === input.storeSlug ? activeStore : null);
+    if (!store || !input.nameAr.trim() || (!input.phone.trim() && !input.email?.trim())) {
+      return null;
+    }
 
     const existingStoreClients = state.workshopClients.filter(
       (c) => c.storeSlug === input.storeSlug
     );
     const nextIdx = existingStoreClients.length + 11;
-    const coaSubAccountCode = `1121${String(Math.min(98, nextIdx)).padStart(2, "0")}`;
-    const clientCode = `CUS-${input.storeSlug.slice(0, 3).toUpperCase()}-${String(
-      existingStoreClients.length + 1
-    ).padStart(2, "0")}`;
+    const coaSubAccountCode =
+      input.remoteCoaCode?.trim() || `1121${String(Math.min(98, nextIdx)).padStart(2, "0")}`;
+    const clientCode =
+      input.remoteCode?.trim() ||
+      `CUS-${input.storeSlug.slice(0, 3).toUpperCase()}-${String(
+        existingStoreClients.length + 1
+      ).padStart(2, "0")}`;
     const ts = nowFormatted();
-    const clientId = `cli-${Date.now()}`;
+    const clientId = input.remoteId?.trim() || `cli-${Date.now()}`;
 
     const newClient: WorkshopClientAccount = {
       id: clientId,
@@ -5704,88 +5936,105 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       linkedPartnerId: clientId,
     };
 
-    void persistLiveAction("/api/v1/portal-clients", "POST", {
-      workshop_name: newClient.nameAr,
-      contact_name: newClient.contactPerson,
-      phone: newClient.phone,
-      email: newClient.email,
-      password: newClient.pinCode,
-      credit_status: newClient.status === "active" ? "APPROVED" : "PENDING",
-      credit_limit: newClient.creditLimit,
-      currency: newClient.currency,
-      opening_balance: newClient.openingBalance,
-    }, input.storeSlug).then((remote) => {
-      if (!remote?.id) return;
-      const remoteId = String(remote.id);
-      const remoteCode = String(remote.client_code || newClient.code);
-      const remoteAcc = String(remote.coa_account_code || coaSubAccountCode);
-      setState((prev) => ({
-        ...prev,
-        workshopClients: prev.workshopClients.map((c) =>
-          c.id === clientId ? { ...c, id: remoteId, code: remoteCode, coaSubAccountCode: remoteAcc } : c
-        ),
-      }));
-    }).catch(() => undefined);
+    const staffTok = getAuthToken();
+    const shouldPersistAsStaff =
+      !input.skipServerPersist &&
+      Boolean(staffTok) &&
+      !staffTok.startsWith("spmp_portal_") &&
+      (activeShellRef.current === "workspace" ||
+        activeShellRef.current === "admin" ||
+        isStaffOrAdminSurface());
 
-    setState((prev) => ({
-      ...prev,
-      workshopClients: [newClient, ...prev.workshopClients],
-      coa6Nodes: prev.coa6Nodes.some(
-        (n) => n.storeSlug === input.storeSlug && n.code === coaSubAccountCode
-      )
-        ? prev.coa6Nodes
-        : [...prev.coa6Nodes, newCoaNode],
-      notifications: [
-        {
-          id: `ntf-cli-${Date.now()}`,
-          storeSlug: input.storeSlug,
-          titleAr: `تسجيل حساب عميل جديد (${newClient.nameAr})`,
-          titleEn: `New Workshop Client Registered (${newClient.nameEn})`,
-          detailAr: `تم فتح حساب فرعي رقم ${coaSubAccountCode} للعميل ${newClient.nameAr}.`,
-          detailEn: `Sub-ledger ${coaSubAccountCode} assigned to ${newClient.nameEn}.`,
-          category: "order",
-          isRead: false,
-          createdAt: ts,
-        },
-        ...prev.notifications,
-      ],
-      auditLogs: [
-        {
-          id: `aud-cli-${Date.now()}`,
-          scope: "store",
-          storeSlug: input.storeSlug,
-          actor: newClient.nameAr,
-          actionAr: `تسجيل عميل بوابة وربطه بالحساب الفرعي (${coaSubAccountCode})`,
-          actionEn: `Registered workshop client linked to COA-6 (${coaSubAccountCode})`,
-          target: clientCode,
-          notes: newClient.phone,
-          timestamp: ts,
-        },
-        ...prev.auditLogs,
-      ],
-    }));
-
-    void persistLiveAction(
-      `/api/v1/stores/${encodeURIComponent(input.storeSlug)}/portal/register`,
-      "POST",
-      {
-        code: clientCode,
-        coa_sub_account_code: coaSubAccountCode,
-        name_ar: newClient.nameAr,
-        name_en: newClient.nameEn,
+    if (shouldPersistAsStaff) {
+      void persistLiveAction("/api/v1/portal-clients", "POST", {
+        workshop_name: newClient.nameAr,
+        contact_name: newClient.contactPerson,
         phone: newClient.phone,
         email: newClient.email,
-      },
-      input.storeSlug
-    ).catch(() => undefined);
+        password: newClient.pinCode,
+        credit_status: newClient.status === "active" ? "APPROVED" : "PENDING",
+        credit_limit: newClient.creditLimit,
+        currency: newClient.currency,
+        opening_balance: newClient.openingBalance,
+      }, input.storeSlug).then((remote) => {
+        if (!remote?.id) return;
+        const remoteId = String(remote.id);
+        const remoteCode = String(remote.client_code || newClient.code);
+        const remoteAcc = String(remote.coa_account_code || coaSubAccountCode);
+        setState((prev) => ({
+          ...prev,
+          workshopClients: prev.workshopClients.map((c) =>
+            c.id === clientId ? { ...c, id: remoteId, code: remoteCode, coaSubAccountCode: remoteAcc } : c
+          ),
+        }));
+      }).catch(() => undefined);
+    }
+
+    setState((prev) => {
+      const existingIdx = prev.workshopClients.findIndex(
+        (c) =>
+          c.id === newClient.id ||
+          (c.storeSlug === input.storeSlug && c.code === newClient.code)
+      );
+      const nextClients =
+        existingIdx >= 0
+          ? prev.workshopClients.map((c, idx) =>
+              idx === existingIdx ? { ...c, ...newClient } : c
+            )
+          : [newClient, ...prev.workshopClients];
+
+      return {
+        ...prev,
+        workshopClients: nextClients,
+        coa6Nodes: prev.coa6Nodes.some(
+          (n) => n.storeSlug === input.storeSlug && n.code === coaSubAccountCode
+        )
+          ? prev.coa6Nodes
+          : [...prev.coa6Nodes, newCoaNode],
+        notifications: input.silent
+          ? prev.notifications
+          : [
+              {
+                id: `ntf-cli-${Date.now()}`,
+                storeSlug: input.storeSlug,
+                titleAr: `تسجيل حساب عميل جديد (${newClient.nameAr})`,
+                titleEn: `New Workshop Client Registered (${newClient.nameEn})`,
+                detailAr: `تم فتح حساب فرعي رقم ${coaSubAccountCode} للعميل ${newClient.nameAr}.`,
+                detailEn: `Sub-ledger ${coaSubAccountCode} assigned to ${newClient.nameEn}.`,
+                category: "order",
+                isRead: false,
+                createdAt: ts,
+              },
+              ...prev.notifications,
+            ],
+        auditLogs: input.silent
+          ? prev.auditLogs
+          : [
+              {
+                id: `aud-cli-${Date.now()}`,
+                scope: "store",
+                storeSlug: input.storeSlug,
+                actor: newClient.nameAr,
+                actionAr: `تسجيل عميل بوابة وربطه بالحساب الفرعي (${coaSubAccountCode})`,
+                actionEn: `Registered workshop client linked to COA-6 (${coaSubAccountCode})`,
+                target: clientCode,
+                notes: newClient.phone,
+                timestamp: ts,
+              },
+              ...prev.auditLogs,
+            ],
+      };
+    });
 
     if (newClient.status === "active") {
       setActiveClientByStore((prev) => ({ ...prev, [input.storeSlug]: newClient.id }));
     }
-    showToast(
-      `تم إنشاء حساب العميل ${newClient.nameAr} وربطه بدفتر الذمم (${coaSubAccountCode})`,
-      `Created client ${newClient.nameEn} with sub-ledger ${coaSubAccountCode}`
-    );
+    if (!input.silent) {
+      showToast(
+        `تم إنشاء حساب العميل ${newClient.nameAr} وربطه بدفتر الذمم (${coaSubAccountCode})`,
+        `Created client ${newClient.nameEn} with sub-ledger ${coaSubAccountCode}`
+      );
+    }
     return newClient;
   };
 
@@ -7280,6 +7529,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         globalProcessing,
         triggerProcessingFeedback,
         dismissProcessingFeedback,
+        resolveLoginDestination,
       }}
     >
       {children}
