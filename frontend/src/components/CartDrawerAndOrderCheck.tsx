@@ -441,8 +441,7 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
 
   const [query, setQuery] = useState<string>(sampleOrders[0]?.orderNumber || "");
   const [requestChatOpen, setRequestChatOpen] = useState<boolean>(true);
-
-  if (!open) return null;
+  const [remoteOrderNotifs, setRemoteOrderNotifs] = useState<AppNotification[]>([]);
 
   const normalizedQuery = normalizePartCode(query);
   const matchedOrder =
@@ -453,10 +452,8 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
     ? state.stores.find((s) => s.slug === matchedOrder.storeSlug)
     : null;
 
-  const [remoteOrderNotifs, setRemoteOrderNotifs] = useState<AppNotification[]>([]);
-
   useEffect(() => {
-    if (!matchedOrder) {
+    if (!open || !matchedOrder) {
       setRemoteOrderNotifs([]);
       return;
     }
@@ -484,7 +481,7 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
     return () => {
       active = false;
     };
-  }, [matchedOrder]);
+  }, [open, matchedOrder]);
 
   const orderNotifications = useMemo(() => {
     if (!matchedOrder) return [];
@@ -502,6 +499,8 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
       return true;
     });
   }, [matchedOrder, remoteOrderNotifs, state.notifications]);
+
+  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4 overflow-y-auto">
