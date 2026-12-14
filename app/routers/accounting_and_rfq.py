@@ -2151,14 +2151,24 @@ async def review_rfq(
     await emit_notification(
         db,
         tenant_id=tenant["id"],
-        recipient_scope="portal",
+        recipient_scope="client",
         category="rfq",
-        title_en="Your quote request was reviewed",
-        title_ar="تمت مراجعة طلب عرض السعر",
-        body_en=f"Request {row['request_number']} is now {payload.status}.",
-        body_ar=f"حالة الطلب {row['request_number']} الآن {payload.status}.",
+        title_en=f"RFQ {row['request_number']} {payload.status}",
+        title_ar=f"تحديث طلب عرض السعر {row['request_number']}",
+        body_en=(
+            f"Quoted {payload.quote_amount} {quote_currency}"
+            if payload.status == "quoted" and payload.quote_amount is not None
+            else f"Request {row['request_number']} is now {payload.status}."
+        ),
+        body_ar=(
+            f"تم تسعير الطلب بمبلغ {payload.quote_amount} {quote_currency}"
+            if payload.status == "quoted" and payload.quote_amount is not None
+            else f"حالة الطلب {row['request_number']} الآن: {payload.status}."
+        ),
         entity_type="rfq",
         entity_id=rfq_id,
+        severity="success" if payload.status == "quoted" else "info",
+        target_route="rfqs",
     )
     await db.commit()
     public = _rfq_public_out({"tenant_slug": tenant["slug"], **row}).model_dump()

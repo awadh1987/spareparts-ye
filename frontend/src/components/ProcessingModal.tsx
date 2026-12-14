@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ShieldAlert, X, XCircle } from "lucide-react";
+import { extractStoreSlugFromLocation, storeBrandAssetUrl } from "../utils/brandUrls.ts";
 import { StoreLogo } from "./BrandImages.tsx";
 
 export type ProcessingStatus = "idle" | "loading" | "success" | "error";
@@ -95,13 +96,12 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
       };
     }
     const loc = `${window.location.pathname}${window.location.hash}`;
-    const storeMatch = loc.match(/\/(?:store|portal|hub|app|login)\/([a-z0-9-]+)/i);
-    const slug = storeMatch?.[1]?.toLowerCase();
+    const slug = extractStoreSlugFromLocation();
     const isAdmin = /\/admin\b/i.test(loc);
 
     const activeFaviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     const fallbackLogo = slug
-      ? `/api/v1/brand/stores/${encodeURIComponent(slug)}/favicon.svg`
+      ? storeBrandAssetUrl(slug, "favicon.svg")
       : activeFaviconLink?.href || "/api/v1/brand/platform/favicon.svg";
 
     const fallbackDomain = slug

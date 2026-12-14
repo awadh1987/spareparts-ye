@@ -23,11 +23,12 @@ router = APIRouter(prefix="/api/v1", tags=["isolated-workspace-admin"])
 
 @router.get("/stores/{store_id}/workspace/context")
 async def workspace_context(
-    store_id: UUID,
+    store_id: str,
     request: Request,
-    membership=Depends(store_membership()),
+    membership=Depends(store_membership(allow_slug=True)),
     factory=Depends(platform_factory),
 ):
+    resolved_store_id: UUID = membership["store_id"]
     async with factory() as db:
         row = (
             (
@@ -35,16 +36,39 @@ async def workspace_context(
                     text(
                         "SELECT slug,status,lock_reason,provisioning_state,schema_version,currency_code,display_name FROM stores WHERE store_id=:id"
                     ),
-                    {"id": store_id},
+                    {"id": resolved_store_id},
                 )
             )
             .mappings()
             .first()
         )
+        if not row:
+            tenant_fallback = (
+                (
+                    await db.execute(
+                        text(
+                            "SELECT slug, name AS display_name, default_currency AS currency_code, is_active FROM tenants WHERE id = :id LIMIT 1"
+                        ),
+                        {"id": resolved_store_id},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if tenant_fallback:
+                row = {
+                    "slug": tenant_fallback["slug"],
+                    "status": "ACTIVE" if tenant_fallback["is_active"] else "SUSPENDED",
+                    "lock_reason": None,
+                    "provisioning_state": "SHARED",
+                    "schema_version": "shared",
+                    "currency_code": tenant_fallback["currency_code"] or "YER",
+                    "display_name": tenant_fallback["display_name"],
+                }
     if not row:
         raise HTTPException(404, "Store not found")
     try:
-        async with store_router(request).store_session(store_id) as (store, _):
+        async with store_router(request).store_session(resolved_store_id) as (store, _):
             settings = (
                 await store.execute(
                     text("SELECT is_write_locked, lock_reason FROM store_settings LIMIT 1")
@@ -73,7 +97,7 @@ async def workspace_context(
         lock_reason = (settings[1] if settings else None) or row["lock_reason"]
         pending_count = int(sync[0] or 0)
         last_synced_at = sync[1].isoformat() if sync[1] else None
-    except StoreUnavailableError:
+    except (StoreUnavailableError, ValueError):
         async with factory() as db:
             tenant_row = (
                 (
@@ -81,7 +105,7 @@ async def workspace_context(
                         text(
                             "SELECT is_active, subscription_status FROM tenants WHERE id = :id OR slug = :slug LIMIT 1"
                         ),
-                        {"id": store_id, "slug": row["slug"]},
+                        {"id": resolved_store_id, "slug": row["slug"]},
                     )
                 )
                 .mappings()
@@ -105,7 +129,7 @@ async def workspace_context(
                             ORDER BY 1
                             """
                         ),
-                        {"id": store_id},
+                        {"id": resolved_store_id},
                     )
                 )
                 .scalars()
@@ -118,7 +142,7 @@ async def workspace_context(
         pending_count = 0
         last_synced_at = None
     return {
-        "storeId": str(store_id),
+        "storeId": str(resolved_store_id),
         "storeSlug": row["slug"],
         "storeName": row["display_name"],
         "baseCurrencyCode": row["currency_code"],

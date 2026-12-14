@@ -26,6 +26,7 @@ from app.governance_audit import write_governance_audit
 from app.inventory import COST_QUANT, QTY_QUANT, apply_wac_receipt
 from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id
 from app.media import validate_tenant_slug
+from app.notifications import emit_notification, notify_client_event
 
 router = APIRouter(prefix="/api/v1", tags=["rma-and-core-deposits"])
 
@@ -317,6 +318,18 @@ async def create_rma_case(
             "actor": auth.actor_id,
         },
     )
+    await emit_notification(
+        db,
+        tenant_id=tenant["id"],
+        recipient_scope="staff",
+        category="orders",
+        title_en=f"New RMA request: {rma_number}",
+        title_ar=f"طلب مرتجع وضمان جديد: {rma_number}",
+        body_en=f"RMA ({payload.reason_code}) requested for qty {qty_req}.",
+        body_ar=f"تم تسجيل طلب مرتجع ({payload.reason_code}) بكمية {qty_req}.",
+        entity_type="rma",
+        entity_id=str(rma_id),
+    )
     await db.commit()
     return {
         "id": str(rma_id),
@@ -403,6 +416,20 @@ async def resolve_rma_case(
                 "actor": auth.actor_id,
                 "id": rid,
             },
+        )
+        await notify_client_event(
+            db,
+            tenant_id=tenant["id"],
+            portal_client_id=rma["portal_client_id"],
+            category="orders",
+            title_en=f"RMA {rma['rma_number']} rejected",
+            title_ar=f"تم رفض طلب المرتجع {rma['rma_number']}",
+            body_en=(payload.rejection_reason or "Rejected at QC inspection").strip(),
+            body_ar=(payload.rejection_reason or "تم الرفض أثناء الفحص الفني").strip(),
+            entity_type="rma",
+            entity_id=str(rid),
+            severity="warning",
+            target_route="orders",
         )
         await db.commit()
         return {"id": str(rid), "status": "REJECTED", "disposition": "REJECTED"}
@@ -766,6 +793,20 @@ async def resolve_rma_case(
         notes=str(rma["rma_number"]),
         details={"qty_accepted": str(qty_accepted), "refund_amount": str(refund_amt)},
     )
+    await notify_client_event(
+        db,
+        tenant_id=tenant["id"],
+        portal_client_id=rma["portal_client_id"],
+        category="orders",
+        title_en=f"RMA {rma['rma_number']} resolved ({payload.disposition})",
+        title_ar=f"تمت معالجة المرتجع {rma['rma_number']}",
+        body_en=f"Accepted qty {qty_accepted}; refund/credit {refund_amt}.",
+        body_ar=f"الكمية المقبولة {qty_accepted}؛ المبلغ {refund_amt}.",
+        entity_type="rma",
+        entity_id=str(rid),
+        severity="success",
+        target_route="orders",
+    )
     await db.commit()
     return {
         "id": str(rid),
@@ -1019,6 +1060,20 @@ async def return_core_deposit_qty(
         actor=auth.actor_id,
         notes=payload.notes or payload.disposition,
     )
+    await notify_client_event(
+        db,
+        tenant_id=tenant["id"],
+        portal_client_id=record["portal_client_id"],
+        category="orders",
+        title_en="Core deposit updated",
+        title_ar="تحديث تأمين القطعة المسترجعة",
+        body_en=f"Processed {qty} unit(s) ({payload.disposition}).",
+        body_ar=f"تمت معالجة {qty} قطعة ({payload.disposition}).",
+        entity_type="core_deposit",
+        entity_id=str(cid),
+        severity="warning" if payload.disposition == "NON_REBUILDABLE" else "success",
+        target_route="orders",
+    )
     await db.commit()
     return res
 
@@ -1078,6 +1133,20 @@ async def expire_overdue_core_deposits(
                 actor=auth.actor_id,
                 notes="expired_return_window",
             )
+        )
+        await notify_client_event(
+            db,
+            tenant_id=tenant["id"],
+            portal_client_id=rec["portal_client_id"],
+            category="orders",
+            title_en="Core deposit return deadline expired",
+            title_ar="انتهت مهلة إرجاع القطعة المؤمّنة",
+            body_en=f"Remaining core qty {remaining} was forfeited after return window.",
+            body_ar=f"تمت مصادرة تأمين {remaining} قطعة بعد انتهاء مهلة الإرجاع.",
+            entity_type="core_deposit",
+            entity_id=str(rec["id"]),
+            severity="warning",
+            target_route="orders",
         )
     await db.commit()
     return {"expired_count": len(results), "results": results}

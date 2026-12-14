@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { PLATFORM_LOGO_PNG_URL, PLATFORM_LOGO_URL, safeAssetUrl } from "./brandUrls.ts";
+import {
+  extractStoreSlugFromLocation,
+  normalizeStoreSlug,
+  PLATFORM_LOGO_PNG_URL,
+  PLATFORM_LOGO_URL,
+  safeAssetUrl,
+  storeBrandAssetUrl,
+} from "./brandUrls.ts";
 
 export { PLATFORM_LOGO_PNG_URL, PLATFORM_LOGO_URL, safeAssetUrl };
 import { Check, Copy, Globe, MessageCircle } from "lucide-react";
@@ -36,6 +43,7 @@ export interface StoreBranding {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const cache = new Map<string, StoreBranding>();
+const inflight = new Map<string, Promise<StoreBranding | null>>();
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 /** Allow same-origin uploads/static/brand endpoints, data:image URLs, or https URLs. */
@@ -56,29 +64,53 @@ const REFRESH_EVENT = "spmp-store-branding-refresh";
 /** Drop the cached branding for a store and ask mounted surfaces to refetch it (call after saving). */
 export function refreshStoreBranding(slug: string): void {
   cache.delete(slug);
+  inflight.delete(slug);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(REFRESH_EVENT, { detail: slug }));
   }
 }
 
 export function resolveStoreLogo(store: StoreRecord, branding?: StoreBranding | null): string {
+  const effectiveSlug = normalizeStoreSlug(store?.slug) || extractStoreSlugFromLocation();
   return (
     safeAssetUrl(branding?.logoUrl) ||
     safeAssetUrl(store.logoDataUrl) ||
     (store.logoUrl && store.logoUrl !== "/static/logo.png" ? safeAssetUrl(store.logoUrl) : undefined) ||
-    `/api/v1/brand/stores/${encodeURIComponent(store.slug)}/logo.svg`
+    storeBrandAssetUrl(effectiveSlug, "logo.svg")
   );
 }
 
 export function resolveStoreFavicon(store: StoreRecord, branding?: StoreBranding | null): string {
+  const effectiveSlug = normalizeStoreSlug(store?.slug) || extractStoreSlugFromLocation();
   return (
     safeAssetUrl(branding?.faviconUrl) ||
     safeAssetUrl(store.faviconDataUrl) ||
     safeAssetUrl(store.faviconUrl) ||
     safeAssetUrl(branding?.logoUrl) ||
     safeAssetUrl(store.logoDataUrl) ||
-    `/api/v1/brand/stores/${encodeURIComponent(store.slug)}/favicon.svg`
+    storeBrandAssetUrl(effectiveSlug, "favicon.svg")
   );
+}
+
+export function resolveStoreDisplayName(
+  store: StoreRecord | null | undefined,
+  branding: StoreBranding | null | undefined,
+  lang: Language,
+): string {
+  const brandAr = branding?.brandNameAr?.trim() || "";
+  const brandEn = branding?.brandNameEn?.trim() || "";
+  const storeAr = store?.nameAr?.trim() || "";
+  const storeEn = store?.nameEn?.trim() || "";
+  const fromLocalized =
+    (lang === "ar" ? brandAr || storeAr : brandEn || storeEn) ||
+    brandAr ||
+    brandEn ||
+    storeAr ||
+    storeEn;
+  if (fromLocalized) return fromLocalized;
+  const slugFallback = normalizeStoreSlug(store?.slug) || extractStoreSlugFromLocation();
+  if (slugFallback) return slugFallback;
+  return tr(lang, "منصة قطع الغيار — SPMP", "SPMP Spare Parts");
 }
 
 export function resolvePlatformLogo(cfg: PlatformStudioConfig): string {
@@ -109,37 +141,47 @@ export function useStoreBranding(slug: string | null | undefined): StoreBranding
     let active = true;
     const cached = cache.get(slug);
     if (cached) setBranding(cached);
-    fetch(`/api/v1/stores/${encodeURIComponent(slug)}/profile`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: Record<string, unknown> | null) => {
-        if (!active || !d) return;
-        const next: StoreBranding = {
-          loaded: true,
-          logoUrl: safeAsset(d.logo_url),
-          faviconUrl: safeAsset(d.favicon_url),
-          bannerUrl: safeAsset(d.banner_url),
-          primaryColor: HEX.test(String(d.primary_color || "")) ? String(d.primary_color) : undefined,
-          secondaryColor: HEX.test(String(d.secondary_color || "")) ? String(d.secondary_color) : undefined,
-          accentTheme: str(d.accent_theme),
-          brandNameAr: str(d.brand_name_ar),
-          brandNameEn: str(d.brand_name_en),
-          taglineAr: str(d.tagline_ar),
-          taglineEn: str(d.tagline_en),
-          addressAr: str(d.address_ar),
-          addressEn: str(d.address_en),
-          workingHours: str(d.working_hours),
-          whatsapp: str(d.whatsapp),
-          phone: str(d.phone),
-          supportEmail: str(d.support_email),
-          taxOrCrNumber: str(d.tax_or_cr_number),
-          subdomainHost: str(d.subdomain_host),
-          invoiceFooterAr: str(d.invoice_footer_ar),
-          invoiceFooterEn: str(d.invoice_footer_en),
-        };
-        cache.set(slug, next);
-        setBranding(next);
-      })
-      .catch(() => undefined);
+    let request = inflight.get(slug);
+    if (!request) {
+      request = fetch(`/api/v1/stores/${encodeURIComponent(slug)}/profile`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: Record<string, unknown> | null) => {
+          if (!d) return null;
+          const next: StoreBranding = {
+            loaded: true,
+            logoUrl: safeAsset(d.logo_url),
+            faviconUrl: safeAsset(d.favicon_url),
+            bannerUrl: safeAsset(d.banner_url),
+            primaryColor: HEX.test(String(d.primary_color || "")) ? String(d.primary_color) : undefined,
+            secondaryColor: HEX.test(String(d.secondary_color || "")) ? String(d.secondary_color) : undefined,
+            accentTheme: str(d.accent_theme),
+            brandNameAr: str(d.brand_name_ar),
+            brandNameEn: str(d.brand_name_en),
+            taglineAr: str(d.tagline_ar),
+            taglineEn: str(d.tagline_en),
+            addressAr: str(d.address_ar),
+            addressEn: str(d.address_en),
+            workingHours: str(d.working_hours),
+            whatsapp: str(d.whatsapp),
+            phone: str(d.phone),
+            supportEmail: str(d.support_email),
+            taxOrCrNumber: str(d.tax_or_cr_number),
+            subdomainHost: str(d.subdomain_host),
+            invoiceFooterAr: str(d.invoice_footer_ar),
+            invoiceFooterEn: str(d.invoice_footer_en),
+          };
+          cache.set(slug, next);
+          return next;
+        })
+        .catch(() => null)
+        .finally(() => {
+          inflight.delete(slug);
+        });
+      inflight.set(slug, request);
+    }
+    void request.then((next) => {
+      if (active && next) setBranding(next);
+    });
     return () => {
       active = false;
     };
@@ -200,15 +242,19 @@ function upsertHeadLink(id: string, rel: string, href: string, type?: string) {
  * theme-color, and OpenGraph / WhatsApp social metadata tags whenever the active shell or store changes.
  */
 export const DynamicBrowserBrandingSync: React.FC = () => {
-  const { activeShell, activeStore, adminAccentTheme, platformAccentTheme, state, lang } = useSpmp();
+  const { activeShell, activeStore, activeStoreSlug, adminAccentTheme, platformAccentTheme, state, lang } = useSpmp();
   const isStoreSurface = STORE_SCOPED_SHELLS.has(activeShell);
-  const storeBranding = useStoreBranding(isStoreSurface ? activeStore.slug : null);
+  const effectiveSlug = normalizeStoreSlug(
+    activeStore?.slug || activeStoreSlug || extractStoreSlugFromLocation()
+  );
+  const storeBranding = useStoreBranding(isStoreSurface && effectiveSlug ? effectiveSlug : null);
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof window === "undefined") return;
     const origin = window.location.origin;
 
-    if (isStoreSurface && activeStore) {
+    if (isStoreSurface && activeStore && effectiveSlug) {
+      const resolvedStore = activeStore.slug ? activeStore : { ...activeStore, slug: effectiveSlug };
       const nameAr = storeBranding.brandNameAr || activeStore.nameAr;
       const nameEn = storeBranding.brandNameEn || activeStore.nameEn;
       const displayStore = tr(lang, nameAr, nameEn);
@@ -232,11 +278,11 @@ export const DynamicBrowserBrandingSync: React.FC = () => {
           storeBranding.taglineEn || activeStore.taglineEn
         ) || pageTitle;
 
-      const favHref = resolveStoreFavicon(activeStore, storeBranding);
-      const ogPngUrl = `${origin}/api/v1/brand/stores/${encodeURIComponent(activeStore.slug)}/og.png`;
+      const favHref = resolveStoreFavicon(resolvedStore, storeBranding);
+      const ogPngUrl = `${origin}${storeBrandAssetUrl(effectiveSlug, "og.png")}`;
       const shareSurface =
         activeShell === "portal" ? "portal" : activeShell === "hub" ? "hub" : "store";
-      const canonicalUrl = buildStorePublicOrigin(activeStore.slug, shareSurface);
+      const canonicalUrl = buildStorePublicOrigin(effectiveSlug, shareSurface);
       const resolvedStoreTheme = normalizeIdentityTheme(
         storeBranding.accentTheme || activeStore.accentTheme,
         "emerald",

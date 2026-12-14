@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { StoreLogo } from "./BrandImages.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import type { Language, StaffRoleId } from "../types/spmp.ts";
 import { STAFF_ROLES, formatDateTimeDdMmYyyy, tr } from "../utils/formatters.ts";
 import {
@@ -891,7 +892,7 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
 
   const [demoRolesOpen, setDemoRolesOpen] = useState(false);
   const [selectedGlobalSlug, setSelectedGlobalSlug] = useState<string>(
-    activeStore.slug || state.stores[0]?.slug || "sanaa-auto-parts"
+    activeStore.slug || state.stores[0]?.slug || ""
   );
   const existingToken = getAuthToken();
 
@@ -915,6 +916,7 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
   };
 
   const handleDemoRoleEnter = (roleId: StaffRoleId) => {
+    if (!import.meta.env.DEV || !isDemoDataEnabled()) return;
     const targetSlug = scope === "store" ? activeStore.slug : selectedGlobalSlug;
     setActiveStoreSlug(targetSlug);
     setActiveStaffRole(roleId);
@@ -993,46 +995,48 @@ export const StandardGlobalLoginShell: React.FC<{ scope: "global" | "store" }> =
       )}
 
       {/* Quick Role Preview Switcher (7 Enterprise Roles) */}
-      <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#091511]">
-        <button
-          type="button"
-          onClick={() => setDemoRolesOpen((prev) => !prev)}
-          aria-expanded={demoRolesOpen}
-          className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>
-              {tr(
-                lang,
-                "دخول معاينة سريع بالأدوار المؤسسية (7 صلاحيات)",
-                "Quick Role Preview Access (7 Enterprise Roles)"
-              )}
+      {import.meta.env.DEV && isDemoDataEnabled() && (
+        <div className="rounded-xl border border-slate-200 dark:border-[#1c382f] bg-slate-50/70 dark:bg-[#091511]">
+          <button
+            type="button"
+            onClick={() => setDemoRolesOpen((prev) => !prev)}
+            aria-expanded={demoRolesOpen}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {tr(
+                  lang,
+                  "دخول معاينة سريع بالأدوار المؤسسية (7 صلاحيات)",
+                  "Quick Role Preview Access (7 Enterprise Roles)"
+                )}
+              </span>
             </span>
-          </span>
-          <ChevronDown
-            className={`w-4 h-4 transition-transform ${demoRolesOpen ? "rotate-180" : ""}`}
-          />
-        </button>
-        {demoRolesOpen && (
-          <div className="px-3.5 pb-3 pt-1.5 border-t border-slate-200 dark:border-[#1c382f] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {STAFF_ROLES.map((role) => (
-              <button
-                key={role.id}
-                type="button"
-                onClick={() => handleDemoRoleEnter(role.id)}
-                className={`px-2.5 py-1.5 rounded-lg border text-start text-[11px] font-semibold transition-colors truncate ${
-                  activeStaffRole === role.id
-                    ? "border-emerald-500 bg-emerald-600/15 text-emerald-800 dark:text-emerald-300"
-                    : "border-slate-200 dark:border-[#214237] hover:border-emerald-500 text-slate-700 dark:text-slate-200"
-                }`}
-              >
-                {tr(lang, role.nameAr, role.nameEn)}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${demoRolesOpen ? "rotate-180" : ""}`}
+            />
+          </button>
+          {demoRolesOpen && (
+            <div className="px-3.5 pb-3 pt-1.5 border-t border-slate-200 dark:border-[#1c382f] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {STAFF_ROLES.map((role) => (
+                <button
+                  key={role.id}
+                  type="button"
+                  onClick={() => handleDemoRoleEnter(role.id)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-start text-[11px] font-semibold transition-colors truncate ${
+                    activeStaffRole === role.id
+                      ? "border-emerald-500 bg-emerald-600/15 text-emerald-800 dark:text-emerald-300"
+                      : "border-slate-200 dark:border-[#214237] hover:border-emerald-500 text-slate-700 dark:text-slate-200"
+                  }`}
+                >
+                  {tr(lang, role.nameAr, role.nameEn)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Workshop Buyer Client Portal Link */}
       <div className="pt-2 border-t border-slate-200 dark:border-[#193229] flex flex-wrap items-center justify-between gap-3">

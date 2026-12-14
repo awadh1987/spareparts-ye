@@ -24,6 +24,7 @@ from app.accounting import (
 from app.governance_audit import write_governance_audit
 from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id
 from app.media import validate_tenant_slug
+from app.notifications import emit_notification
 from app.tax_engine import RATE_QUANT, ensure_default_tax_codes
 
 router = APIRouter(prefix="/api/v1", tags=["tax-fiscal-closing"])
@@ -747,6 +748,20 @@ async def close_accounting_period(
         notes=period["period_code"] or f"{period['starts_on']}..{period['ends_on']}",
         details=chk,
     )
+    await emit_notification(
+        db,
+        tenant_id=tenant["id"],
+        recipient_scope="staff",
+        category="accounting",
+        title_en=f"Accounting period closed: {period['period_code'] or pid}",
+        title_ar=f"إقفال الفترة المحاسبية: {period['period_code'] or pid}",
+        body_en=f"Period closed by {auth.actor_id}.",
+        body_ar=f"تم إقفال الفترة المحاسبية بواسطة {auth.actor_id}.",
+        entity_type="accounting_period",
+        entity_id=str(pid),
+        severity="info",
+        target_route="statements",
+    )
     await db.commit()
     return {"period_id": str(pid), "status": "closed", **chk}
 
@@ -800,6 +815,20 @@ async def reopen_accounting_period(
         actor=auth.actor_id,
         notes=payload.reopen_reason.strip(),
         details={"starts_on": period["starts_on"].isoformat(), "ends_on": period["ends_on"].isoformat()},
+    )
+    await emit_notification(
+        db,
+        tenant_id=tenant["id"],
+        recipient_scope="staff",
+        category="accounting",
+        title_en=f"Accounting period reopened: {period['period_code'] or pid}",
+        title_ar=f"إعادة فتح الفترة المحاسبية: {period['period_code'] or pid}",
+        body_en=f"Reopened by {auth.actor_id}: {payload.reopen_reason.strip()}",
+        body_ar=f"أعيد فتح الفترة بواسطة {auth.actor_id}: {payload.reopen_reason.strip()}",
+        entity_type="accounting_period",
+        entity_id=str(pid),
+        severity="warning",
+        target_route="statements",
     )
     await db.commit()
     return {"period_id": str(pid), "status": "open", "reopen_reason": payload.reopen_reason.strip()}

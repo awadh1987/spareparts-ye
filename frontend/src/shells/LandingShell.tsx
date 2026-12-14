@@ -33,6 +33,7 @@ import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
 import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
 import { useSpmp, type InstantProvisionResult } from "../context/SpmpContext.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import type { Currency, PaymentMethod, PlanTierId } from "../types/spmp.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
 import {
@@ -612,19 +613,21 @@ export const LandingShell: React.FC = () => {
                   </button>
                 </form>
 
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>{tr(lang, "نماذج فورية:", "Try sample:")}</span>
-                  {["ORD-SAN-1041", "RFQ-2026-702", "PAY-ORD-501"].map((sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      onClick={() => runQrVerification(sample)}
-                      className="font-mono text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
-                    >
-                      {sample}
-                    </button>
-                  ))}
-                </div>
+                {import.meta.env.DEV && isDemoDataEnabled() && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>{tr(lang, "نماذج فورية:", "Try sample:")}</span>
+                    {["ORD-SAN-1041", "RFQ-2026-702", "PAY-ORD-501"].map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => runQrVerification(sample)}
+                        className="font-mono text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {verifiedDoc && (

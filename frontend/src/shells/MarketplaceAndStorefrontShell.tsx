@@ -25,6 +25,7 @@ import { partMatchesWorldBrand } from "../data/worldBrandsCatalog.ts";
 import { useSpmp } from "../context/SpmpContext.tsx";
 import {
   resolvePlatformLogo,
+  resolveStoreDisplayName,
   resolveStoreLogo,
   StoreBrandBanner,
   useStoreBranding,
@@ -66,21 +67,22 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
 
   const isStorefront = activeShell === "storefront";
   const storeBranding = useStoreBranding(isStorefront ? activeStore.slug : null);
+  const storeDisplayName = resolveStoreDisplayName(activeStore, storeBranding, lang);
   const storeLogoUrl = resolveStoreLogo(activeStore, storeBranding);
   const platformLogoUrl = resolvePlatformLogo(state.platformConfig);
   const whatsappShareHref = isStorefront
     ? buildWhatsAppHref(
-        storeBranding.whatsapp || activeStore.whatsapp || storeBranding.phone || activeStore.phone,
-        lang === "ar"
-          ? `${storeBranding.brandNameAr || activeStore.nameAr}\n${storeBranding.taglineAr || activeStore.taglineAr}\n${buildStorePublicOrigin(activeStore.slug, "store")}`
-          : `${storeBranding.brandNameEn || activeStore.nameEn}\n${storeBranding.taglineEn || activeStore.taglineEn}\n${buildStorePublicOrigin(activeStore.slug, "store")}`
-      )
+      storeBranding.whatsapp || activeStore.whatsapp || storeBranding.phone || activeStore.phone,
+      lang === "ar"
+        ? `${storeBranding.brandNameAr || activeStore.nameAr}\n${storeBranding.taglineAr || activeStore.taglineAr}\n${buildStorePublicOrigin(activeStore.slug, "store")}`
+        : `${storeBranding.brandNameEn || activeStore.nameEn}\n${storeBranding.taglineEn || activeStore.taglineEn}\n${buildStorePublicOrigin(activeStore.slug, "store")}`
+    )
     : buildPlatformWhatsAppUrl({
-        lang,
-        brandAr: state.platformConfig.platformBrandAr,
-        brandEn: state.platformConfig.platformBrandEn,
-        targetPhone: state.platformConfig.supportWhatsapp || state.platformConfig.supportPhone,
-      });
+      lang,
+      brandAr: state.platformConfig.platformBrandAr,
+      brandEn: state.platformConfig.platformBrandEn,
+      targetPhone: state.platformConfig.supportWhatsapp || state.platformConfig.supportPhone,
+    });
 
   // Dual-Path Search & Fitment Filters (car-part.com & sparepartsportal.com style)
   const [searchQuery, setSearchQuery] = useState("");
@@ -232,7 +234,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
               <StoreLogo
                 name={
                   isStorefront
-                    ? tr(lang, activeStore.nameAr, activeStore.nameEn)
+                    ? storeDisplayName
                     : tr(lang, state.platformConfig.platformBrandAr, state.platformConfig.platformBrandEn)
                 }
                 imageUrl={isStorefront ? storeLogoUrl : platformLogoUrl}
@@ -240,7 +242,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
               />
               <span className="truncate">
                 {isStorefront
-                  ? tr(lang, activeStore.nameAr, activeStore.nameEn)
+                  ? storeDisplayName
                   : tr(lang, "سوق قطع الغيار — SPMP", "SPMP Spare Parts Marketplace")}
               </span>
             </span>
@@ -317,11 +319,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowMapsLocator((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border font-semibold transition-colors whitespace-nowrap ${
-                  showMapsLocator
-                    ? "border-emerald-600 bg-emerald-600 text-white"
-                    : "border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200"
-                }`}
+                className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border font-semibold transition-colors whitespace-nowrap ${showMapsLocator
+                  ? "border-emerald-600 bg-emerald-600 text-white"
+                  : "border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] hover:border-emerald-600 text-slate-700 dark:text-slate-200"
+                  }`}
               >
                 <MapPin className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">{tr(lang, "الخريطة", "Map")}</span>
@@ -513,12 +514,12 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                 </button>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-emerald-50">
                   <span className="inline-flex items-center gap-3">
-                    <StoreLogo name={tr(lang, activeStore.nameAr, activeStore.nameEn)} imageUrl={storeLogoUrl} className="w-14 h-14" />
-                    <span>{tr(lang, activeStore.nameAr, activeStore.nameEn)}</span>
+                    <StoreLogo name={storeDisplayName} imageUrl={storeLogoUrl} className="w-14 h-14" />
+                    <span>{storeDisplayName}</span>
                   </span>
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                  {tr(lang, activeStore.taglineAr, activeStore.taglineEn)}
+                  {tr(lang, storeBranding.taglineAr || activeStore.taglineAr, storeBranding.taglineEn || activeStore.taglineEn)}
                 </p>
                 {(storeBranding.addressAr || storeBranding.addressEn || storeBranding.workingHours) && (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -528,8 +529,13 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                   </p>
                 )}
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  {tr(lang, activeStore.cityAr, activeStore.cityEn)} · {activeStore.phone} ·{" "}
-                  {tr(lang, "العملة المعتمدة:", "Store Currency:")} {activeStore.defaultCurrency}
+                  {[
+                    tr(lang, activeStore.cityAr, activeStore.cityEn).trim(),
+                    (storeBranding.phone || activeStore.phone || "").trim(),
+                    `${tr(lang, "العملة المعتمدة:", "Store Currency:")} ${activeStore.defaultCurrency || "YER"}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
               </div>
 
@@ -664,11 +670,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                     key={v.id}
                     type="button"
                     onClick={() => setVerticalFilter(v.id)}
-                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                      verticalFilter === v.id
-                        ? "bg-emerald-600 text-white"
-                        : "bg-white dark:bg-[#112820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#214237] hover:border-emerald-600"
-                    }`}
+                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${verticalFilter === v.id
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white dark:bg-[#112820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#214237] hover:border-emerald-600"
+                      }`}
                   >
                     {tr(lang, v.ar, v.en)}
                   </button>
@@ -684,11 +689,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
                     key={cond}
                     type="button"
                     onClick={() => setConditionFilter(cond)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                      conditionFilter === cond
-                        ? "bg-slate-900 text-white dark:bg-emerald-500 dark:text-slate-950"
-                        : "bg-white dark:bg-[#112820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#214237] hover:border-emerald-600"
-                    }`}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${conditionFilter === cond
+                      ? "bg-slate-900 text-white dark:bg-emerald-500 dark:text-slate-950"
+                      : "bg-white dark:bg-[#112820] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#214237] hover:border-emerald-600"
+                      }`}
                   >
                     {cond === "all" ? tr(lang, "الكل", "All") : labelCondition(lang, cond)}
                   </button>
@@ -713,10 +717,10 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
             storeCityQuery={
               isStorefront
                 ? tr(
-                    lang,
-                    `${activeStore.cityAr} قطع غيار وورش`,
-                    `${activeStore.cityEn} spare parts`
-                  )
+                  lang,
+                  `${activeStore.cityAr} قطع غيار وورش`,
+                  `${activeStore.cityEn} spare parts`
+                )
                 : undefined
             }
           />
@@ -727,15 +731,15 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
             <p className="text-base font-bold text-slate-900 dark:text-emerald-50">
               {makeFilter !== "all"
                 ? tr(
-                    lang,
-                    `لا توجد أصناف منشورة حالياً لشركة / مصنع (${makeFilter}) ضمن الفلاتر المختارة`,
-                    `No published parts currently in stock for (${makeFilter}) with your active filters`
-                  )
+                  lang,
+                  `لا توجد أصناف منشورة حالياً لشركة / مصنع (${makeFilter}) ضمن الفلاتر المختارة`,
+                  `No published parts currently in stock for (${makeFilter}) with your active filters`
+                )
                 : tr(
-                    lang,
-                    "لا توجد قطع غيار مطابقة لمعايير البحث الحالية",
-                    "No spare parts match your active filters"
-                  )}
+                  lang,
+                  "لا توجد قطع غيار مطابقة لمعايير البحث الحالية",
+                  "No spare parts match your active filters"
+                )}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {tr(

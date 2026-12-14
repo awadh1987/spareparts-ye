@@ -35,6 +35,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { StoreLogo } from "../components/BrandImages.tsx";
+import { NotificationCenterBell, type NotificationFeedItem } from "../components/NotificationCenterBell.tsx";
+import { asAppNotification } from "../api/liveState.ts";
 import {
   BrandedPrintModal,
   type BrandedPrintDocument,
@@ -72,6 +74,7 @@ import {
   tr,
 } from "../utils/formatters.ts";
 import {
+  resolveStoreDisplayName,
   resolveStoreLogo,
   StoreBrandBanner,
   useStoreBranding,
@@ -168,7 +171,7 @@ export const StoreClientPortalShell: React.FC = () => {
   } = useSpmp();
 
   const activeClient = getActiveWorkshopClient(activeStore.slug);
-  const storeBranding = useStoreBranding(activeStore?.slug || "sanaa-auto-parts");
+  const storeBranding = useStoreBranding(activeStore?.slug || "");
   const storeLogoUrl = resolveStoreLogo(activeStore, storeBranding);
   const storeWaPhone =
     storeBranding.whatsapp || activeStore.whatsapp || storeBranding.phone || activeStore.phone;
@@ -178,6 +181,116 @@ export const StoreClientPortalShell: React.FC = () => {
   const [guestAuthTab, setGuestAuthTab] = useState<GuestAuthSubTab>("login");
   const [portalTab, setPortalTab] = useState<ClientPortalTabId>("new_order");
   const [printDoc, setPrintDoc] = useState<BrandedPrintDocument | null>(null);
+  const [portalToken, setPortalToken] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return sessionStorage.getItem(`spmp_portal_token:${activeStore.slug}`);
+    } catch {
+      return null;
+    }
+  });
+  const [portalNotifications, setPortalNotifications] = useState<NotificationFeedItem[]>([]);
+  const [portalUnreadCount, setPortalUnreadCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      setPortalToken(sessionStorage.getItem(`spmp_portal_token:${activeStore.slug}`));
+    } catch {
+      setPortalToken(null);
+    }
+  }, [activeStore.slug]);
+
+  const loadPortalNotifications = useCallback(async () => {
+    if (!activeStore?.slug || !portalToken) return;
+    const hdrs: Record<string, string> = {
+      Authorization: `Bearer ${portalToken}`,
+      "X-Tenant-Slug": activeStore.slug,
+    };
+    try {
+      const [listRes, countRes] = await Promise.all([
+        fetch("/api/v1/portal/notifications?limit=30", { headers: hdrs }),
+        fetch("/api/v1/portal/notifications/unread-count", { headers: hdrs }),
+      ]);
+      if (listRes.ok) {
+        const rows = await listRes.json().catch(() => null);
+        if (Array.isArray(rows)) {
+          setPortalNotifications(
+            rows.map((r) => {
+              const item = asAppNotification(r as Record<string, unknown>, activeStore.slug);
+              return {
+                id: item.id,
+                category: item.category,
+                severity: item.severity || "info",
+                titleAr: item.titleAr,
+                titleEn: item.titleEn,
+                bodyAr: item.detailAr,
+                bodyEn: item.detailEn,
+                targetRoute: item.targetRoute,
+                entityType: item.entityType,
+                entityId: item.entityId,
+                isRead: item.isRead,
+                createdAt: item.createdAt,
+              };
+            })
+          );
+        }
+      }
+      if (countRes.ok) {
+        const cnt = await countRes.json().catch(() => null);
+        if (cnt && typeof cnt.unread_count === "number") {
+          setPortalUnreadCount(cnt.unread_count);
+        }
+      }
+    } catch {
+      // Keep cached portal alerts when offline
+    }
+  }, [activeStore.slug, portalToken]);
+
+  useEffect(() => {
+    void loadPortalNotifications();
+  }, [loadPortalNotifications]);
+
+  const handleMarkPortalNotificationRead = async (id: string) => {
+    if (!activeStore?.slug || !portalToken) return;
+    try {
+      const res = await fetch(
+        `/api/v1/portal/notifications/${encodeURIComponent(id)}/read`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${portalToken}`,
+            "X-Tenant-Slug": activeStore.slug,
+          },
+        }
+      );
+      if (!res.ok) return;
+      setPortalNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+      );
+      setPortalUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMarkAllPortalNotificationsRead = async () => {
+    if (!activeStore?.slug || !portalToken) return;
+    try {
+      const res = await fetch("/api/v1/portal/notifications/read-all", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${portalToken}`,
+          "X-Tenant-Slug": activeStore.slug,
+        },
+      });
+      if (!res.ok) return;
+      setPortalNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setPortalUnreadCount(0);
+    } catch {
+      // ignore
+    }
+  };
 
   // Consume deep-link target tab from IsolatedStoreHubShell
   useEffect(() => {
@@ -473,7 +586,19 @@ export const StoreClientPortalShell: React.FC = () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ identifier: loginId.trim(), pin_code: loginPin }),
-    }).catch(() => undefined);
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: Record<string, unknown> | null) => {
+        if (data && typeof data.access_token === "string") {
+          try {
+            sessionStorage.setItem(`spmp_portal_token:${activeStore.slug}`, data.access_token);
+          } catch {
+            // ignore
+          }
+          setPortalToken(data.access_token);
+        }
+      })
+      .catch(() => undefined);
     setLoginPin("");
   };
 
@@ -509,7 +634,19 @@ export const StoreClientPortalShell: React.FC = () => {
           tax_or_cr_number: regTaxCr,
           pin_code: regPin.trim(),
         }),
-      }).catch(() => undefined);
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: Record<string, unknown> | null) => {
+          if (data && typeof data.access_token === "string") {
+            try {
+              sessionStorage.setItem(`spmp_portal_token:${activeStore.slug}`, data.access_token);
+            } catch {
+              // ignore
+            }
+            setPortalToken(data.access_token);
+          }
+        })
+        .catch(() => undefined);
       setRegPin("");
       setPortalTab("new_order");
     }
@@ -650,8 +787,8 @@ export const StoreClientPortalShell: React.FC = () => {
         customPartName:
           orderMode === "custom_rfq"
             ? l.customPartName.trim() ||
-              publishedStoreParts.find((p) => p.id === l.partId)?.nameAr ||
-              "صنف خاص"
+            publishedStoreParts.find((p) => p.id === l.partId)?.nameAr ||
+            "صنف خاص"
             : undefined,
         customOemOrSpec: l.customOemOrSpec.trim() || undefined,
         unitCode: l.unitCode,
@@ -788,7 +925,7 @@ export const StoreClientPortalShell: React.FC = () => {
     setPayNotes("");
   };
 
-  const storeTitle = tr(lang, activeStore.nameAr, activeStore.nameEn);
+  const storeTitle = resolveStoreDisplayName(activeStore, storeBranding, lang);
 
   const portalTabs: Array<{
     id: ClientPortalTabId;
@@ -797,56 +934,56 @@ export const StoreClientPortalShell: React.FC = () => {
     primary?: boolean;
     icon: React.ReactNode;
   }> = [
-    {
-      id: "catalog",
-      labelAr: "قائمة الأسعار والأصناف",
-      labelEn: "Price List & SKUs",
-      icon: <Package className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "new_order",
-      labelAr: "+ تسجيل طلب — قطاع قطع الغيار",
-      labelEn: "+ Place Order — Spare Parts",
-      primary: true,
-      icon: <PlusCircle className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "orders",
-      labelAr: "سجل الطلبات ومتابعة الحالة",
-      labelEn: "Orders & Status",
-      icon: <ClipboardList className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "threads",
-      labelAr: "مركز الطلبات والتواصل",
-      labelEn: "Order Desk & RFQs",
-      icon: <MessageSquare className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "statement",
-      labelAr: "الفواتير وكشف الحساب",
-      labelEn: "Invoices & Statement",
-      icon: <FileSpreadsheet className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "payments",
-      labelAr: "المدفوعات والإيصالات",
-      labelEn: "Payments & Receipts",
-      icon: <CreditCard className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "profile",
-      labelAr: "الملف الشخصي والأسطول",
-      labelEn: "Profile & Fleet",
-      icon: <User className="w-3.5 h-3.5" />,
-    },
-    {
-      id: "delivery_map",
-      labelAr: "خريطة المستودع والتوصيل",
-      labelEn: "Warehouse & Delivery Map",
-      icon: <MapPin className="w-3.5 h-3.5" />,
-    },
-  ];
+      {
+        id: "catalog",
+        labelAr: "قائمة الأسعار والأصناف",
+        labelEn: "Price List & SKUs",
+        icon: <Package className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "new_order",
+        labelAr: "+ تسجيل طلب — قطاع قطع الغيار",
+        labelEn: "+ Place Order — Spare Parts",
+        primary: true,
+        icon: <PlusCircle className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "orders",
+        labelAr: "سجل الطلبات ومتابعة الحالة",
+        labelEn: "Orders & Status",
+        icon: <ClipboardList className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "threads",
+        labelAr: "مركز الطلبات والتواصل",
+        labelEn: "Order Desk & RFQs",
+        icon: <MessageSquare className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "statement",
+        labelAr: "الفواتير وكشف الحساب",
+        labelEn: "Invoices & Statement",
+        icon: <FileSpreadsheet className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "payments",
+        labelAr: "المدفوعات والإيصالات",
+        labelEn: "Payments & Receipts",
+        icon: <CreditCard className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "profile",
+        labelAr: "الملف الشخصي والأسطول",
+        labelEn: "Profile & Fleet",
+        icon: <User className="w-3.5 h-3.5" />,
+      },
+      {
+        id: "delivery_map",
+        labelAr: "خريطة المستودع والتوصيل",
+        labelEn: "Warehouse & Delivery Map",
+        icon: <MapPin className="w-3.5 h-3.5" />,
+      },
+    ];
 
   // Shared Published Catalog Table Component (Used in Guest Catalog & Signed-In Price List)
   const renderPublishedCatalogSection = () => (
@@ -876,11 +1013,10 @@ export const StoreClientPortalShell: React.FC = () => {
                 key={v}
                 type="button"
                 onClick={() => setCatalogVertical(v)}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  catalogVertical === v
-                    ? "bg-emerald-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                }`}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${catalogVertical === v
+                  ? "bg-emerald-600 text-white"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  }`}
               >
                 {v === "all" ? tr(lang, "كل القطاعات", "All Sectors") : labelVertical(lang, v)}
               </button>
@@ -924,11 +1060,10 @@ export const StoreClientPortalShell: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveFleetFilterId("")}
-            className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
-              activeFleetFilterId === ""
-                ? "border-emerald-600 bg-emerald-600 text-white"
-                : "border-slate-200 dark:border-[#214237] text-slate-600 dark:text-slate-300"
-            }`}
+            className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${activeFleetFilterId === ""
+              ? "border-emerald-600 bg-emerald-600 text-white"
+              : "border-slate-200 dark:border-[#214237] text-slate-600 dark:text-slate-300"
+              }`}
           >
             {tr(lang, "عرض الكل", "All Parts")}
           </button>
@@ -939,11 +1074,10 @@ export const StoreClientPortalShell: React.FC = () => {
               onClick={() =>
                 setActiveFleetFilterId((prev) => (prev === asset.id ? "" : asset.id))
               }
-              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
-                activeFleetFilterId === asset.id
-                  ? "border-emerald-600 bg-emerald-600 text-white"
-                  : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#091511] text-slate-700 dark:text-slate-200"
-              }`}
+              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${activeFleetFilterId === asset.id
+                ? "border-emerald-600 bg-emerald-600 text-white"
+                : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#091511] text-slate-700 dark:text-slate-200"
+                }`}
             >
               {asset.label}
               {asset.makeModel ? ` (${asset.makeModel})` : ""}
@@ -1021,11 +1155,10 @@ export const StoreClientPortalShell: React.FC = () => {
                                   "إضافة/إزالة من سلة الأصناف المتكررة",
                                   "Toggle repeat parts basket"
                                 )}
-                                className={`p-0.5 rounded ${
-                                  isRepeat
-                                    ? "text-amber-400"
-                                    : "text-slate-400 hover:text-amber-400"
-                                }`}
+                                className={`p-0.5 rounded ${isRepeat
+                                  ? "text-amber-400"
+                                  : "text-slate-400 hover:text-amber-400"
+                                  }`}
                               >
                                 <Star
                                   className="w-3.5 h-3.5"
@@ -1180,6 +1313,26 @@ export const StoreClientPortalShell: React.FC = () => {
 
           {/* Client Portal Utility & Session Actions */}
           <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+            {(activeClient || portalToken) && (
+              <NotificationCenterBell
+                lang={lang}
+                titleAr="تنبيهات الطلبات والمدفوعات"
+                titleEn="Orders & Payment Alerts"
+                items={portalNotifications}
+                unreadCount={portalUnreadCount}
+                showCountInline
+                onRefresh={loadPortalNotifications}
+                onMarkRead={handleMarkPortalNotificationRead}
+                onMarkAllRead={handleMarkAllPortalNotificationsRead}
+                onNavigate={(item) => {
+                  const route = (item.targetRoute || item.category || "").toLowerCase();
+                  if (route === "rfq" || route === "rfqs") setPortalTab("threads");
+                  else if (route === "payment" || route === "payments") setPortalTab("payments");
+                  else setPortalTab("orders");
+                }}
+                buttonClassName="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#1f3d33] bg-slate-50 dark:bg-[#0c1d17] text-slate-700 dark:text-slate-200 hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0 font-semibold"
+              />
+            )}
             <HeaderStandaloneAndThemeControls />
             <button
               type="button"
@@ -1223,7 +1376,17 @@ export const StoreClientPortalShell: React.FC = () => {
             {activeClient && (
               <button
                 type="button"
-                onClick={() => logoutWorkshopClient(activeStore.slug)}
+                onClick={() => {
+                  try {
+                    sessionStorage.removeItem(`spmp_portal_token:${activeStore.slug}`);
+                  } catch {
+                    // ignore
+                  }
+                  setPortalToken(null);
+                  setPortalNotifications([]);
+                  setPortalUnreadCount(0);
+                  logoutWorkshopClient(activeStore.slug);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/60 bg-rose-500/10 hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white font-bold transition-colors whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -1273,11 +1436,10 @@ export const StoreClientPortalShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setGuestTopTab("auth")}
-                className={`py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                  guestTopTab === "auth"
-                    ? "bg-emerald-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#10261f]"
-                }`}
+                className={`py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${guestTopTab === "auth"
+                  ? "bg-emerald-600 text-white"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#10261f]"
+                  }`}
               >
                 <LogIn className="w-4 h-4" />
                 <span>{tr(lang, "دخول / تسجيل العميل", "Client Sign-In / Register")}</span>
@@ -1286,11 +1448,10 @@ export const StoreClientPortalShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setGuestTopTab("published_catalog")}
-                className={`py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                  guestTopTab === "published_catalog"
-                    ? "bg-emerald-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#10261f]"
-                }`}
+                className={`py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${guestTopTab === "published_catalog"
+                  ? "bg-emerald-600 text-white"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#10261f]"
+                  }`}
               >
                 <Package className="w-4 h-4" />
                 <span>
@@ -1343,11 +1504,10 @@ export const StoreClientPortalShell: React.FC = () => {
                         setAuthError("");
                         setGuestAuthTab("login");
                       }}
-                      className={`py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                        guestAuthTab === "login"
-                          ? "bg-emerald-600 text-white"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
+                      className={`py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${guestAuthTab === "login"
+                        ? "bg-emerald-600 text-white"
+                        : "text-slate-600 dark:text-slate-300"
+                        }`}
                     >
                       <LogIn className="w-3.5 h-3.5" />
                       <span>{tr(lang, "دخول العميل", "Client Login")}</span>
@@ -1359,11 +1519,10 @@ export const StoreClientPortalShell: React.FC = () => {
                         setAuthError("");
                         setGuestAuthTab("register");
                       }}
-                      className={`py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                        guestAuthTab === "register"
-                          ? "bg-emerald-600 text-white"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
+                      className={`py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${guestAuthTab === "register"
+                        ? "bg-emerald-600 text-white"
+                        : "text-slate-600 dark:text-slate-300"
+                        }`}
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>{tr(lang, "تسجيل عميل جديد", "Register Client")}</span>
@@ -1375,11 +1534,10 @@ export const StoreClientPortalShell: React.FC = () => {
                         setAuthError("");
                         setGuestAuthTab("forgot");
                       }}
-                      className={`py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                        guestAuthTab === "forgot"
-                          ? "bg-emerald-600 text-white"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
+                      className={`py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${guestAuthTab === "forgot"
+                        ? "bg-emerald-600 text-white"
+                        : "text-slate-600 dark:text-slate-300"
+                        }`}
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       <span>{tr(lang, "نسيت رمز PIN", "Forgot PIN")}</span>
@@ -1700,11 +1858,10 @@ export const StoreClientPortalShell: React.FC = () => {
                   </div>
 
                   <div
-                    className={`px-3.5 py-2 rounded-xl border font-semibold ${
-                      statement.balanceDue > 0
-                        ? "border-rose-400/50 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300"
-                        : "border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300"
-                    }`}
+                    className={`px-3.5 py-2 rounded-xl border font-semibold ${statement.balanceDue > 0
+                      ? "border-rose-400/50 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300"
+                      : "border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300"
+                      }`}
                   >
                     <span>{tr(lang, "الرصيد المستحق:", "Balance Due:")} </span>
                     <strong className="font-mono tabular-nums">
@@ -1723,13 +1880,12 @@ export const StoreClientPortalShell: React.FC = () => {
                       key={tab.id}
                       type="button"
                       onClick={() => setPortalTab(tab.id)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? "bg-emerald-600 text-white"
-                          : tab.primary
-                            ? "border border-emerald-500/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white"
-                            : "border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#091511] text-slate-700 dark:text-slate-200 hover:border-emerald-500"
-                      }`}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${isActive
+                        ? "bg-emerald-600 text-white"
+                        : tab.primary
+                          ? "border border-emerald-500/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                          : "border border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#091511] text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                        }`}
                     >
                       {tab.icon}
                       <span>{tr(lang, tab.labelAr, tab.labelEn)}</span>
@@ -1947,9 +2103,8 @@ export const StoreClientPortalShell: React.FC = () => {
                   {/* Collapsible Bulk SKU Import Box (preserving data-testid="spmp-client-portal-live-panel") */}
                   <div
                     data-testid="spmp-client-portal-live-panel"
-                    className={`${
-                      bulkModalOpen ? "block" : "hidden"
-                    } rounded-xl border border-indigo-500/40 bg-slate-50 dark:bg-[#091511] p-4 space-y-3 text-xs`}
+                    className={`${bulkModalOpen ? "block" : "hidden"
+                      } rounded-xl border border-indigo-500/40 bg-slate-50 dark:bg-[#091511] p-4 space-y-3 text-xs`}
                   >
                     <div className="flex items-center justify-between">
                       <p className="font-bold text-slate-900 dark:text-white">
@@ -2011,14 +2166,14 @@ export const StoreClientPortalShell: React.FC = () => {
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                                 {part && orderMode === "catalog"
                                   ? `${tr(lang, "التسعير المعتمد:", "Published Total:")} ${formatMoney(
-                                      lineTotal,
-                                      part.currency
-                                    )}`
+                                    lineTotal,
+                                    part.currency
+                                  )}`
                                   : tr(
-                                      lang,
-                                      "التسعير: تقديري / يُحدد عند المراجعة",
-                                      "Pricing: Estimated upon store review"
-                                    )}
+                                    lang,
+                                    "التسعير: تقديري / يُحدد عند المراجعة",
+                                    "Pricing: Estimated upon store review"
+                                  )}
                               </span>
                               {draftLines.length > 1 && (
                                 <button
@@ -2130,9 +2285,9 @@ export const StoreClientPortalShell: React.FC = () => {
                                     prev.map((item) =>
                                       item.key === line.key
                                         ? {
-                                            ...item,
-                                            quantity: Math.max(1, Number(e.target.value) || 1),
-                                          }
+                                          ...item,
+                                          quantity: Math.max(1, Number(e.target.value) || 1),
+                                        }
                                         : item
                                     )
                                   )
@@ -2153,9 +2308,9 @@ export const StoreClientPortalShell: React.FC = () => {
                                     prev.map((item) =>
                                       item.key === line.key
                                         ? {
-                                            ...item,
-                                            unitCode: e.target.value as PackagingUnitCode,
-                                          }
+                                          ...item,
+                                          unitCode: e.target.value as PackagingUnitCode,
+                                        }
                                         : item
                                     )
                                   )
@@ -2229,31 +2384,31 @@ export const StoreClientPortalShell: React.FC = () => {
                         <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                           {draftCalculation.hasUnpriced
                             ? tr(
-                                lang,
-                                "تقديري (يُعتمد من الإدارة)",
-                                "Estimated (Priced upon Store Review)"
-                              )
+                              lang,
+                              "تقديري (يُعتمد من الإدارة)",
+                              "Estimated (Priced upon Store Review)"
+                            )
                             : formatMoney(draftCalculation.total, activeStore.defaultCurrency)}
                         </span>
                       </p>
                       <p className="text-amber-700 dark:text-amber-400 text-[11px]">
                         {draftCalculation.hasUnpriced
                           ? tr(
-                              lang,
-                              "* الأصناف الخاصة غير المسعرة يتم تسعيرها واعتمادها فور مراجعة مهندس المبيعات.",
-                              "* Unlisted OEM items are priced by the store sales desk before ledger posting."
-                            )
+                            lang,
+                            "* الأصناف الخاصة غير المسعرة يتم تسعيرها واعتمادها فور مراجعة مهندس المبيعات.",
+                            "* Unlisted OEM items are priced by the store sales desk before ledger posting."
+                          )
                           : tr(
-                              lang,
-                              `الائتمان المتاح للورشة بعد الطلب: ${formatMoney(
-                                Math.max(0, statement.availableCredit - draftCalculation.total),
-                                activeClient.currency
-                              )}`,
-                              `Remaining Workshop Credit Limit: ${formatMoney(
-                                Math.max(0, statement.availableCredit - draftCalculation.total),
-                                activeClient.currency
-                              )}`
-                            )}
+                            lang,
+                            `الائتمان المتاح للورشة بعد الطلب: ${formatMoney(
+                              Math.max(0, statement.availableCredit - draftCalculation.total),
+                              activeClient.currency
+                            )}`,
+                            `Remaining Workshop Credit Limit: ${formatMoney(
+                              Math.max(0, statement.availableCredit - draftCalculation.total),
+                              activeClient.currency
+                            )}`
+                          )}
                       </p>
                     </div>
 
@@ -2339,8 +2494,7 @@ export const StoreClientPortalShell: React.FC = () => {
                               {ord.items
                                 .map(
                                   (i) =>
-                                    `${i.quantity}× ${tr(lang, i.nameAr, i.nameEn)} (${
-                                      i.unitLabel || i.sku
+                                    `${i.quantity}× ${tr(lang, i.nameAr, i.nameEn)} (${i.unitLabel || i.sku
                                     })`
                                 )
                                 .join(" · ")}
@@ -2718,11 +2872,10 @@ export const StoreClientPortalShell: React.FC = () => {
                         key={m}
                         type="button"
                         onClick={() => setPayMethod(m)}
-                        className={`py-2 px-3 rounded-lg border text-xs font-semibold text-start transition-colors ${
-                          payMethod === m
-                            ? "border-emerald-600 bg-emerald-600 text-white"
-                            : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#08130f]"
-                        }`}
+                        className={`py-2 px-3 rounded-lg border text-xs font-semibold text-start transition-colors ${payMethod === m
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : "border-slate-200 dark:border-[#214237] bg-slate-50 dark:bg-[#08130f]"
+                          }`}
                       >
                         {labelPaymentMethod(lang, m)}
                       </button>
@@ -3077,33 +3230,33 @@ export const StoreClientPortalShell: React.FC = () => {
         whatsappHref={
           printDoc?.kind === "order"
             ? buildOrderWhatsAppUrl({
+              lang,
+              store: activeStore,
+              targetPhone: storeWaPhone,
+              order: printDoc.order,
+            })
+            : printDoc?.kind === "quote"
+              ? buildQuoteWhatsAppUrl({
                 lang,
                 store: activeStore,
                 targetPhone: storeWaPhone,
-                order: printDoc.order,
+                rfq: printDoc.rfq,
               })
-            : printDoc?.kind === "quote"
-              ? buildQuoteWhatsAppUrl({
+              : printDoc?.kind === "receipt"
+                ? buildReceiptWhatsAppUrl({
                   lang,
                   store: activeStore,
                   targetPhone: storeWaPhone,
-                  rfq: printDoc.rfq,
+                  proof: printDoc.proof,
                 })
-              : printDoc?.kind === "receipt"
-                ? buildReceiptWhatsAppUrl({
-                    lang,
-                    store: activeStore,
-                    targetPhone: storeWaPhone,
-                    proof: printDoc.proof,
-                  })
                 : buildWhatsAppHref(
-                    storeWaPhone,
-                    tr(
-                      lang,
-                      `كشف حساب العميل — ${activeStore.nameAr}`,
-                      `Customer Account Statement — ${activeStore.nameEn}`
-                    )
+                  storeWaPhone,
+                  tr(
+                    lang,
+                    `كشف حساب العميل — ${activeStore.nameAr}`,
+                    `Customer Account Statement — ${activeStore.nameEn}`
                   )
+                )
         }
         onClose={() => setPrintDoc(null)}
       />

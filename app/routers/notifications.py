@@ -19,6 +19,7 @@ from app.main import (
 )
 from app.media import validate_tenant_slug
 from app.routers.orders_and_threads import _public_order_for_token
+from app.routers.portal_clients import _portal_session
 
 router = APIRouter(prefix="/api/v1", tags=["notifications"])
 
@@ -34,12 +35,19 @@ class NotificationOut(BaseModel):
     body_ar: str
     entity_type: str | None
     entity_id: str | None
+    severity: str = "info"
+    target_route: str | None = None
     is_read: bool
+    archived_at: str | None = None
     created_at: str
 
 
 class UnreadCountOut(BaseModel):
     unread_count: int
+
+
+class ArchiveOut(BaseModel):
+    archived_count: int
 
 
 class MarkReadOut(BaseModel):
@@ -67,7 +75,10 @@ def _notification_out(row: Mapping[str, object]) -> NotificationOut:
         body_ar=str(row["body_ar"]),
         entity_type=row["entity_type"],
         entity_id=row["entity_id"],
+        severity=str(row.get("severity") or "info"),
+        target_route=row.get("target_route"),
         is_read=bool(row["is_read"]),
+        archived_at=str(row["archived_at"]) if row.get("archived_at") else None,
         created_at=str(row["created_at"]),
     )
 
@@ -120,12 +131,15 @@ async def _list_notifications(
                     f"""
                     SELECT n.id, t.slug AS tenant_slug, n.recipient_scope, n.category,
                            n.title_en, n.title_ar, n.body_en, n.body_ar, n.entity_type,
-                           n.entity_id, n.is_read,
+                           n.entity_id, n.severity, n.target_route, n.is_read,
+                           to_char(n.archived_at AT TIME ZONE 'UTC',
+                                   'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS archived_at,
                            to_char(n.created_at AT TIME ZONE 'UTC',
                                    'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
                     FROM notifications n
                     LEFT JOIN tenants t ON t.id = n.tenant_id
                     WHERE {where}
+                      AND n.archived_at IS NULL
                       AND (CAST(:category AS TEXT) IS NULL OR n.category = :category)
                     ORDER BY n.created_at DESC
                     LIMIT :limit
@@ -147,7 +161,7 @@ async def _unread_count(
         text(
             f"""
             SELECT count(*) FROM notifications n
-            WHERE {where} AND n.is_read = FALSE
+            WHERE {where} AND n.is_read = FALSE AND n.archived_at IS NULL
               AND (CAST(:category AS TEXT) IS NULL OR n.category = :category)
             """
         ),
@@ -169,7 +183,7 @@ async def _mark_read(
                 text(
                     f"""
                     UPDATE notifications n SET is_read = TRUE
-                    WHERE n.id = :notification_id AND {where}
+                    WHERE n.id = :notification_id AND n.archived_at IS NULL AND {where}
                     RETURNING n.id::text AS id, n.is_read
                     """
                 ),
@@ -189,11 +203,26 @@ async def _mark_all_read(
     db: AsyncSession, *, where: str, params: dict[str, object]
 ) -> UnreadCountOut:
     result = await db.execute(
-        text(f"UPDATE notifications n SET is_read = TRUE WHERE {where} AND n.is_read = FALSE"),
+        text(
+            f"UPDATE notifications n SET is_read = TRUE WHERE {where} AND n.is_read = FALSE AND n.archived_at IS NULL"
+        ),
         params,
     )
     await db.commit()
     return UnreadCountOut(unread_count=int(result.rowcount or 0))
+
+
+async def _archive_read(
+    db: AsyncSession, *, where: str, params: dict[str, object]
+) -> ArchiveOut:
+    result = await db.execute(
+        text(
+            f"UPDATE notifications n SET archived_at = NOW() WHERE {where} AND n.is_read = TRUE AND n.archived_at IS NULL"
+        ),
+        params,
+    )
+    await db.commit()
+    return ArchiveOut(archived_count=int(result.rowcount or 0))
 
 
 async def _admin_notification_predicate(
@@ -315,6 +344,17 @@ async def mark_all_tenant_notifications_read(
     return await _mark_all_read(db, where=where, params=params)
 
 
+@router.post("/notifications/archive-read", response_model=ArchiveOut)
+async def archive_read_tenant_notifications(
+    tenant_slug: Annotated[str, Depends(require_tenant_id)],
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ArchiveOut:
+    tenant_id = await _tenant_id(db, tenant_slug)
+    where, params = _scope_predicate(auth, tenant_id)
+    return await _archive_read(db, where=where, params=params)
+
+
 @router.get(
     "/notifications/{notification_id}/dispatch-preview",
     response_model=DispatchPreviewOut,
@@ -384,6 +424,16 @@ async def mark_all_admin_notifications_read(
     return await _mark_all_read(db, where=where, params=params)
 
 
+@router.post("/admin/notifications/archive-read", response_model=ArchiveOut)
+async def archive_read_admin_notifications(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[AuthVerifyOut, Depends(require_admin_token)],
+    tenant_slug: str | None = Query(default=None),
+) -> ArchiveOut:
+    where, params = await _admin_notification_predicate(db, tenant_slug)
+    return await _archive_read(db, where=where, params=params)
+
+
 @router.get(
     "/admin/notifications/{notification_id}/dispatch-preview",
     response_model=DispatchPreviewOut,
@@ -414,10 +464,96 @@ async def _portal_context(
 
 def _portal_where(order_id: str, tenant_id: object) -> tuple[str, dict[str, object]]:
     return (
-        "n.tenant_id = :tenant_id AND n.recipient_scope = 'portal' "
+        "n.tenant_id = :tenant_id AND n.recipient_scope IN ('portal', 'client') "
         "AND n.entity_type = 'order' AND n.entity_id = :order_id",
         {"tenant_id": tenant_id, "order_id": order_id},
     )
+
+
+async def _portal_client_scope(
+    db: AsyncSession,
+    *,
+    x_tenant_slug: str | None,
+    tenant_slug_query: str | None,
+    authorization: str | None,
+) -> tuple[str, dict[str, object]]:
+    raw_slug = (x_tenant_slug or tenant_slug_query or "").strip()
+    if not raw_slug:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="X-Tenant-Slug header or tenant_slug query parameter is required",
+        )
+    client_row, store = await _portal_session(raw_slug, db, authorization)
+    tenant_id = await _tenant_id(db, store)
+    return (
+        "n.tenant_id = :tenant_id AND n.recipient_scope IN ('client', 'portal') "
+        "AND (n.portal_client_id = :client_id OR ("
+        "n.entity_type = 'order' AND n.entity_id IN ("
+        "SELECT id::text FROM orders WHERE tenant_id = :tenant_id AND portal_client_id = :client_id"
+        ")))",
+        {"tenant_id": tenant_id, "client_id": client_row["id"]},
+    )
+
+
+@router.get("/portal/notifications", response_model=list[NotificationOut])
+async def list_portal_client_notifications(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+    tenant_slug: str | None = Query(default=None),
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    category: str | None = Query(default=None, max_length=48),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[NotificationOut]:
+    where, params = await _portal_client_scope(
+        db, x_tenant_slug=x_tenant_slug, tenant_slug_query=tenant_slug, authorization=authorization
+    )
+    return await _list_notifications(db, where=where, params=params, category=category, limit=limit)
+
+
+@router.get("/portal/notifications/unread-count", response_model=UnreadCountOut)
+async def portal_client_unread_notification_count(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+    tenant_slug: str | None = Query(default=None),
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    category: str | None = Query(default=None, max_length=48),
+) -> UnreadCountOut:
+    where, params = await _portal_client_scope(
+        db, x_tenant_slug=x_tenant_slug, tenant_slug_query=tenant_slug, authorization=authorization
+    )
+    return await _unread_count(db, where=where, params=params, category=category)
+
+
+@router.patch("/portal/notifications/{notification_id}/read", response_model=MarkReadOut)
+async def mark_portal_client_notification_read(
+    notification_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+    tenant_slug: str | None = Query(default=None),
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> MarkReadOut:
+    where, params = await _portal_client_scope(
+        db, x_tenant_slug=x_tenant_slug, tenant_slug_query=tenant_slug, authorization=authorization
+    )
+    return await _mark_read(
+        db,
+        notification_id=_parse_notification_id(notification_id),
+        where=where,
+        params=params,
+    )
+
+
+@router.post("/portal/notifications/read-all", response_model=UnreadCountOut)
+async def mark_all_portal_client_notifications_read(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_tenant_slug: Annotated[str | None, Header(alias="X-Tenant-Slug")] = None,
+    tenant_slug: str | None = Query(default=None),
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> UnreadCountOut:
+    where, params = await _portal_client_scope(
+        db, x_tenant_slug=x_tenant_slug, tenant_slug_query=tenant_slug, authorization=authorization
+    )
+    return await _mark_all_read(db, where=where, params=params)
 
 
 @router.get("/public/portal/orders/{order_id}/notifications", response_model=list[NotificationOut])

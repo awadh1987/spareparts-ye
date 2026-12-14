@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { PartSchematicSvg } from "../PartSchematicSvg.tsx";
 import { useSpmp } from "../../context/SpmpContext.tsx";
+import { isDemoDataEnabled } from "../../data/mockSpmpData.ts";
 import type {
   BulkPartImportRow,
   ConditionGrade,
@@ -574,12 +575,17 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
   // BULK IMPORT STUDIO HANDLERS
   // =========================================================================
   const handleDownloadBulkCsvTemplate = () => {
-    const csv = [
-      "sku,oemNumber,nameAr,nameEn,brand,condition,vertical,unitPrice,wholesalePrice,initialOnHand,binLocation,make,model,kvaRating",
-      `${activeStore.slug.slice(0, 3).toUpperCase()}-TOY-04465,04465-0K380,طقم فحمات فرامل أمامية هايلكس أصلي,Toyota Hilux Front Brake Pad Kit,Toyota Genuine,oem,auto_vehicle,28500,25800,24,A-02-R1,Toyota,Hilux,`,
-      `${activeStore.slug.slice(0, 3).toUpperCase()}-CAT-1R0750,1R-0750,فلتر ديزل كاتربيلر مولد 250kVA,Caterpillar 250kVA Fuel Filter,Caterpillar,oem,industrial_generator_machinery,34000,30500,15,G-01-R3,Caterpillar,C9 Generator,250`,
-      `${activeStore.slug.slice(0, 3).toUpperCase()}-DEN-23670,23670-30050,بخاخ ديزل كومن ريل لاندكروزر وبرادو,Denso Common-Rail Diesel Injector,Denso OEM,oem,auto_vehicle,96000,89000,12,B-04-R2,Toyota,Prado 1KD,`,
-    ].join("\n");
+    const header =
+      "sku,oemNumber,nameAr,nameEn,brand,condition,vertical,unitPrice,wholesalePrice,initialOnHand,binLocation,make,model,kvaRating";
+    const rows = isDemoDataEnabled()
+      ? [
+          header,
+          `${activeStore.slug.slice(0, 3).toUpperCase()}-TOY-04465,04465-0K380,طقم فحمات فرامل أمامية هايلكس أصلي,Toyota Hilux Front Brake Pad Kit,Toyota Genuine,oem,auto_vehicle,28500,25800,24,A-02-R1,Toyota,Hilux,`,
+          `${activeStore.slug.slice(0, 3).toUpperCase()}-CAT-1R0750,1R-0750,فلتر ديزل كاتربيلر مولد 250kVA,Caterpillar 250kVA Fuel Filter,Caterpillar,oem,industrial_generator_machinery,34000,30500,15,G-01-R3,Caterpillar,C9 Generator,250`,
+          `${activeStore.slug.slice(0, 3).toUpperCase()}-DEN-23670,23670-30050,بخاخ ديزل كومن ريل لاندكروزر وبرادو,Denso Common-Rail Diesel Injector,Denso OEM,oem,auto_vehicle,96000,89000,12,B-04-R2,Toyota,Prado 1KD,`,
+        ]
+      : [header];
+    const csv = rows.join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -817,6 +823,7 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
   };
 
   const loadSampleShipmentBatch = () => {
+    if (!import.meta.env.DEV || !isDemoDataEnabled()) return;
     const prefix = activeStore.slug.slice(0, 3).toUpperCase();
     const isYer = activeStore.defaultCurrency === "YER";
     const isSar = activeStore.defaultCurrency === "SAR";
@@ -1778,14 +1785,16 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={loadSampleShipmentBatch}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-semibold whitespace-nowrap shrink-0"
-              >
-                <PackagePlus className="w-3.5 h-3.5" />
-                <span>{tr(lang, "تحميل دفعة نموذجية (4 قطع)", "Load Sample 4-Part Batch")}</span>
-              </button>
+              {import.meta.env.DEV && isDemoDataEnabled() && (
+                <button
+                  type="button"
+                  onClick={loadSampleShipmentBatch}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-semibold whitespace-nowrap shrink-0"
+                >
+                  <PackagePlus className="w-3.5 h-3.5" />
+                  <span>{tr(lang, "تحميل دفعة نموذجية (4 قطع)", "Load Sample 4-Part Batch")}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadBulkCsvTemplate}

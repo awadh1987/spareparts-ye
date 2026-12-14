@@ -114,9 +114,11 @@ export const AdminCommunicationsHub: React.FC<AdminCommunicationsHubProps> = ({
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
   const loadCommunications = useCallback(async () => {
+    const headers = getBearerHeaders();
+    if (!headers.Authorization) return;
     try {
       const res = await fetch("/api/v1/admin/communications", {
-        headers: getBearerHeaders(),
+        headers,
       });
       if (res.ok) {
         const data = (await res.json()) as {

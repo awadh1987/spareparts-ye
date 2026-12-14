@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, ImagePlus, KeyRound, Palette, RefreshCw, Save, ShieldCheck, Trash2, UserPlus, Users } from "lucide-react";
 import type { AccentThemeId, Language } from "../types/spmp.ts";
 import { tr } from "../utils/formatters.ts";
+import { storeBrandAssetUrl } from "../utils/brandUrls.ts";
 import { IdentityThemeSelector, normalizeIdentityTheme } from "../utils/identityThemes.ts";
 import { refreshStoreBranding, WhatsAppBrandPreviewCard } from "../utils/storeBranding.tsx";
 import { buildStorePublicOrigin } from "../utils/whatsappShare.ts";
@@ -194,8 +195,8 @@ export const StoreBrandingStudio: React.FC<{
   const primary = /^#[0-9a-f]{6}$/i.test(form.primary_color) ? form.primary_color : "#059669";
   const secondary = /^#[0-9a-f]{6}$/i.test(form.secondary_color) ? form.secondary_color : "#0f172a";
   const bannerUrl = profile?.banner_url ? String(profile.banner_url) : "";
-  const logoUrl = profile?.logo_url ? String(profile.logo_url) : `/api/v1/brand/stores/${encodeURIComponent(slug)}/logo.svg`;
-  const faviconUrl = profile?.favicon_url ? String(profile.favicon_url) : `/api/v1/brand/stores/${encodeURIComponent(slug)}/favicon.svg`;
+  const logoUrl = profile?.logo_url ? String(profile.logo_url) : storeBrandAssetUrl(slug, "logo.svg");
+  const faviconUrl = profile?.favicon_url ? String(profile.favicon_url) : storeBrandAssetUrl(slug, "favicon.svg");
   const ownerHint = !isOwner ? tr(lang, "(للمالك فقط)", "(owner only)") : "";
 
   const text = (field: ProfileField, ar: string, en: string, opts: { dir?: "ltr"; type?: string; placeholder?: string; disabled?: boolean } = {}) => (

@@ -45,6 +45,13 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 
 ALLOWED_ACCENTS = {
     "trading_emerald",
+    "emerald",
+    "cobalt",
+    "amber",
+    "teal",
+    "indigo",
+    "violet",
+    "rose",
     "light",
     "light_crisp",
     "dark",
@@ -102,6 +109,7 @@ def _clean_brand_color(raw: str | None) -> str | None:
 
 
 class TenantBrandingOut(BaseModel):
+    id: str | None = None
     tenant_slug: str
     tenant_name: str
     brand_name_ar: str
@@ -114,6 +122,8 @@ class TenantBrandingOut(BaseModel):
     phone: str | None = None
     whatsapp: str | None = None
     brand_color: str | None = None
+    primary_color: str | None = None
+    secondary_color: str | None = None
     accent_theme: str = "trading_emerald"
     plan_tier: str = "pro"
     billing_cycle: str = "monthly"
@@ -128,6 +138,7 @@ class TenantBrandingOut(BaseModel):
 
 
 class PublicTenantOut(BaseModel):
+    id: str | None = None
     tenant_slug: str
     tenant_name: str
     brand_name_ar: str
@@ -140,14 +151,16 @@ class PublicTenantOut(BaseModel):
     phone: str | None = None
     whatsapp: str | None = None
     brand_color: str | None = None
+    primary_color: str | None = None
+    secondary_color: str | None = None
     accent_theme: str = "trading_emerald"
     default_currency: str = "YER"
     marketplace_opt_in: bool = True
 
 
 class TenantBrandingUpdateIn(BaseModel):
-    brand_name_ar: str = Field(min_length=2, max_length=160)
-    brand_name_en: str = Field(min_length=2, max_length=160)
+    brand_name_ar: str | None = Field(default=None, min_length=2, max_length=160)
+    brand_name_en: str | None = Field(default=None, min_length=2, max_length=160)
     tagline_ar: str | None = Field(default=None, max_length=240)
     tagline_en: str | None = Field(default=None, max_length=240)
     logo_url: str | None = Field(default=None, max_length=500)
@@ -156,6 +169,8 @@ class TenantBrandingUpdateIn(BaseModel):
     phone: str | None = Field(default=None, max_length=64)
     whatsapp: str | None = Field(default=None, max_length=64)
     brand_color: str | None = Field(default=None, max_length=32)
+    primary_color: str | None = Field(default=None, max_length=32)
+    secondary_color: str | None = Field(default=None, max_length=32)
     accent_theme: str = Field(default="trading_emerald")
     plan_tier: str = Field(default="pro")
     billing_cycle: str = Field(default="monthly")
@@ -312,6 +327,7 @@ def _build_tenant_branding_out(row: Mapping[str, object]) -> TenantBrandingOut:
 
 TENANT_BRANDING_SELECT_SQL = """
     SELECT
+        t.id::text AS id,
         t.slug AS tenant_slug,
         t.name AS tenant_name,
         COALESCE(b.brand_name_ar, t.name) AS brand_name_ar,
@@ -323,7 +339,9 @@ TENANT_BRANDING_SELECT_SQL = """
         b.city,
         b.phone,
         b.whatsapp,
-        b.brand_color,
+        COALESCE(b.brand_color, b.primary_color) AS brand_color,
+        COALESCE(b.primary_color, b.brand_color) AS primary_color,
+        b.secondary_color,
         COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
         COALESCE(b.plan_tier, 'pro') AS plan_tier,
         COALESCE(b.billing_cycle, 'monthly') AS billing_cycle,
@@ -423,6 +441,7 @@ async def list_public_tenants(
         return []
     public_tenant_sql = """
         SELECT
+            t.id::text AS id,
             t.slug AS tenant_slug,
             t.name AS tenant_name,
             COALESCE(b.brand_name_ar, t.name) AS brand_name_ar,
@@ -434,7 +453,9 @@ async def list_public_tenants(
             b.city,
             b.phone,
             b.whatsapp,
-            b.brand_color,
+            COALESCE(b.brand_color, b.primary_color) AS brand_color,
+            COALESCE(b.primary_color, b.brand_color) AS primary_color,
+            b.secondary_color,
             COALESCE(b.accent_theme, 'trading_emerald') AS accent_theme,
             t.default_currency,
             t.marketplace_opt_in
@@ -592,6 +613,34 @@ async def create_tenant(
     return _build_tenant_branding_out(created)
 
 
+@router.get(
+    "/tenants/{tenant_slug}/branding",
+    response_model=TenantBrandingOut,
+    dependencies=[Depends(require_staff_token)],
+)
+async def get_tenant_branding(
+    tenant_slug: str,
+    auth: Annotated[AuthVerifyOut, Depends(require_staff_token)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TenantBrandingOut:
+    slug = tenant_slug.strip().lower()
+    if not SLUG_RE.fullmatch(slug):
+        raise HTTPException(status_code=400, detail="Invalid tenant slug")
+    row = (
+        (
+            await db.execute(
+                text(f"{TENANT_BRANDING_SELECT_SQL} WHERE t.slug = :slug"),
+                {"slug": slug},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    return _build_tenant_branding_out(row)
+
+
 @router.patch(
     "/tenants/{tenant_slug}/branding",
     response_model=TenantBrandingOut,
@@ -604,29 +653,39 @@ async def update_tenant_branding(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TenantBrandingOut:
     slug = tenant_slug.strip().lower()
-    if payload.accent_theme not in ALLOWED_ACCENTS:
+    fields_set = payload.model_fields_set
+    if "accent_theme" in fields_set and payload.accent_theme not in ALLOWED_ACCENTS:
         raise HTTPException(status_code=400, detail="Invalid accent_theme")
-    if payload.plan_tier not in ALLOWED_TIERS:
+    if "plan_tier" in fields_set and payload.plan_tier not in ALLOWED_TIERS:
         raise HTTPException(status_code=400, detail="Invalid plan_tier")
-    if payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
+    if "billing_cycle" in fields_set and payload.billing_cycle not in ALLOWED_BILLING_CYCLES:
         raise HTTPException(status_code=400, detail="Invalid billing_cycle")
-    if payload.billing_status not in ALLOWED_BILLING_STATUSES:
+    if "billing_status" in fields_set and payload.billing_status not in ALLOWED_BILLING_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid billing_status")
-    if payload.payment_method not in ALLOWED_PAY_METHODS:
+    if "payment_method" in fields_set and payload.payment_method not in ALLOWED_PAY_METHODS:
         raise HTTPException(status_code=400, detail="Invalid payment_method")
 
-    currency = validate_currency(payload.default_currency)
-    brand_color = _clean_brand_color(payload.brand_color)
-    expires_at = _parse_optional_timestamptz(payload.subscription_expires_at)
+    brand_color = _clean_brand_color(payload.brand_color) if "brand_color" in fields_set else None
+    primary_color = _clean_brand_color(payload.primary_color) if "primary_color" in fields_set else None
+    secondary_color = _clean_brand_color(payload.secondary_color) if "secondary_color" in fields_set else None
+    expires_at = (
+        _parse_optional_timestamptz(payload.subscription_expires_at)
+        if "subscription_expires_at" in fields_set
+        else None
+    )
 
     tenant = (
         (
             await db.execute(
                 text(
                     """
-                    SELECT t.id, t.name,
-                           b.tagline_en, b.logo_url, b.favicon_url, b.whatsapp,
-                           b.brand_color, b.plan_tier, b.billing_cycle, b.billing_status,
+                    SELECT t.id, t.name, t.slug,
+                           t.default_currency, t.marketplace_opt_in, t.is_active,
+                           b.brand_name_ar, b.brand_name_en,
+                           b.tagline_ar, b.tagline_en, b.logo_url, b.favicon_url,
+                           b.city, b.phone, b.whatsapp,
+                           b.brand_color, b.primary_color, b.secondary_color,
+                           b.accent_theme, b.plan_tier, b.billing_cycle, b.billing_status,
                            b.payment_method, b.subscription_expires_at
                     FROM tenants t
                     LEFT JOIN tenant_branding b ON b.tenant_id = t.id
@@ -642,19 +701,57 @@ async def update_tenant_branding(
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    fields_set = payload.model_fields_set
-    billing_fields = {
-        "plan_tier",
-        "billing_cycle",
-        "billing_status",
-        "payment_method",
-        "subscription_expires_at",
-    }
-    if not auth.is_admin and fields_set.intersection(billing_fields):
+    existing_tier = tenant["plan_tier"] or "pro"
+    existing_cycle = tenant["billing_cycle"] or "monthly"
+    existing_bstatus = tenant["billing_status"] or "active"
+    existing_pm = tenant["payment_method"] or "kuraimi"
+    existing_expires = tenant["subscription_expires_at"]
+
+    billing_changed = any(
+        [
+            "plan_tier" in fields_set and payload.plan_tier != existing_tier,
+            "billing_cycle" in fields_set and payload.billing_cycle != existing_cycle,
+            "billing_status" in fields_set and payload.billing_status != existing_bstatus,
+            "payment_method" in fields_set and payload.payment_method != existing_pm,
+            "subscription_expires_at" in fields_set and expires_at != existing_expires,
+        ]
+    )
+    if not auth.is_admin and billing_changed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only administrators can change subscription billing state",
         )
+
+    currency = (
+        validate_currency(payload.default_currency)
+        if "default_currency" in fields_set
+        else (tenant["default_currency"] or "YER")
+    )
+    next_marketplace_opt_in = (
+        payload.marketplace_opt_in
+        if "marketplace_opt_in" in fields_set
+        else (tenant["marketplace_opt_in"] if tenant["marketplace_opt_in"] is not None else True)
+    )
+    next_is_active = (
+        payload.is_active
+        if "is_active" in fields_set
+        else (tenant["is_active"] if tenant["is_active"] is not None else True)
+    )
+    next_ar_name = (
+        payload.brand_name_ar.strip()
+        if "brand_name_ar" in fields_set and payload.brand_name_ar
+        else (tenant["brand_name_ar"] or tenant["name"] or slug)
+    )
+    next_en_name = (
+        payload.brand_name_en.strip()
+        if "brand_name_en" in fields_set and payload.brand_name_en
+        else (tenant["brand_name_en"] or tenant["slug"] or slug)
+    )
+    next_tagline_ar = (
+        (payload.tagline_ar.strip() if payload.tagline_ar else None)
+        if "tagline_ar" in fields_set
+        else tenant["tagline_ar"]
+    )
     next_tagline_en = (
         (payload.tagline_en.strip() if payload.tagline_en else None)
         if "tagline_en" in fields_set
@@ -670,32 +767,53 @@ async def update_tenant_branding(
         if "favicon_url" in fields_set
         else tenant["favicon_url"]
     )
+    next_city = (
+        (payload.city.strip() if payload.city else None)
+        if "city" in fields_set
+        else tenant["city"]
+    )
+    next_phone = (
+        (payload.phone.strip() if payload.phone else None)
+        if "phone" in fields_set
+        else tenant["phone"]
+    )
     next_whatsapp = (
         (payload.whatsapp.strip() if payload.whatsapp else None)
         if "whatsapp" in fields_set
         else tenant["whatsapp"]
     )
-    next_brand_color = brand_color if "brand_color" in fields_set else tenant["brand_color"]
+    next_primary_color = (
+        primary_color
+        if "primary_color" in fields_set
+        else (brand_color if "brand_color" in fields_set else (tenant["primary_color"] or tenant["brand_color"]))
+    )
+    next_brand_color = (
+        brand_color
+        if "brand_color" in fields_set
+        else (primary_color if "primary_color" in fields_set else (tenant["brand_color"] or tenant["primary_color"]))
+    )
+    next_secondary_color = (
+        secondary_color if "secondary_color" in fields_set else tenant["secondary_color"]
+    )
+    next_accent_theme = (
+        payload.accent_theme
+        if "accent_theme" in fields_set
+        else (tenant["accent_theme"] or "trading_emerald")
+    )
     next_billing_cycle = (
-        payload.billing_cycle
-        if "billing_cycle" in fields_set
-        else (tenant["billing_cycle"] or "monthly")
+        payload.billing_cycle if "billing_cycle" in fields_set else existing_cycle
     )
     next_plan_tier = (
-        payload.plan_tier if "plan_tier" in fields_set else (tenant["plan_tier"] or "pro")
+        payload.plan_tier if "plan_tier" in fields_set else existing_tier
     )
     next_billing_status = (
-        payload.billing_status
-        if "billing_status" in fields_set
-        else (tenant["billing_status"] or "active")
+        payload.billing_status if "billing_status" in fields_set else existing_bstatus
     )
     next_payment_method = (
-        payload.payment_method
-        if "payment_method" in fields_set
-        else (tenant["payment_method"] or "kuraimi")
+        payload.payment_method if "payment_method" in fields_set else existing_pm
     )
     next_expires_at = (
-        expires_at if "subscription_expires_at" in fields_set else tenant["subscription_expires_at"]
+        expires_at if "subscription_expires_at" in fields_set else existing_expires
     )
 
     await db.execute(
@@ -712,8 +830,8 @@ async def update_tenant_branding(
         {
             "tid": tenant["id"],
             "currency": currency,
-            "opt_in": payload.marketplace_opt_in,
-            "is_active": payload.is_active,
+            "opt_in": next_marketplace_opt_in,
+            "is_active": next_is_active,
         },
     )
     await db.execute(
@@ -721,13 +839,15 @@ async def update_tenant_branding(
             """
             INSERT INTO tenant_branding (
                 tenant_id, brand_name_ar, brand_name_en, tagline_ar, tagline_en,
-                logo_url, favicon_url, city, phone, whatsapp, brand_color,
+                logo_url, favicon_url, city, phone, whatsapp,
+                brand_color, primary_color, secondary_color,
                 accent_theme, plan_tier, billing_cycle, billing_status,
                 payment_method, subscription_expires_at, updated_at
             )
             VALUES (
                 :tid, :ar_name, :en_name, :tagline_ar, :tagline_en,
-                :logo_url, :favicon_url, :city, :phone, :whatsapp, :brand_color,
+                :logo_url, :favicon_url, :city, :phone, :whatsapp,
+                :brand_color, :primary_color, :secondary_color,
                 :accent, :tier, :bcycle, :bstatus, :pm, :expires_at, now()
             )
             ON CONFLICT (tenant_id) DO UPDATE
@@ -741,6 +861,8 @@ async def update_tenant_branding(
                 phone = EXCLUDED.phone,
                 whatsapp = EXCLUDED.whatsapp,
                 brand_color = EXCLUDED.brand_color,
+                primary_color = EXCLUDED.primary_color,
+                secondary_color = EXCLUDED.secondary_color,
                 accent_theme = EXCLUDED.accent_theme,
                 plan_tier = EXCLUDED.plan_tier,
                 billing_cycle = EXCLUDED.billing_cycle,
@@ -752,17 +874,19 @@ async def update_tenant_branding(
         ),
         {
             "tid": tenant["id"],
-            "ar_name": payload.brand_name_ar.strip(),
-            "en_name": payload.brand_name_en.strip(),
-            "tagline_ar": payload.tagline_ar.strip() if payload.tagline_ar else None,
+            "ar_name": next_ar_name,
+            "en_name": next_en_name,
+            "tagline_ar": next_tagline_ar,
             "tagline_en": next_tagline_en,
             "logo_url": next_logo_url,
             "favicon_url": next_favicon_url,
-            "city": payload.city.strip() if payload.city else None,
-            "phone": payload.phone.strip() if payload.phone else None,
+            "city": next_city,
+            "phone": next_phone,
             "whatsapp": next_whatsapp,
             "brand_color": next_brand_color,
-            "accent": payload.accent_theme,
+            "primary_color": next_primary_color,
+            "secondary_color": next_secondary_color,
+            "accent": next_accent_theme,
             "tier": next_plan_tier,
             "bcycle": next_billing_cycle,
             "bstatus": next_billing_status,
@@ -770,13 +894,12 @@ async def update_tenant_branding(
             "expires_at": next_expires_at,
         },
     )
-    is_billing_change = bool(fields_set.intersection(billing_fields))
     await write_governance_audit(
         db,
         tenant_id=tenant["id"],
-        entity_type="plan" if is_billing_change else "tenant",
+        entity_type="plan" if billing_changed else "tenant",
         entity_id=slug,
-        action="plan_quota_changed" if is_billing_change else "tenant_settings_updated",
+        action="plan_quota_changed" if billing_changed else "tenant_settings_updated",
         actor="platform_admin" if auth.is_admin else auth.role,
         notes=None,
         details={
@@ -784,8 +907,8 @@ async def update_tenant_branding(
             "plan_tier": next_plan_tier,
             "billing_cycle": next_billing_cycle,
             "billing_status": next_billing_status,
-            "is_active": payload.is_active,
-            "marketplace_opt_in": payload.marketplace_opt_in,
+            "is_active": next_is_active,
+            "marketplace_opt_in": next_marketplace_opt_in,
         },
     )
     await db.commit()

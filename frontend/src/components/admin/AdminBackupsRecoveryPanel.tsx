@@ -107,10 +107,15 @@ export const AdminBackupsRecoveryPanel: React.FC<AdminBackupsRecoveryPanelProps>
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadBackups = useCallback(async () => {
+    const headers = getBearerHeaders();
+    if (!headers.Authorization) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/v1/admin/backups", {
-        headers: getBearerHeaders(),
+        headers,
       });
       if (res.ok) {
         const data = (await res.json()) as {

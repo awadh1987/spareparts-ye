@@ -22,6 +22,7 @@ import type {
   WorkshopClientAccount,
 } from "../types/spmp.ts";
 import { getAuthToken } from "../utils/authSession.ts";
+import { extractStoreSlugFromLocation, storeBrandAssetUrl } from "../utils/brandUrls.ts";
 import { normalizeIdentityTheme } from "../utils/identityThemes.ts";
 import { isDemoDataEnabled, type SpmpSeedState } from "../data/mockSpmpData.ts";
 
@@ -136,6 +137,9 @@ export async function persistLiveAction(
   extraHeaders: Record<string, string> = {}
 ): Promise<Row | undefined> {
   const result = await requestLiveJson<unknown>(path, method, payload, storeSlug, extraHeaders);
+  if (typeof window !== "undefined" && !path.includes("/notifications")) {
+    window.dispatchEvent(new CustomEvent("spmp-notifications-refresh"));
+  }
   return result && typeof result === "object" ? (result as Row) : undefined;
 }
 
@@ -171,8 +175,8 @@ function asStore(row: Row): StoreRecord {
     cityEn: str(row.city),
     phone: str(row.phone),
     whatsapp: str(row.whatsapp),
-    logoUrl: str(row.logo_url) || `/api/v1/brand/stores/${slug}/logo.svg`,
-    faviconUrl: str(row.favicon_url) || `/api/v1/brand/stores/${slug}/favicon.svg`,
+    logoUrl: str(row.logo_url) || storeBrandAssetUrl(slug, "logo.svg"),
+    faviconUrl: str(row.favicon_url) || storeBrandAssetUrl(slug, "favicon.svg"),
     primaryColor,
     secondaryColor,
     accentTheme: rawTheme || primaryColor ? normalizeIdentityTheme(rawTheme, "emerald", primaryColor) : undefined,
@@ -326,6 +330,42 @@ export function asJournalEntry(row: Row, storeSlug: string, fallbackCurrency: Jo
   };
 }
 
+function normalizeNotificationCategory(raw: unknown): AppNotification["category"] {
+  const c = str(raw).toLowerCase();
+  if (c === "orders" || c === "order") return "order";
+  if (c === "payments" || c === "payment") return "payment";
+  if (c === "rfq") return "rfq";
+  if (c === "stock") return "stock";
+  if (c === "procurement") return "procurement";
+  if (c === "dispatch") return "dispatch";
+  if (c === "accounting") return "accounting";
+  return "governance";
+}
+
+function normalizeNotificationSeverity(raw: unknown): AppNotification["severity"] {
+  const s = str(raw).toLowerCase();
+  if (s === "warning" || s === "critical" || s === "success") return s;
+  return "info";
+}
+
+export function asAppNotification(row: Row, fallbackSlug: string): AppNotification {
+  return {
+    id: str(row.id),
+    storeSlug: str(row.tenant_slug, fallbackSlug),
+    titleAr: str(row.title_ar, str(row.title_en, str(row.title))),
+    titleEn: str(row.title_en, str(row.title_ar, str(row.title))),
+    detailAr: str(row.body_ar, str(row.body_en, str(row.detail))),
+    detailEn: str(row.body_en, str(row.body_ar, str(row.detail))),
+    category: normalizeNotificationCategory(row.category),
+    severity: normalizeNotificationSeverity(row.severity),
+    targetRoute: str(row.target_route) || undefined,
+    entityType: str(row.entity_type) || undefined,
+    entityId: str(row.entity_id) || undefined,
+    isRead: typeof row.is_read === "boolean" ? row.is_read : Boolean(row.read_at),
+    createdAt: str(row.created_at),
+  };
+}
+
 function mergeById<T extends { id: string }>(seedItems: T[], remoteItems: T[]): T[] {
   if (!remoteItems.length) return seedItems;
   const map = new Map<string, T>();
@@ -346,6 +386,19 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
   for (const st of remoteStores) {
     const existing = storeMap.get(st.slug);
     storeMap.set(st.slug, existing ? { ...existing, ...st } : st);
+  }
+  const currentSlug = extractStoreSlugFromLocation();
+  if (currentSlug && !storeMap.has(currentSlug)) {
+    const targetRows = await get(`/api/v1/public/tenants?tenant_slug=${encodeURIComponent(currentSlug)}`);
+    if (targetRows?.length) {
+      for (const row of targetRows) {
+        const st = asStore(row);
+        if (st.slug) {
+          const existing = storeMap.get(st.slug);
+          storeMap.set(st.slug, existing ? { ...existing, ...st } : st);
+        }
+      }
+    }
   }
   const stores = Array.from(storeMap.values());
   const plansRows = await get("/api/v1/saas/plans");
@@ -611,17 +664,7 @@ export async function loadLiveState(seed: SpmpSeedState): Promise<SpmpSeedState>
         );
       if (notificationRows)
         notifications.push(
-          ...notificationRows.map((row) => ({
-            id: str(row.id),
-            storeSlug: store.slug,
-            titleAr: str(row.title),
-            titleEn: str(row.title),
-            detailAr: str(row.detail),
-            detailEn: str(row.detail),
-            category: str(row.category, "order") as AppNotification["category"],
-            isRead: !!row.read_at,
-            createdAt: str(row.created_at),
-          }))
+          ...notificationRows.map((row) => asAppNotification(row, store.slug))
         );
       if (vendorRows)
         vendors.push(

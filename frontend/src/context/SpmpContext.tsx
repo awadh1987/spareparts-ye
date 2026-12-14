@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { getAuthToken, subscribeAuthToken } from "../utils/authSession.ts";
 import {
+  extractStoreSlugFromLocation,
+  normalizeStoreSlug,
+  storeBrandAssetUrl,
+} from "../utils/brandUrls.ts";
+import {
   DEFAULT_PLATFORM_STUDIO_CONFIG,
   createInitialSpmpState,
   isDemoDataEnabled,
@@ -34,6 +39,7 @@ import {
 } from "../utils/concurrencyGuard.ts";
 import type {
   AccentThemeId,
+  AppNotification,
   ApprovalActionType,
   BackupSnapshotMeta,
   BulkPartImportRow,
@@ -523,6 +529,9 @@ interface SpmpContextValue {
   ) => void;
   updateStoreBranding: (storeSlug: string, patch: Partial<StoreRecord>) => void;
   markStoreNotificationsRead: (storeSlug: string) => void;
+  markStoreNotificationRead: (storeSlug: string, notificationId: string) => void;
+  archiveReadStoreNotifications: (storeSlug: string) => void;
+  replaceStoreNotifications: (storeSlug: string, items: AppNotification[]) => void;
   createStore: (input: CreateStoreInput) => boolean;
   instantProvisionStore: (input: InstantProvisionStoreInput) => Promise<InstantProvisionResult>;
   toggleStoreActive: (storeSlug: string) => void;
@@ -659,32 +668,27 @@ const SpmpContext = createContext<SpmpContextValue | null>(null);
 
 function parseHashToRoute(hash: string, validSlugs: string[]): { shell: ShellId; slug?: string } {
   const clean = hash.replace(/^#/, "").trim() || "/";
+  const pickSlug = (raw: string | undefined) => normalizeStoreSlug(raw) || validSlugs[0];
   if (clean === "/" || clean === "") return { shell: "landing" };
   if (clean === "/login" || clean === "/signin") return { shell: "global_login" };
   if (clean.startsWith("/marketplace")) return { shell: "marketplace" };
   if (clean.startsWith("/hub/")) {
-    const slug = clean.slice("/hub/".length).split("/")[0];
-    return { shell: "hub", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+    return { shell: "hub", slug: pickSlug(clean.slice("/hub/".length).split("/")[0]) };
   }
   if (clean.startsWith("/login/")) {
-    const slug = clean.slice("/login/".length).split("/")[0];
-    return { shell: "store_login", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+    return { shell: "store_login", slug: pickSlug(clean.slice("/login/".length).split("/")[0]) };
   }
   if (clean.startsWith("/store/")) {
-    const slug = clean.slice("/store/".length).split("/")[0];
-    return { shell: "storefront", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+    return { shell: "storefront", slug: pickSlug(clean.slice("/store/".length).split("/")[0]) };
   }
   if (clean.startsWith("/s/")) {
-    const slug = clean.slice("/s/".length).split("/")[0];
-    return { shell: "storefront", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+    return { shell: "storefront", slug: pickSlug(clean.slice("/s/".length).split("/")[0]) };
   }
   if (clean.startsWith("/portal/")) {
-    const slug = clean.slice("/portal/".length).split("/")[0];
-    return { shell: "portal", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+    return { shell: "portal", slug: pickSlug(clean.slice("/portal/".length).split("/")[0]) };
   }
   if (clean.startsWith("/app/")) {
-    const slug = clean.slice("/app/".length).split("/")[0];
-    return { shell: "workspace", slug: validSlugs.includes(slug) ? slug : validSlugs[0] };
+    return { shell: "workspace", slug: pickSlug(clean.slice("/app/".length).split("/")[0]) };
   }
   if (clean.startsWith("/app")) return { shell: "workspace" };
   if (clean.startsWith("/admin")) return { shell: "admin" };
@@ -776,8 +780,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
               logoUrl:
                 st.logoUrl && st.logoUrl !== "/static/logo.png"
                   ? st.logoUrl
-                  : `/api/v1/brand/stores/${st.slug}/logo.svg`,
-              faviconUrl: st.faviconUrl || `/api/v1/brand/stores/${st.slug}/favicon.svg`,
+                  : storeBrandAssetUrl(st.slug, "logo.svg"),
+              faviconUrl: st.faviconUrl || storeBrandAssetUrl(st.slug, "favicon.svg"),
             };
           });
           return {
@@ -898,6 +902,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { shell: "hub" as ShellId, slug: queryStore };
     }
     if (window.location.pathname === "/") {
+      const subSlug = extractStoreSlugFromLocation();
       const surface = document.documentElement.dataset.initialSection || document.body.dataset.surface;
       if (
         [
@@ -911,7 +916,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           "admin",
         ].includes(surface || "")
       ) {
-        return { shell: surface as ShellId, slug: document.documentElement.dataset.initialTenant || undefined };
+        return {
+          shell: surface as ShellId,
+          slug: normalizeStoreSlug(document.documentElement.dataset.initialTenant) || subSlug || undefined,
+        };
+      }
+      if (subSlug) {
+        return { shell: "storefront" as ShellId, slug: subSlug };
       }
     }
     return parseHashToRoute(window.location.pathname, slugs);
@@ -994,7 +1005,15 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         void syncAuthProfile();
         void loadLiveState(state).then((liveState) => {
-          if (active) setState(liveState);
+          if (!active) return;
+          setState((prev) => {
+            const currentSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
+            const prevActive = currentSlug ? prev.stores.find((s) => s.slug === currentSlug) : undefined;
+            if (prevActive && !liveState.stores.some((s) => s.slug === currentSlug)) {
+              return { ...liveState, stores: [prevActive, ...liveState.stores] };
+            }
+            return liveState;
+          });
         }).catch(() => undefined);
       }
     });
@@ -1023,7 +1042,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let active = true;
     void loadLiveState(state).then((liveState) => {
       if (!active) return;
-      setState(liveState);
+      setState((prev) => {
+        const currentSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
+        const prevActive = currentSlug ? prev.stores.find((s) => s.slug === currentSlug) : undefined;
+        if (prevActive && !liveState.stores.some((s) => s.slug === currentSlug)) {
+          return { ...liveState, stores: [prevActive, ...liveState.stores] };
+        }
+        return liveState;
+      });
       const route = routeFromLocation(liveState.stores.map((store) => store.slug));
       setActiveShell(route.shell);
       if (route.slug) setActiveStoreSlugState(route.slug);
@@ -1240,10 +1266,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? adminAccentTheme
         : targetStoreObj
           ? normalizeIdentityTheme(
-              targetStoreObj.accentTheme,
-              "emerald",
-              targetStoreObj.primaryColor
-            )
+            targetStoreObj.accentTheme,
+            "emerald",
+            targetStoreObj.primaryColor
+          )
           : platformAccentTheme;
     const themeMeta = getIdentityThemeMeta(resolvedThemeId);
 
@@ -1255,20 +1281,20 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : "spareparts-ye.online";
     const brandLogoUrl = targetStoreObj
       ? targetStoreObj.faviconDataUrl ||
-        targetStoreObj.logoDataUrl ||
-        targetStoreObj.faviconUrl ||
-        targetStoreObj.logoUrl ||
-        `/api/v1/brand/stores/${encodeURIComponent(targetStoreObj.slug)}/favicon.svg`
+      targetStoreObj.logoDataUrl ||
+      targetStoreObj.faviconUrl ||
+      targetStoreObj.logoUrl ||
+      storeBrandAssetUrl(targetStoreObj.slug, "favicon.svg")
       : state.platformConfig?.platformFaviconUrl ||
-        state.platformConfig?.platformLogoUrl ||
-        "/api/v1/brand/platform/favicon.svg";
+      state.platformConfig?.platformLogoUrl ||
+      "/api/v1/brand/platform/favicon.svg";
     const brandName = targetStoreObj
       ? tr(lang, targetStoreObj.nameAr, targetStoreObj.nameEn)
       : tr(
-          lang,
-          state.platformConfig?.platformBrandAr || "SPMP",
-          state.platformConfig?.platformBrandEn || "SPMP"
-        );
+        lang,
+        state.platformConfig?.platformBrandAr || "SPMP",
+        state.platformConfig?.platformBrandEn || "SPMP"
+      );
 
     const totalSteps = 12;
     const totalDuration = Math.max(220, Math.min(900, opts.durationMs ?? 380));
@@ -1363,7 +1389,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const activeStore = useMemo(() => {
-    return state.stores.find((s) => s.slug === activeStoreSlug) || state.stores[0] || NO_STORE_PLACEHOLDER;
+    const matched = state.stores.find((s) => s.slug === activeStoreSlug) || state.stores[0];
+    if (matched) return matched;
+    const fallbackSlug = normalizeStoreSlug(activeStoreSlug) || extractStoreSlugFromLocation();
+    return fallbackSlug ? { ...NO_STORE_PLACEHOLDER, slug: fallbackSlug } : NO_STORE_PLACEHOLDER;
   }, [state.stores, activeStoreSlug]);
 
   const getPartStockTotals = (partId: string) => {
@@ -1506,10 +1535,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           body: input.notes.trim()
             ? `${tr(lang, "تم إرسال الطلب:", "Order submitted:")} ${input.notes.trim()}`
             : tr(
-                lang,
-                "تم إرسال الطلب وبانتظار تأكيد حجز المخزون.",
-                "Order submitted; awaiting stock reservation confirmation."
-              ),
+              lang,
+              "تم إرسال الطلب وبانتظار تأكيد حجز المخزون.",
+              "Order submitted; awaiting stock reservation confirmation."
+            ),
           createdAt: ts,
         },
       ],
@@ -1600,19 +1629,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const fitments =
       input.make || input.model || input.specNote || input.kvaRating
         ? [
-            {
-              make: input.make?.trim() || input.brand.trim() || "OEM",
-              model: input.model?.trim() || "Standard",
-              yearFrom: input.yearFrom || 2015,
-              yearTo: input.yearTo || 2026,
-              specNote:
-                input.specNote?.trim() ||
-                (input.kvaRating
-                  ? `${input.kvaRating} kVA Diesel Generator`
-                  : "Verified Fitment"),
-              kvaRating: input.kvaRating,
-            },
-          ]
+          {
+            make: input.make?.trim() || input.brand.trim() || "OEM",
+            model: input.model?.trim() || "Standard",
+            yearFrom: input.yearFrom || 2015,
+            yearTo: input.yearTo || 2026,
+            specNote:
+              input.specNote?.trim() ||
+              (input.kvaRating
+                ? `${input.kvaRating} kVA Diesel Generator`
+                : "Verified Fitment"),
+            kvaRating: input.kvaRating,
+          },
+        ]
         : [];
 
     const wh = state.warehouses.find((w) => w.id === input.warehouseId);
@@ -1678,8 +1707,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             input.publishInClientPortal === false ? "hidden" : "published",
           isPublished: Boolean(
             (input.publishInClientPortal ?? true) ||
-              (input.publishInStoreMarketplace ?? true) ||
-              Boolean(input.publishInPlatformMarketplace)
+            (input.publishInStoreMarketplace ?? true) ||
+            Boolean(input.publishInPlatformMarketplace)
           ),
           publishInClientPortal: input.publishInClientPortal ?? true,
           publishInStoreMarketplace: input.publishInStoreMarketplace ?? true,
@@ -1727,9 +1756,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           actionAr: `إضافة صنف جديد للكتالوج (${input.sku.trim().toUpperCase()})`,
           actionEn: `Added new spare part (${input.sku.trim().toUpperCase()})`,
           target: input.sku.trim().toUpperCase(),
-          notes: `Initial stock: ${input.initialOnHand} in ${wh?.code || "WH"} · Platform Marketplace: ${
-            input.publishInPlatformMarketplace ? "Yes" : "Store Only"
-          }`,
+          notes: `Initial stock: ${input.initialOnHand} in ${wh?.code || "WH"} · Platform Marketplace: ${input.publishInPlatformMarketplace ? "Yes" : "Store Only"
+            }`,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -1819,9 +1847,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           storeSlug: input.storeSlug,
           titleAr: `طلب عرض سعر جديد (${rfqNumber})`,
           titleEn: `New RFQ Received (${rfqNumber})`,
-          detailAr: `${input.customerName} يطلب تسعير ${input.partName} (${
-            input.skuOrOem || "بدون رقم"
-          }).`,
+          detailAr: `${input.customerName} يطلب تسعير ${input.partName} (${input.skuOrOem || "بدون رقم"
+            }).`,
           detailEn: `${input.customerName} requested pricing for ${input.partName}.`,
           category: "rfq",
           isRead: false,
@@ -1876,29 +1903,29 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         rfqs: prev.rfqs.map((r) =>
           r.id === rfqId
             ? {
-                ...r,
-                status: "quoted",
-                quotedPrice,
-                quotedCurrency,
-                sellerNote: sellerNote.trim(),
-              }
+              ...r,
+              status: "quoted",
+              quotedPrice,
+              quotedCurrency,
+              sellerNote: sellerNote.trim(),
+            }
             : r
         ),
         auditLogs: target
           ? [
-              {
-                id: `aud-${Date.now()}`,
-                scope: "store",
-                storeSlug: target.storeSlug,
-                actor: currentActorLabel(),
-                actionAr: `إرسال عرض سعر للطلب ${target.rfqNumber}`,
-                actionEn: `Sent quote response for ${target.rfqNumber}`,
-                target: target.rfqNumber,
-                notes: formatMoney(quotedPrice, quotedCurrency),
-                timestamp: ts,
-              },
-              ...prev.auditLogs,
-            ]
+            {
+              id: `aud-${Date.now()}`,
+              scope: "store",
+              storeSlug: target.storeSlug,
+              actor: currentActorLabel(),
+              actionAr: `إرسال عرض سعر للطلب ${target.rfqNumber}`,
+              actionEn: `Sent quote response for ${target.rfqNumber}`,
+              target: target.rfqNumber,
+              notes: formatMoney(quotedPrice, quotedCurrency),
+              timestamp: ts,
+            },
+            ...prev.auditLogs,
+          ]
           : prev.auditLogs,
       };
     });
@@ -1924,20 +1951,20 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       orders: prev.orders.map((ord) =>
         ord.id === orderId
           ? {
-              ...ord,
-              messages: [
-                ...ord.messages,
-                {
-                  id: `om-${Date.now()}`,
-                  senderRole,
-                  senderName,
-                  body: body.trim(),
-                  attachmentSchematic,
-                  attachmentLabel,
-                  createdAt: ts,
-                },
-              ],
-            }
+            ...ord,
+            messages: [
+              ...ord.messages,
+              {
+                id: `om-${Date.now()}`,
+                senderRole,
+                senderName,
+                body: body.trim(),
+                attachmentSchematic,
+                attachmentLabel,
+                createdAt: ts,
+              },
+            ],
+          }
           : ord
       ),
     }));
@@ -2189,9 +2216,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             input.amount,
             input.currency
           )}.`,
-          detailEn: `${input.payerName} submitted transfer ref ${
-            input.transferReference
-          } (${formatMoney(input.amount, input.currency)}).`,
+          detailEn: `${input.payerName} submitted transfer ref ${input.transferReference
+            } (${formatMoney(input.amount, input.currency)}).`,
           category: "payment",
           isRead: false,
           createdAt: ts,
@@ -2260,10 +2286,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             paymentProofs: prev.paymentProofs.map((p) =>
               p.id === proofId
                 ? {
-                    ...p,
-                    status: "approved",
-                    reviewerNote: reviewerNote.trim() || "Verified",
-                  }
+                  ...p,
+                  status: "approved",
+                  reviewerNote: reviewerNote.trim() || "Verified",
+                }
                 : p
             ),
             auditLogs: [
@@ -2319,9 +2345,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           entryNumber: `JRN-2026-${Math.floor(110 + Math.random() * 880)}`,
           storeSlug: proof.storeSlug,
           date: ts.slice(0, 10),
-          reference: `${proof.referenceCode}${
-            proof.orderNumber ? ` / ${proof.orderNumber}` : ""
-          }`,
+          reference: `${proof.referenceCode}${proof.orderNumber ? ` / ${proof.orderNumber}` : ""
+            }`,
           descriptionAr: `سند قبض معتمد (${labelPaymentMethod(
             "ar",
             proof.method
@@ -2360,12 +2385,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         paymentProofs: prev.paymentProofs.map((p) =>
           p.id === proofId
             ? {
-                ...p,
-                status: decision,
-                reviewerNote:
-                  reviewerNote.trim() ||
-                  (decision === "approved" ? "Verified" : "Rejected"),
-              }
+              ...p,
+              status: decision,
+              reviewerNote:
+                reviewerNote.trim() ||
+                (decision === "approved" ? "Verified" : "Rejected"),
+            }
             : p
         ),
         auditLogs: [
@@ -2692,14 +2717,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         purchaseOrders: prev.purchaseOrders.map((p) =>
           p.id === po.id
             ? {
-                ...p,
-                status: "grn_posted",
-                lines: p.lines.map((ln, idx) =>
-                  idx === 0
-                    ? { ...ln, receivedQty: received, rejectedQcQty: rejected }
-                    : ln
-                ),
-              }
+              ...p,
+              status: "grn_posted",
+              lines: p.lines.map((ln, idx) =>
+                idx === 0
+                  ? { ...ln, receivedQty: received, rejectedQcQty: rejected }
+                  : ln
+              ),
+            }
             : p
         ),
         grns: [
@@ -2748,9 +2773,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             date: ts.slice(0, 10),
             reference: `${grnNumber} / ${billNumber}`,
             descriptionAr: `استلام مخزون توريد (${accepted}× ${firstLine.sku}) وإثبات فاتورة مورد — ${partnerName}`,
-            descriptionEn: `Posted GRN receipt (+${accepted} ${firstLine.sku}) & Vendor Bill — ${
-              vendor?.nameEn || "Vendor"
-            }`,
+            descriptionEn: `Posted GRN receipt (+${accepted} ${firstLine.sku}) & Vendor Bill — ${vendor?.nameEn || "Vendor"
+              }`,
             currency: po.currency,
             status: "posted",
             partnerType: "vendor",
@@ -2976,9 +3000,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           titleAr: `مراجعة نقص تحضير (Short-Pick) في الطلب ${order.orderNumber}`,
           titleEn: `Short-Pick Variance Review on Order ${order.orderNumber}`,
           requestedBy: currentActorLabel(),
-          impactSummary: `${shortSummaries.join(", ")} — ${
-            input.shortPickNote || "عجز فعلي عند التحضير في الرف"
-          }`,
+          impactSummary: `${shortSummaries.join(", ")} — ${input.shortPickNote || "عجز فعلي عند التحضير في الرف"
+            }`,
           status: "pending_approval",
           createdAt: ts,
         });
@@ -2992,30 +3015,30 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         orders: prev.orders.map((o) =>
           o.id === order.id
             ? {
-                ...o,
-                status: "staged",
-                items: updatedItems,
-                totalAmount: newTotal,
-                packBoxCount: Math.max(1, input.packBoxCount),
-                shortPickFlag: anyShortPick,
-                shortPickNote: anyShortPick
-                  ? input.shortPickNote.trim() || shortSummaries.join(" · ")
-                  : undefined,
-                messages: [
-                  ...o.messages,
-                  {
-                    id: `om-stg-${Date.now()}`,
-                    senderRole: "store",
-                    senderName: "قسم التحضير والتغليف (Pick & Pack)",
-                    body: anyShortPick
-                      ? `تم تحضير وتغليف الطلب (${input.packBoxCount} طرد) مع تسجيل نقص تحضير جزئي (${shortSummaries.join(
-                          ", "
-                        )}).`
-                      : `تم فحص وتحضير وتغليف الطلب بالكامل (${input.packBoxCount} طرد) في منطقة التسليم (Staged).`,
-                    createdAt: ts,
-                  },
-                ],
-              }
+              ...o,
+              status: "staged",
+              items: updatedItems,
+              totalAmount: newTotal,
+              packBoxCount: Math.max(1, input.packBoxCount),
+              shortPickFlag: anyShortPick,
+              shortPickNote: anyShortPick
+                ? input.shortPickNote.trim() || shortSummaries.join(" · ")
+                : undefined,
+              messages: [
+                ...o.messages,
+                {
+                  id: `om-stg-${Date.now()}`,
+                  senderRole: "store",
+                  senderName: "قسم التحضير والتغليف (Pick & Pack)",
+                  body: anyShortPick
+                    ? `تم تحضير وتغليف الطلب (${input.packBoxCount} طرد) مع تسجيل نقص تحضير جزئي (${shortSummaries.join(
+                      ", "
+                    )}).`
+                    : `تم فحص وتحضير وتغليف الطلب بالكامل (${input.packBoxCount} طرد) في منطقة التسليم (Staged).`,
+                  createdAt: ts,
+                },
+              ],
+            }
             : o
         ),
         auditLogs: [
@@ -3222,22 +3245,22 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       orders: prev.orders.map((ord) =>
         input.orderIds.includes(ord.id)
           ? {
-              ...ord,
-              dispatchTripId: tripId,
-              podStatus: "trip_planned",
-              podNote: `مجدول للتوصيل عبر الرحلة ${tripNumber} (${input.driverName.trim()})`,
-              podUpdatedAt: podTs,
-              messages: [
-                ...ord.messages,
-                {
-                  id: `om-trp-${Date.now()}-${ord.id}`,
-                  senderRole: "store",
-                  senderName: "منسق التوصيل والشحن",
-                  body: `تم إدراج طلبكم في رحلة التوصيل ${tripNumber} — السائق: ${input.driverName.trim()} (${input.vehiclePlate.trim()}).`,
-                  createdAt: ts,
-                },
-              ],
-            }
+            ...ord,
+            dispatchTripId: tripId,
+            podStatus: "trip_planned",
+            podNote: `مجدول للتوصيل عبر الرحلة ${tripNumber} (${input.driverName.trim()})`,
+            podUpdatedAt: podTs,
+            messages: [
+              ...ord.messages,
+              {
+                id: `om-trp-${Date.now()}-${ord.id}`,
+                senderRole: "store",
+                senderName: "منسق التوصيل والشحن",
+                body: `تم إدراج طلبكم في رحلة التوصيل ${tripNumber} — السائق: ${input.driverName.trim()} (${input.vehiclePlate.trim()}).`,
+                createdAt: ts,
+              },
+            ],
+          }
           : ord
       ),
       auditLogs: [
@@ -3277,33 +3300,33 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         dispatchTrips: prev.dispatchTrips.map((t) =>
           t.id === trip.id
             ? {
-                ...t,
-                status: "in_transit",
-                podNote: input.podNote?.trim() || "المركبة في الطريق لموقع العميل",
-                podTimestamp: podTs,
-              }
+              ...t,
+              status: "in_transit",
+              podNote: input.podNote?.trim() || "المركبة في الطريق لموقع العميل",
+              podTimestamp: podTs,
+            }
             : t
         ),
         orders: prev.orders.map((ord) =>
           trip.orderIds.includes(ord.id)
             ? {
-                ...ord,
-                podStatus: "in_transit",
-                podNote:
-                  input.podNote?.trim() ||
-                  `الرحلة ${trip.tripNumber} في الطريق — السائق ${trip.driverName} (${trip.driverPhone})`,
-                podUpdatedAt: podTs,
-                messages: [
-                  ...ord.messages,
-                  {
-                    id: `om-trn-${Date.now()}-${ord.id}`,
-                    senderRole: "store",
-                    senderName: "تتبع التوصيل (POD)",
-                    body: `انطلقت رحلة التوصيل ${trip.tripNumber} وهي الآن في الطريق إليكم (${podTs}).`,
-                    createdAt: ts,
-                  },
-                ],
-              }
+              ...ord,
+              podStatus: "in_transit",
+              podNote:
+                input.podNote?.trim() ||
+                `الرحلة ${trip.tripNumber} في الطريق — السائق ${trip.driverName} (${trip.driverPhone})`,
+              podUpdatedAt: podTs,
+              messages: [
+                ...ord.messages,
+                {
+                  id: `om-trn-${Date.now()}-${ord.id}`,
+                  senderRole: "store",
+                  senderName: "تتبع التوصيل (POD)",
+                  body: `انطلقت رحلة التوصيل ${trip.tripNumber} وهي الآن في الطريق إليكم (${podTs}).`,
+                  createdAt: ts,
+                },
+              ],
+            }
             : ord
         ),
       }));
@@ -3441,12 +3464,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         const receiverLabel = input.podReceiverName?.trim() || ord.customerName;
         const summaryNote = isPartialReturn
-          ? `تسليم جزئي مع إرجاع ${returnQty} وحدة للمستودع — المستلم: ${receiverLabel}${
-              input.podNote ? ` (${input.podNote})` : ""
-            }`
-          : `تم التسليم الكامل وتوقيع POD — المستلم: ${receiverLabel}${
-              input.podNote ? ` (${input.podNote})` : ""
-            }`;
+          ? `تسليم جزئي مع إرجاع ${returnQty} وحدة للمستودع — المستلم: ${receiverLabel}${input.podNote ? ` (${input.podNote})` : ""
+          }`
+          : `تم التسليم الكامل وتوقيع POD — المستلم: ${receiverLabel}${input.podNote ? ` (${input.podNote})` : ""
+          }`;
 
         return {
           ...ord,
@@ -3477,14 +3498,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         dispatchTrips: prev.dispatchTrips.map((t) =>
           t.id === trip.id
             ? {
-                ...t,
-                status: input.nextStatus,
-                podReceiverName: input.podReceiverName?.trim() || "مستلم الورشة",
-                podNote:
-                  input.podNote?.trim() ||
-                  (isPartialReturn ? `مرتجع جزئي (${returnQty})` : "تم التسليم بنجاح"),
-                podTimestamp: podTs,
-              }
+              ...t,
+              status: input.nextStatus,
+              podReceiverName: input.podReceiverName?.trim() || "مستلم الورشة",
+              podNote:
+                input.podNote?.trim() ||
+                (isPartialReturn ? `مرتجع جزئي (${returnQty})` : "تم التسليم بنجاح"),
+              podTimestamp: podTs,
+            }
             : t
         ),
         auditLogs: [
@@ -3678,16 +3699,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             code,
             storeSlug: input.storeSlug,
             category: "stock_writeoff",
-            titleAr: `طلب اعتماد تسوية مخزون (${
-              input.quantity > 0 ? `+${input.quantity}` : input.quantity
-            }) للصنف ${part.sku}`,
-            titleEn: `Stock Adjustment Approval (${
-              input.quantity > 0 ? `+${input.quantity}` : input.quantity
-            }) for ${part.sku}`,
+            titleAr: `طلب اعتماد تسوية مخزون (${input.quantity > 0 ? `+${input.quantity}` : input.quantity
+              }) للصنف ${part.sku}`,
+            titleEn: `Stock Adjustment Approval (${input.quantity > 0 ? `+${input.quantity}` : input.quantity
+              }) for ${part.sku}`,
             requestedBy: currentActorLabel(),
-            impactSummary: `${input.quantity > 0 ? `+${input.quantity}` : input.quantity} ${
-              part.sku
-            } @ ${sourceWh.code} (${input.reason || "تسوية جردية"})`,
+            impactSummary: `${input.quantity > 0 ? `+${input.quantity}` : input.quantity} ${part.sku
+              } @ ${sourceWh.code} (${input.reason || "تسوية جردية"})`,
             status: "pending_approval",
             createdAt: ts,
             payload: {
@@ -4032,12 +4050,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         governanceItems: prev.governanceItems.map((g) =>
           g.id === govId
             ? {
-                ...g,
-                status: decision,
-                reviewerNote:
-                  reviewerNote.trim() ||
-                  (decision === "approved" ? "Approved" : "Rejected"),
-              }
+              ...g,
+              status: decision,
+              reviewerNote:
+                reviewerNote.trim() ||
+                (decision === "approved" ? "Approved" : "Rejected"),
+            }
             : g
         ),
         auditLogs: [
@@ -4123,13 +4141,94 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     showToast("تم حفظ هوية وإعدادات المتجر", "Store branding & settings saved");
   };
 
+  const replaceStoreNotifications = (storeSlug: string, items: AppNotification[]) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: [
+        ...items,
+        ...prev.notifications.filter((n) => n.storeSlug !== storeSlug),
+      ],
+    }));
+  };
+
+  const markStoreNotificationRead = (storeSlug: string, notificationId: string) => {
+    const previous = state.notifications.find(
+      (n) => n.storeSlug === storeSlug && n.id === notificationId
+    );
+    if (!previous || previous.isRead) return;
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) =>
+        n.storeSlug === storeSlug && n.id === notificationId ? { ...n, isRead: true } : n
+      ),
+    }));
+    if (/^[0-9a-f-]{36}$/i.test(notificationId)) {
+      void persistLiveAction(
+        `/api/v1/notifications/${encodeURIComponent(notificationId)}/read`,
+        "PATCH",
+        {},
+        storeSlug
+      ).catch((err) => {
+        setState((prev) => ({
+          ...prev,
+          notifications: prev.notifications.map((n) =>
+            n.storeSlug === storeSlug && n.id === notificationId ? { ...n, isRead: false } : n
+          ),
+        }));
+        showToast(
+          "تعذر حفظ حالة قراءة التنبيه",
+          `Failed to mark notification read: ${err instanceof Error ? err.message : "error"}`
+        );
+      });
+    }
+  };
+
   const markStoreNotificationsRead = (storeSlug: string) => {
+    const unreadIds = new Set(
+      state.notifications
+        .filter((n) => n.storeSlug === storeSlug && !n.isRead)
+        .map((n) => n.id)
+    );
+    if (unreadIds.size === 0) return;
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) =>
         n.storeSlug === storeSlug ? { ...n, isRead: true } : n
       ),
     }));
+    void persistLiveAction("/api/v1/notifications/read-all", "POST", {}, storeSlug).catch((err) => {
+      setState((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) =>
+          n.storeSlug === storeSlug && unreadIds.has(n.id) ? { ...n, isRead: false } : n
+        ),
+      }));
+      showToast(
+        "تعذر تحديد جميع التنبيهات كمقروءة",
+        `Failed to mark notifications read: ${err instanceof Error ? err.message : "error"}`
+      );
+    });
+  };
+
+  const archiveReadStoreNotifications = (storeSlug: string) => {
+    const readItems = state.notifications.filter((n) => n.storeSlug === storeSlug && n.isRead);
+    if (readItems.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.filter((n) => !(n.storeSlug === storeSlug && n.isRead)),
+    }));
+    void persistLiveAction("/api/v1/notifications/archive-read", "POST", {}, storeSlug).catch(
+      (err) => {
+        setState((prev) => ({
+          ...prev,
+          notifications: [...readItems, ...prev.notifications],
+        }));
+        showToast(
+          "تعذر أرشفة التنبيهات المقروءة",
+          `Failed to archive read notifications: ${err instanceof Error ? err.message : "error"}`
+        );
+      }
+    );
   };
 
   const createStore = (input: CreateStoreInput): boolean => {
@@ -4177,8 +4276,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           cityEn: input.cityEn.trim() || "Sana'a",
           phone: input.phone.trim() || "+967 1 000 000",
           whatsapp: input.phone.trim() || "+967 770 000 000",
-          logoUrl: `/api/v1/brand/stores/${cleanSlug}/logo.svg`,
-          faviconUrl: `/api/v1/brand/stores/${cleanSlug}/favicon.svg`,
+          logoUrl: storeBrandAssetUrl(cleanSlug, "logo.svg"),
+          faviconUrl: storeBrandAssetUrl(cleanSlug, "favicon.svg"),
           accentTheme: chosenTheme,
           primaryColor,
           secondaryColor,
@@ -4254,10 +4353,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       stores: prev.stores.map((s) =>
         s.slug === storeSlug
           ? {
-              ...s,
-              isActive: nextActive,
-              billingStatus: nextActive ? "active" : "suspended",
-            }
+            ...s,
+            isActive: nextActive,
+            billingStatus: nextActive ? "active" : "suspended",
+          }
           : s
       ),
       auditLogs: [
@@ -4435,28 +4534,29 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const whId = `wh-${cleanSlug}-01`;
     const whCode = `WH-${cleanSlug.slice(0, 3).toUpperCase()}-01`;
     const receiptCode = `SUB-SAAS-${Math.floor(510 + Math.random() * 480)}`;
-    const demoClientId = `cli-${cleanSlug}-01`;
-    const demoClient: WorkshopClientAccount = {
-      id: demoClientId,
-      code: `CUS-${cleanSlug.slice(0, 3).toUpperCase()}-01`,
-      storeSlug: cleanSlug,
-      coaSubAccountCode: "112111",
-      nameAr: `ورشة عملاء ${input.brandNameAr.trim()} المعتمدة`,
-      nameEn: `${input.brandNameEn?.trim() || cleanSlug} Verified Workshop`,
-      contactPerson: input.ownerName.trim() || "مهندس الصيانة",
-      phone: input.phone.trim() || "+967 770 100 200",
-      email: `client@${cleanSlug}.ye`,
-      cityAr: input.cityAr?.trim() || "صنعاء",
-      cityEn: "Sana'a",
-      pinCode: "1234",
-      status: "active",
-      currency: input.currency,
-      creditLimit: input.currency === "YER" ? 1500000 : 3000,
-      openingBalance: 0,
-      repeatPartIds: [],
-      fleetAssets: [],
-      createdAt: ts,
-    };
+    const demoClient: WorkshopClientAccount | null = isDemoDataEnabled()
+      ? {
+          id: `cli-${cleanSlug}-01`,
+          code: `CUS-${cleanSlug.slice(0, 3).toUpperCase()}-01`,
+          storeSlug: cleanSlug,
+          coaSubAccountCode: "112111",
+          nameAr: `ورشة عملاء ${input.brandNameAr.trim()} المعتمدة`,
+          nameEn: `${input.brandNameEn?.trim() || cleanSlug} Verified Workshop`,
+          contactPerson: input.ownerName.trim() || "مهندس الصيانة",
+          phone: input.phone.trim() || "+967 770 100 200",
+          email: `client@${cleanSlug}.ye`,
+          cityAr: input.cityAr?.trim() || "صنعاء",
+          cityEn: "Sana'a",
+          pinCode: "1234",
+          status: "active",
+          currency: input.currency,
+          creditLimit: input.currency === "YER" ? 1500000 : 3000,
+          openingBalance: 0,
+          repeatPartIds: [],
+          fleetAssets: [],
+          createdAt: ts,
+        }
+      : null;
 
     const newStore: StoreRecord = {
       id: `st-${cleanSlug}`,
@@ -4469,8 +4569,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cityEn: "Sana'a",
       phone: input.phone.trim() || "+967 770 000 000",
       whatsapp: input.phone.trim() || "+967 770 000 000",
-      logoUrl: `/api/v1/brand/stores/${cleanSlug}/logo.svg`,
-      faviconUrl: `/api/v1/brand/stores/${cleanSlug}/favicon.svg`,
+      logoUrl: storeBrandAssetUrl(cleanSlug, "logo.svg"),
+      faviconUrl: storeBrandAssetUrl(cleanSlug, "favicon.svg"),
       defaultCurrency: input.currency,
       planTier: input.planTier,
       billingCycle: input.billingCycle === "yearly" ? "yearly" : "monthly",
@@ -4484,7 +4584,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       portalPriceListDate: ts.slice(0, 10),
     };
 
-    const coaNodes = createStoreCoa6Nodes(cleanSlug, [demoClient], []);
+    const coaNodes = createStoreCoa6Nodes(cleanSlug, demoClient ? [demoClient] : [], []);
 
     setState((prev) => ({
       ...prev,
@@ -4502,7 +4602,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         ...prev.warehouses,
       ],
-      workshopClients: [demoClient, ...prev.workshopClients],
+      workshopClients: demoClient ? [demoClient, ...prev.workshopClients] : prev.workshopClients,
       coa6Nodes: [...coaNodes, ...prev.coa6Nodes],
       paymentProofs: [
         {
@@ -4604,12 +4704,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const nextUnitOptions = patch.unitOptions
           ? patch.unitOptions
           : (p.unitOptions || []).map((opt) =>
-              opt.code === "piece"
-                ? { ...opt, unitPrice: nextPrice }
-                : opt.code === "set"
-                  ? { ...opt, unitPrice: Math.round(nextWholesale * opt.factor * 100) / 100 }
-                  : { ...opt, unitPrice: Math.round(nextPrice * 0.85 * opt.factor * 100) / 100 }
-            );
+            opt.code === "piece"
+              ? { ...opt, unitPrice: nextPrice }
+              : opt.code === "set"
+                ? { ...opt, unitPrice: Math.round(nextWholesale * opt.factor * 100) / 100 }
+                : { ...opt, unitPrice: Math.round(nextPrice * 0.85 * opt.factor * 100) / 100 }
+          );
         return {
           ...p,
           ...patch,
@@ -4669,7 +4769,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           patch.clientPortal !== undefined
             ? patch.clientPortal
             : p.publishInClientPortal ??
-              (p.isPublished && p.portalPublishStatus !== "hidden" && p.portalPublishStatus !== "draft");
+            (p.isPublished && p.portalPublishStatus !== "hidden" && p.portalPublishStatus !== "draft");
         const nextStoreMkt =
           patch.storeMarketplace !== undefined
             ? patch.storeMarketplace
@@ -4881,29 +4981,29 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         parts:
           input.binLocation && input.binLocation.trim()
             ? prev.parts.map((p) =>
-                p.id === pt.id ? { ...p, binLocation: input.binLocation!.trim() } : p
-              )
+              p.id === pt.id ? { ...p, binLocation: input.binLocation!.trim() } : p
+            )
             : prev.parts,
         stockBuckets: nextBuckets,
         stockMovements:
           delta !== 0
             ? [
-                {
-                  id: `mv-cnt-${Date.now()}`,
-                  storeSlug: input.storeSlug,
-                  warehouseCode: wh.code,
-                  partSku: pt.sku,
-                  movementType: "adjustment",
-                  deltaOnHand: delta,
-                  deltaReserved: 0,
-                  deltaStaged: 0,
-                  availableAfter: availAfter,
-                  reference: input.reason?.trim() || "CYCLE-COUNT",
-                  actor: currentActorLabel(),
-                  createdAt: ts,
-                },
-                ...prev.stockMovements,
-              ]
+              {
+                id: `mv-cnt-${Date.now()}`,
+                storeSlug: input.storeSlug,
+                warehouseCode: wh.code,
+                partSku: pt.sku,
+                movementType: "adjustment",
+                deltaOnHand: delta,
+                deltaReserved: 0,
+                deltaStaged: 0,
+                availableAfter: availAfter,
+                reference: input.reason?.trim() || "CYCLE-COUNT",
+                actor: currentActorLabel(),
+                createdAt: ts,
+              },
+              ...prev.stockMovements,
+            ]
             : prev.stockMovements,
         auditLogs: [
           {
@@ -4990,17 +5090,17 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const fitments =
         row.make || row.model || row.kvaRating
           ? [
-              {
-                make: row.make?.trim() || row.brand.trim() || "OEM",
-                model: row.model?.trim() || "Standard",
-                yearFrom: row.yearFrom || 2016,
-                yearTo: row.yearTo || 2026,
-                specNote: row.kvaRating
-                  ? `${row.kvaRating} kVA Industrial Generator`
-                  : "Verified OEM Fitment",
-                kvaRating: row.kvaRating,
-              },
-            ]
+            {
+              make: row.make?.trim() || row.brand.trim() || "OEM",
+              model: row.model?.trim() || "Standard",
+              yearFrom: row.yearFrom || 2016,
+              yearTo: row.yearTo || 2026,
+              specNote: row.kvaRating
+                ? `${row.kvaRating} kVA Industrial Generator`
+                : "Verified OEM Fitment",
+              kvaRating: row.kvaRating,
+            },
+          ]
           : [];
 
       addedParts.push({
@@ -5402,22 +5502,22 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ],
         vendorBills: vendor
           ? [
-              {
-                id: `bill-${Date.now()}`,
-                billNumber,
-                poNumber: input.invoiceRef.trim() || "DIRECT-GRN",
-                grnNumber,
-                storeSlug: input.storeSlug,
-                vendorId: vendor.id,
-                currency: part.currency,
-                totalAmount: totalValue,
-                paidAmount: 0,
-                status: "unpaid",
-                dueDate: ts.slice(0, 10),
-                createdAt: ts,
-              },
-              ...prev.vendorBills,
-            ]
+            {
+              id: `bill-${Date.now()}`,
+              billNumber,
+              poNumber: input.invoiceRef.trim() || "DIRECT-GRN",
+              grnNumber,
+              storeSlug: input.storeSlug,
+              vendorId: vendor.id,
+              currency: part.currency,
+              totalAmount: totalValue,
+              paidAmount: 0,
+              status: "unpaid",
+              dueDate: ts.slice(0, 10),
+              createdAt: ts,
+            },
+            ...prev.vendorBills,
+          ]
           : prev.vendorBills,
         journals: [
           {
@@ -5427,9 +5527,8 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
             date: ts.slice(0, 10),
             reference: `${grnNumber}${input.invoiceRef ? ` / ${input.invoiceRef.trim()}` : ""}`,
             descriptionAr: `قيد استلام وارد مباشر (+${baseUnitsReceived} ${part.sku}) — ${partnerName}`,
-            descriptionEn: `Direct GRN stock receipt (+${baseUnitsReceived} ${part.sku}) — ${
-              vendor?.nameEn || "Direct Supplier"
-            }`,
+            descriptionEn: `Direct GRN stock receipt (+${baseUnitsReceived} ${part.sku}) — ${vendor?.nameEn || "Direct Supplier"
+              }`,
             currency: part.currency,
             status: "posted",
             partnerType: "vendor",
@@ -5937,7 +6036,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const unitPrice =
           opt?.unitPrice ??
           Math.round((ln.unitCode === "piece" ? part.unitPrice : (part.wholesalePrice || part.unitPrice) * factor) * 100) /
-            100;
+          100;
         const lineTotal = Math.round(unitPrice * qty * 100) / 100;
         builtItems.push({
           partId: part.id,
@@ -6016,9 +6115,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           body: isEstimatedTotal
             ? `تم إرسال طلب قطع غيار خاص (تقديري يعتمد عند المراجعة) بعدد ${builtItems.length} بنود.`
             : `تم إرسال طلب شراء من كتالوج البوابة (${builtItems.length} بنود) بقيمة ${formatMoney(
-                totalAmount,
-                store.defaultCurrency
-              )}.`,
+              totalAmount,
+              store.defaultCurrency
+            )}.`,
           createdAt: ts,
         },
       ],
@@ -6030,13 +6129,13 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       workshopClients:
         input.saveToRepeatBasket && input.clientId && repeatIdsToAdd.length > 0
           ? prev.workshopClients.map((c) =>
-              c.id === input.clientId
-                ? {
-                    ...c,
-                    repeatPartIds: Array.from(new Set([...c.repeatPartIds, ...repeatIdsToAdd])),
-                  }
-                : c
-            )
+            c.id === input.clientId
+              ? {
+                ...c,
+                repeatPartIds: Array.from(new Set([...c.repeatPartIds, ...repeatIdsToAdd])),
+              }
+              : c
+          )
           : prev.workshopClients,
       notifications: [
         {
@@ -6472,7 +6571,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const fresh = createInitialSpmpState();
     setState(fresh);
     setActiveStoreSlugState(fresh.stores[0]?.slug || "");
-    setCart(isDemoDataEnabled() ? [{ partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 }] : []);
+    if (!isDemoDataEnabled()) {
+      setCart([]);
+      showToast("تمت إعادة ضبط الذاكرة المحلية", "Local state cache cleared");
+      return;
+    }
+    setCart([{ partId: "pt-toy-pad", storeSlug: "sanaa-auto-parts", quantity: 1 }]);
     showToast(
       "تمت استعادة البيانات النموذجية الافتراضية لمنصة SPMP",
       "Restored built-in SPMP sample dataset"
@@ -6514,11 +6618,11 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       stores: prev.stores.map((s) =>
         s.slug === storeSlug
           ? {
-              ...s,
-              accentTheme: next,
-              primaryColor: resolvedPrimary,
-              secondaryColor: resolvedSecondary,
-            }
+            ...s,
+            accentTheme: next,
+            primaryColor: resolvedPrimary,
+            secondaryColor: resolvedSecondary,
+          }
           : s
       ),
       auditLogs: [
@@ -6723,7 +6827,7 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           "X-Admin-Token": token,
         },
         body: JSON.stringify(patch),
-      }).catch(() => {});
+      }).catch(() => { });
     }
     showToast(
       "تم حفظ ونشر إعدادات استوديو المنصة والسمات بنجاح",
@@ -6994,19 +7098,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         operationalApprovals: (prev.operationalApprovals || []).map((a) =>
           a.id === approvalId
             ? {
-                ...a,
-                status: decision,
-                stage: decision === "approved" ? 3 : decision === "returned_to_draft" ? 1 : 3,
-                reviewerNote:
-                  reviewerNote.trim() ||
-                  (decision === "approved"
-                    ? "تم الاعتماد والتنفيذ الفوري"
-                    : decision === "returned_to_draft"
-                      ? "أعيدت كمسودة لاستكمال الملاحظات"
-                      : "مرفوض"),
-                reviewedBy: reviewer,
-                updatedAt: ts,
-              }
+              ...a,
+              status: decision,
+              stage: decision === "approved" ? 3 : decision === "returned_to_draft" ? 1 : 3,
+              reviewerNote:
+                reviewerNote.trim() ||
+                (decision === "approved"
+                  ? "تم الاعتماد والتنفيذ الفوري"
+                  : decision === "returned_to_draft"
+                    ? "أعيدت كمسودة لاستكمال الملاحظات"
+                    : "مرفوض"),
+              reviewedBy: reviewer,
+              updatedAt: ts,
+            }
             : a
         ),
         auditLogs: [
@@ -7120,6 +7224,9 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         reviewGovernanceItem,
         updateStoreBranding,
         markStoreNotificationsRead,
+        markStoreNotificationRead,
+        archiveReadStoreNotifications,
+        replaceStoreNotifications,
         createStore,
         instantProvisionStore,
         toggleStoreActive,

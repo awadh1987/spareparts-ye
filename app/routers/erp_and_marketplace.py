@@ -1527,6 +1527,7 @@ async def _transition_order_status(
         order_id=order_row["id"],
         order_number=str(order_row["order_number"]),
         status_value=next_status,
+        portal_client_id=order_row.get("portal_client_id"),
     )
     if reserved_wh_id is not None and next_status in {"confirmed", "fulfilled"}:
         for item in items:

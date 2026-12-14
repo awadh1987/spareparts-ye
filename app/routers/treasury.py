@@ -38,6 +38,7 @@ from app.main import (
     validate_currency,
 )
 from app.media import validate_tenant_slug
+from app.notifications import emit_notification
 from app.tax_engine import resolve_effective_tax_rate
 
 router = APIRouter(prefix="/api/v1/treasury", tags=["treasury-banking-pdc"])
@@ -1301,6 +1302,21 @@ async def bounce_cheque(
             """
         ),
         {"bdt": bdt, "reason": payload.reason.strip(), "jid": bounce_jid, "cid": cid},
+    )
+    await emit_notification(
+        db,
+        tenant_id=tenant["id"],
+        recipient_scope="staff",
+        category="payments",
+        title_en=f"PDC cheque bounced: #{chq['cheque_number']}",
+        title_ar=f"شيك مرتجع: #{chq['cheque_number']}",
+        body_en=f"{chq['direction']} cheque bounced ({payload.reason.strip()}).",
+        body_ar=f"ارتجع الشيك ({chq['direction']}) — السبب: {payload.reason.strip()}.",
+        entity_type="cheque",
+        entity_id=str(cid),
+        severity="critical",
+        target_route="treasury",
+        dedup_key=f"pdc_bounce:{cid}",
     )
     await db.commit()
     rows = await list_cheques(tenant_slug, auth, db, direction=None, cheque_status=None)

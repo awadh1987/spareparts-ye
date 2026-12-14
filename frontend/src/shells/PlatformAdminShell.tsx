@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Bell,
   Building2,
   Check,
   ChevronDown,
@@ -46,6 +45,7 @@ import { AdminCommunicationsHub } from "../components/admin/AdminCommunicationsH
 import { AdminConcurrencyBenchmarkCard } from "../components/admin/AdminConcurrencyBenchmarkCard.tsx";
 import { AdminOnboardingAndWorkspacesHub } from "../components/admin/AdminOnboardingAndWorkspacesHub.tsx";
 import { StoreLogo, UserAvatar } from "../components/BrandImages.tsx";
+import { NotificationCenterBell, type NotificationFeedItem } from "../components/NotificationCenterBell.tsx";
 import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
 import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import {
@@ -55,6 +55,7 @@ import {
   UniversalFormOpsBar,
 } from "../components/UniversalOperationsKit.tsx";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import type {
   AccentThemeId,
   Currency,
@@ -85,6 +86,7 @@ import {
   resolvePlatformLogo,
   WhatsAppBrandPreviewCard,
 } from "../utils/storeBranding.tsx";
+import { storeBrandAssetUrl } from "../utils/brandUrls.ts";
 import { buildPlatformPublicOrigin, buildStorePublicOrigin } from "../utils/whatsappShare.ts";
 import {
   IdentityThemeSelector,
@@ -220,6 +222,25 @@ export const PlatformAdminShell: React.FC = () => {
   }>({ open: false, status: "idle", title: "" });
 
   const [meData, setMeData] = useState<Record<string, unknown> | null>(null);
+  const [adminNotifications, setAdminNotifications] = useState<
+    Array<{
+      id: string;
+      tenant_slug?: string | null;
+      recipient_scope: string;
+      category: string;
+      severity?: string;
+      target_route?: string | null;
+      entity_type?: string | null;
+      entity_id?: string | null;
+      title_en: string;
+      title_ar: string;
+      body_en: string;
+      body_ar: string;
+      is_read: boolean;
+      created_at: string;
+    }>
+  >([]);
+  const [adminUnreadCount, setAdminUnreadCount] = useState<number>(0);
   const [adminUsers, setAdminUsers] = useState<Array<Record<string, unknown>>>([]);
   const [globalSessions, setGlobalSessions] = useState<GlobalSessionRow[]>([]);
   const [usersSearch, setUsersSearch] = useState("");
@@ -231,7 +252,7 @@ export const PlatformAdminShell: React.FC = () => {
 
   // Store Profile & Subdomain Drawer
   const [selectedStoreSlugForProfile, setSelectedStoreSlugForProfile] = useState<string>(
-    state.stores[0]?.slug || "sanaa-auto-parts"
+    state.stores[0]?.slug || ""
   );
   const [storeProfileForm, setStoreProfileForm] = useState<Record<string, string>>({
     brand_name_ar: "",
@@ -315,9 +336,114 @@ export const PlatformAdminShell: React.FC = () => {
     }
   }, [getBearerHeaders, lang, setAdminLocked]);
 
+  const loadAdminNotifications = useCallback(async () => {
+    const hdrs = getBearerHeaders();
+    if (!hdrs.Authorization) return;
+    try {
+      const [listRes, countRes] = await Promise.all([
+        fetch("/api/v1/admin/notifications?limit=25", { headers: hdrs }),
+        fetch("/api/v1/admin/notifications/unread-count", { headers: hdrs }),
+      ]);
+      if (listRes.ok) {
+        const rows = await listRes.json().catch(() => null);
+        if (Array.isArray(rows)) setAdminNotifications(rows);
+      }
+      if (countRes.ok) {
+        const cnt = await countRes.json().catch(() => null);
+        if (cnt && typeof cnt.unread_count === "number") {
+          setAdminUnreadCount(cnt.unread_count);
+        }
+      }
+    } catch {
+      // Keep current alerts when offline
+    }
+  }, [getBearerHeaders]);
+
+  const handleMarkAdminNotificationRead = async (notificationId: string) => {
+    const hdrs = getBearerHeaders();
+    if (!hdrs.Authorization) return;
+    try {
+      const res = await fetch(
+        `/api/v1/admin/notifications/${encodeURIComponent(notificationId)}/read`,
+        { method: "PATCH", headers: hdrs }
+      );
+      if (!res.ok) {
+        showToast("تعذر تحديث حالة التنبيه", "Failed to mark alert as read");
+        return;
+      }
+      setAdminNotifications((prev) =>
+        prev.map((n) => (n.id === notificationId ? { ...n, is_read: true } : n))
+      );
+      setAdminUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      showToast("تعذر الاتصال بالخادم", "Could not mark alert as read");
+    }
+  };
+
+  const handleMarkAllAdminNotificationsRead = async () => {
+    const hdrs = getBearerHeaders();
+    if (!hdrs.Authorization) return;
+    try {
+      const res = await fetch("/api/v1/admin/notifications/read-all", {
+        method: "POST",
+        headers: hdrs,
+      });
+      if (!res.ok) {
+        showToast("تعذر تحديد التنبيهات كمقروءة", "Failed to mark all alerts read");
+        return;
+      }
+      setAdminNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setAdminUnreadCount(0);
+    } catch {
+      showToast("تعذر الاتصال بالخادم", "Could not mark all alerts read");
+    }
+  };
+
+  const handleArchiveReadAdminNotifications = async () => {
+    const hdrs = getBearerHeaders();
+    if (!hdrs.Authorization) return;
+    try {
+      const res = await fetch("/api/v1/admin/notifications/archive-read", {
+        method: "POST",
+        headers: hdrs,
+      });
+      if (!res.ok) {
+        showToast("تعذر أرشفة التنبيهات المقروءة", "Failed to archive read alerts");
+        return;
+      }
+      setAdminNotifications((prev) => prev.filter((n) => !n.is_read));
+    } catch {
+      showToast("تعذر الاتصال بالخادم", "Could not archive read alerts");
+    }
+  };
+
+  const adminNotificationItems = useMemo<NotificationFeedItem[]>(
+    () =>
+      adminNotifications.map((n) => ({
+        id: n.id,
+        category: n.category,
+        severity: n.severity || "info",
+        titleAr: n.title_ar,
+        titleEn: n.title_en,
+        bodyAr: n.body_ar,
+        bodyEn: n.body_en,
+        targetRoute: n.target_route || undefined,
+        entityType: n.entity_type || undefined,
+        entityId: n.entity_id || undefined,
+        isRead: n.is_read,
+        createdAt: n.created_at,
+      })),
+    [adminNotifications]
+  );
+
   useEffect(() => {
     void loadAccountAndUsers();
-  }, [authToken, loadAccountAndUsers]);
+    void loadAdminNotifications();
+  }, [authToken, loadAccountAndUsers, loadAdminNotifications]);
+
+  useEffect(() => {
+    if (notifOpen) void loadAdminNotifications();
+  }, [notifOpen, loadAdminNotifications]);
 
   const loadSelectedStoreProfile = async (slugToLoad: string) => {
     if (!slugToLoad) return;
@@ -340,8 +466,8 @@ export const PlatformAdminShell: React.FC = () => {
         setStoreProfileForm({
           brand_name_ar: String(d.brand_name_ar || ""),
           brand_name_en: String(d.brand_name_en || ""),
-          logo_url: String(d.logo_url || `/api/v1/brand/stores/${encodeURIComponent(slugToLoad)}/logo.svg`),
-          favicon_url: String(d.favicon_url || `/api/v1/brand/stores/${encodeURIComponent(slugToLoad)}/favicon.svg`),
+          logo_url: String(d.logo_url || storeBrandAssetUrl(slugToLoad, "logo.svg")),
+          favicon_url: String(d.favicon_url || storeBrandAssetUrl(slugToLoad, "favicon.svg")),
           city: String(d.city || ""),
           phone: String(d.phone || ""),
           whatsapp: String(d.whatsapp || ""),
@@ -1294,7 +1420,8 @@ export const PlatformAdminShell: React.FC = () => {
   const totalNotificationsCount =
     pendingOpsApprovalsCount +
     pendingSaasProofs.length +
-    regRequests.filter((r) => r.status === "pending").length;
+    regRequests.filter((r) => r.status === "pending").length +
+    adminUnreadCount;
 
   const platformLogoUrl = resolvePlatformLogo(studioForm);
   const platformFaviconUrl = resolvePlatformFavicon(studioForm);
@@ -1578,78 +1705,57 @@ export const PlatformAdminShell: React.FC = () => {
             <HeaderStandaloneAndThemeControls />
 
             {/* Notifications Bell Popover */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setNotifOpen((v) => !v);
-                  setUserMenuOpen(false);
-                }}
-                className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f1828] spmp-identity-border-hover shrink-0"
-                title={tr(lang, "تنبيهات المنصة", "Platform Alerts")}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                {totalNotificationsCount > 0 && (
-                  <span className="absolute -top-1 -end-1 min-w-4 h-4 px-1 rounded-full spmp-identity-badge font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {totalNotificationsCount}
-                  </span>
-                )}
-              </button>
-
-              {notifOpen && (
-                <div className="absolute end-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f1828] shadow-2xl p-3.5 space-y-2.5 text-xs z-50">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-                    <span className="font-bold text-slate-900 dark:text-white">
-                      {tr(lang, "تنبيهات الحوكمة والتشغيل", "Governance & Ops Alerts")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSection("approvals_drafts");
-                      setNotifOpen(false);
-                    }}
-                    className="w-full text-start p-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between"
-                  >
-                    <span>{tr(lang, "اعتمادات وسندات اشتراك معلقة", "Pending Approvals & Proofs")}</span>
-                    <strong className="font-mono spmp-identity-text tabular-nums">
-                      {pendingOpsApprovalsCount + pendingSaasProofs.length}
-                    </strong>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSection("all_stores");
-                      setNotifOpen(false);
-                    }}
-                    className="w-full text-start p-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between"
-                  >
-                    <span>{tr(lang, "طلبات تسجيل متاجر جديدة", "Merchant Store Applications")}</span>
-                    <strong className="font-mono text-emerald-500 tabular-nums">
-                      {regRequests.filter((r) => r.status === "pending").length}
-                    </strong>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSection("backups_recovery");
-                      setNotifOpen(false);
-                    }}
-                    className="w-full text-start p-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 flex items-center justify-between"
-                  >
-                    <span>{tr(lang, "فحص النسخ الاحتياطي المحلي (7 أيام)", "7-Day Backup Retention Check")}</span>
-                    <HardDrive className="w-3.5 h-3.5 spmp-identity-text" />
-                  </button>
-                </div>
-              )}
-            </div>
+            <NotificationCenterBell
+              lang={lang}
+              titleAr="تنبيهات الحوكمة والتشغيل"
+              titleEn="Governance & Ops Alerts"
+              items={adminNotificationItems}
+              unreadCount={adminUnreadCount}
+              extraBadgeCount={
+                pendingOpsApprovalsCount +
+                pendingSaasProofs.length +
+                regRequests.filter((r) => r.status === "pending").length
+              }
+              open={notifOpen}
+              onOpenChange={(next) => {
+                setNotifOpen(next);
+                if (next) setUserMenuOpen(false);
+              }}
+              onRefresh={loadAdminNotifications}
+              onMarkRead={handleMarkAdminNotificationRead}
+              onMarkAllRead={handleMarkAllAdminNotificationsRead}
+              onArchiveRead={handleArchiveReadAdminNotifications}
+              onNavigate={(item) => {
+                if (item.entityType === "tenant") setSection("all_stores");
+                else if (item.targetRoute === "backups") setSection("backups_recovery");
+                else if (item.targetRoute === "plans") setSection("plans_quotas");
+                else setSection("approvals_drafts");
+              }}
+              buttonClassName="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f1828] spmp-identity-border-hover shrink-0"
+              quickLinks={[
+                {
+                  id: "approvals",
+                  labelAr: "اعتمادات وسندات اشتراك معلقة",
+                  labelEn: "Pending Approvals & Proofs",
+                  badge: pendingOpsApprovalsCount + pendingSaasProofs.length,
+                  onClick: () => setSection("approvals_drafts"),
+                },
+                {
+                  id: "stores",
+                  labelAr: "طلبات تسجيل متاجر جديدة",
+                  labelEn: "Merchant Store Applications",
+                  badge: regRequests.filter((r) => r.status === "pending").length,
+                  onClick: () => setSection("all_stores"),
+                },
+                {
+                  id: "backups",
+                  labelAr: "فحص النسخ الاحتياطي المحلي (7 أيام)",
+                  labelEn: "7-Day Backup Retention Check",
+                  icon: <HardDrive className="w-3.5 h-3.5 spmp-identity-text" />,
+                  onClick: () => setSection("backups_recovery"),
+                },
+              ]}
+            />
 
             {/* Theme Light/Dark */}
             <button
@@ -1855,14 +1961,16 @@ export const PlatformAdminShell: React.FC = () => {
                 >
                   {tr(lang, "صفحة المنصة الرئيسية", "Main Platform Page")}
                 </button>
-                <button
-                  type="button"
-                  onClick={resetSampleData}
-                  title={tr(lang, "استعادة البيانات النموذجية", "Reset Demo Dataset")}
-                  className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0d1522] spmp-identity-border-hover text-slate-500 shrink-0"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
+                {import.meta.env.DEV && isDemoDataEnabled() && (
+                  <button
+                    type="button"
+                    onClick={resetSampleData}
+                    title={tr(lang, "استعادة البيانات النموذجية", "Reset Demo Dataset")}
+                    className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0d1522] spmp-identity-border-hover text-slate-500 shrink-0"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -4448,11 +4556,11 @@ export const PlatformAdminShell: React.FC = () => {
                   shareUrl={buildStorePublicOrigin(selectedStoreSlugForProfile, "store")}
                   logoUrl={
                     storeProfileForm.logo_url ||
-                    `/api/v1/brand/stores/${encodeURIComponent(selectedStoreSlugForProfile)}/logo.svg`
+                    storeBrandAssetUrl(selectedStoreSlugForProfile, "logo.svg")
                   }
                   faviconUrl={
                     storeProfileForm.favicon_url ||
-                    `/api/v1/brand/stores/${encodeURIComponent(selectedStoreSlugForProfile)}/favicon.svg`
+                    storeBrandAssetUrl(selectedStoreSlugForProfile, "favicon.svg")
                   }
                   whatsappPhone={storeProfileForm.whatsapp || storeProfileForm.phone}
                   accentColor={storeProfileForm.primary_color || "#059669"}

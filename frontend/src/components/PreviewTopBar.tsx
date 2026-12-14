@@ -14,6 +14,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useSpmp } from "../context/SpmpContext.tsx";
+import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import type { ShellId } from "../types/spmp.ts";
 import { tr } from "../utils/formatters.ts";
 
@@ -194,14 +195,16 @@ export const PreviewTopBar: React.FC = () => {
             <span className="hidden md:inline">{tr(lang, "تباين", "Contrast")}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={resetSampleData}
-            title={tr(lang, "استعادة البيانات النموذجية", "Reset Sample Data")}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0d1f1a] text-slate-600 dark:text-slate-300 hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+          {import.meta.env.DEV && isDemoDataEnabled() && (
+            <button
+              type="button"
+              onClick={resetSampleData}
+              title={tr(lang, "استعادة البيانات النموذجية", "Reset Sample Data")}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 dark:border-[#214237] bg-white dark:bg-[#0d1f1a] text-slate-600 dark:text-slate-300 hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </div>

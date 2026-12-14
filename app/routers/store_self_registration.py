@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounting import ensure_default_accounts
 from app.governance_audit import write_governance_audit
+from app.notifications import emit_notification
 from app.trial_lifecycle import apply_30d_trial_on_registration
 from app.main import get_db
 from app.routers.identity_and_profiles import PLATFORM_HOST_SUFFIX, hash_password
@@ -167,6 +168,18 @@ async def instant_provision_store(
         await write_governance_audit(
             db, tenant_id=tid, entity_type="tenant", entity_id=slug, action="tenant_self_registered",
             actor=f"self:{username}", notes=None, details={"plan_tier": tier, "billing_cycle": cycle},
+        )
+        await emit_notification(
+            db,
+            tenant_id=tid,
+            recipient_scope="admin",
+            category="governance",
+            title_en=f"New store registered: {name_en} ({slug})",
+            title_ar=f"تسجيل متجر جديد: {name_ar} ({slug})",
+            body_en=f"Owner @{username} opened a 30-day {tier} trial workspace.",
+            body_ar=f"تم تسجيل متجر {name_ar} عبر المالك @{username} (خطة {tier}).",
+            entity_type="tenant",
+            entity_id=slug,
         )
         await db.commit()
     except IntegrityError as exc:

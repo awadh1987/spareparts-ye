@@ -1,3 +1,4 @@
+import { storeBrandAssetUrl } from "../utils/brandUrls.ts";
 import type {
   AppNotification,
   AuditLogEntry,
@@ -2039,9 +2040,9 @@ export function createDemoSpmpState(): SpmpSeedState {
     logoUrl:
       st.logoUrl && st.logoUrl !== "/static/logo.png"
         ? st.logoUrl
-        : `/api/v1/brand/stores/${st.slug}/logo.svg`,
+        : storeBrandAssetUrl(st.slug, "logo.svg"),
     faviconUrl:
-      st.faviconUrl || `/api/v1/brand/stores/${st.slug}/favicon.svg`,
+      st.faviconUrl || storeBrandAssetUrl(st.slug, "favicon.svg"),
     primaryColor: st.primaryColor || storeColors[st.slug]?.primary || "#059669",
     secondaryColor: st.secondaryColor || storeColors[st.slug]?.secondary || "#0f172a",
     taxOrCrNumber: st.taxOrCrNumber || `CR-${st.slug.slice(0, 3).toUpperCase()}-2026-0${idx + 1}9`,

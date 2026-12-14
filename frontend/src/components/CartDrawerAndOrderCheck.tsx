@@ -1,5 +1,4 @@
-import React, { useMemo, useState } from "react";
-import { useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   MessageSquare,
@@ -22,6 +21,8 @@ import {
 } from "../utils/formatters.ts";
 import { PartSchematicSvg } from "./PartSchematicSvg.tsx";
 import { SpmpRichChatPanel } from "./SpmpRichChatPanel.tsx";
+import { asAppNotification } from "../api/liveState.ts";
+import type { AppNotification } from "../types/spmp.ts";
 
 interface CartDrawerProps {
   storeSlugContext?: string;
@@ -438,7 +439,7 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
     [state.orders, storeSlugFilter]
   );
 
-  const [query, setQuery] = useState<string>(sampleOrders[0]?.orderNumber || "ORD-SAN-1041");
+  const [query, setQuery] = useState<string>(sampleOrders[0]?.orderNumber || "");
   const [requestChatOpen, setRequestChatOpen] = useState<boolean>(true);
 
   if (!open) return null;
@@ -451,6 +452,56 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
   const matchedStore = matchedOrder
     ? state.stores.find((s) => s.slug === matchedOrder.storeSlug)
     : null;
+
+  const [remoteOrderNotifs, setRemoteOrderNotifs] = useState<AppNotification[]>([]);
+
+  useEffect(() => {
+    if (!matchedOrder) {
+      setRemoteOrderNotifs([]);
+      return;
+    }
+    const token = (matchedOrder as { accessToken?: string }).accessToken;
+    if (!token) {
+      setRemoteOrderNotifs([]);
+      return;
+    }
+    let active = true;
+    fetch(`/api/v1/public/portal/orders/${encodeURIComponent(matchedOrder.id)}/notifications?limit=20`, {
+      headers: {
+        "X-Tenant-Slug": matchedOrder.storeSlug,
+        "X-Portal-Access-Token": token,
+      },
+    })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (active && Array.isArray(rows)) {
+          setRemoteOrderNotifs(
+            rows.map((row) => asAppNotification(row as Record<string, unknown>, matchedOrder.storeSlug))
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [matchedOrder]);
+
+  const orderNotifications = useMemo(() => {
+    if (!matchedOrder) return [];
+    const localMatches = state.notifications.filter(
+      (n) =>
+        n.storeSlug === matchedOrder.storeSlug &&
+        (n.entityId === matchedOrder.id ||
+          n.detailAr.includes(matchedOrder.orderNumber) ||
+          n.detailEn.includes(matchedOrder.orderNumber))
+    );
+    const seen = new Set<string>();
+    return [...remoteOrderNotifs, ...localMatches].filter((n) => {
+      if (seen.has(n.id)) return false;
+      seen.add(n.id);
+      return true;
+    });
+  }, [matchedOrder, remoteOrderNotifs, state.notifications]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4 overflow-y-auto">
@@ -489,7 +540,7 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="ORD-SAN-1041"
+              placeholder={tr(lang, "أدخل رقم الطلب...", "Enter order number...")}
               className="w-full ps-9 pe-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-[#214237] bg-slate-50 dark:bg-[#0e221c] text-slate-900 dark:text-emerald-50 focus:outline-none focus:border-emerald-600"
             />
           </div>
@@ -561,6 +612,34 @@ export const OrderStatusLookupModal: React.FC<OrderStatusModalProps> = ({
                 {formatMoney(matchedOrder.totalAmount, matchedOrder.currency)}
               </span>
             </div>
+
+            {orderNotifications.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 dark:border-[#1c382f] space-y-1.5 font-sans">
+                <p className="font-bold text-slate-800 dark:text-emerald-100">
+                  {tr(lang, "سجل تحديثات الطلب", "Order Status Updates")}
+                </p>
+                <div className="max-h-36 overflow-y-auto space-y-1.5">
+                  {orderNotifications.slice(0, 6).map((ntf) => (
+                    <div
+                      key={ntf.id}
+                      className="p-2 rounded-lg border border-slate-200/80 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-emerald-50">
+                          {tr(lang, ntf.titleAr, ntf.titleEn)}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                          {formatDateDdMmYyyy(ntf.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                        {tr(lang, ntf.detailAr, ntf.detailEn)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="pt-2 border-t border-slate-200 dark:border-[#1c382f] space-y-3 font-sans">
               <button

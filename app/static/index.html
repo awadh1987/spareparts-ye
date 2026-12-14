@@ -860,7 +860,7 @@
         <p class="meta" data-i18n="landing.spmp.description">منصة يمنية موحدة لكتالوج قطع الغيار، إدارة المستودعات، الفوترة، المتاجر المستقلة، ومتابعة العملاء.</p>
         <div class="row-actions">
           <a class="primary" href="/app" data-i18n="surface.workspace.link">مساحة عمل المتجر</a>
-          <a href="/portal/sanaa-auto-parts" target="_blank" rel="noopener noreferrer" data-i18n="surface.portal.open">بوابة عملاء المتجر</a>
+          <a href="/portal" target="_blank" rel="noopener noreferrer" data-i18n="surface.portal.open">بوابة عملاء المتجر</a>
           <a href="/admin" data-i18n="surface.admin.link">Platform Admin</a>
         </div>
       </div>
@@ -2161,10 +2161,7 @@
     let tenantParts = [];
     let storefrontParts = null;
     let tenantsList = [];
-    const STORE_FALLBACKS = [
-      { tenant_slug: "sanaa-auto-parts", brand_name_ar: "Sanaa Auto & Genuine Parts", brand_name_en: "sanaa-auto-parts", default_currency: "YER", marketplace_opt_in: true },
-      { tenant_slug: "yemen-power-gen", brand_name_ar: "Yemen Industrial & Generator Parts", brand_name_en: "yemen-power-gen", default_currency: "YER", marketplace_opt_in: true },
-    ];
+    const STORE_FALLBACKS = [];
     let ordersCache = [];
     let lbScale = 1;
     let lbActivePartId = null;
@@ -2608,7 +2605,7 @@
 
     function authHeaders(extra = {}) {
       const h = {
-        "X-Tenant-Slug": tenantSelect.value || initialTenantSlug || "sanaa-auto-parts",
+        "X-Tenant-Slug": tenantSelect.value || initialTenantSlug || "",
         ...extra,
       };
       const key = surfaceAuthenticated ? (sessionStorage.getItem(SS_API_KEY) || "") : "";
@@ -3405,7 +3402,7 @@
     }
 
     function getCartKey(slug) {
-      return `${LS_CART_PREFIX}${slug || tenantSelect.value || "sanaa-auto-parts"}`;
+      return `${LS_CART_PREFIX}${slug || tenantSelect.value || ""}`;
     }
 
     function getCartItems(slug) {

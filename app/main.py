@@ -1203,6 +1203,7 @@ from app.routers import (  # noqa: E402
     notifications,
     orders_and_threads,
     parts_and_media,
+    platform_admin_ops,
     portal_clients,
     procurement,
     rma_and_cores,
@@ -1278,6 +1279,7 @@ app.include_router(rma_and_cores.router)
 app.include_router(treasury.router)
 app.include_router(tax_and_closing.router)
 app.include_router(saas_admin.router)
+app.include_router(platform_admin_ops.router)
 app.include_router(governance.router)
 app.include_router(notifications.router)
 app.include_router(inventory_payments.router)

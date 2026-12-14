@@ -730,6 +730,8 @@ export interface AuditLogEntry {
   timestamp: string;
 }
 
+export type NotificationSeverity = "info" | "warning" | "critical" | "success";
+
 export interface AppNotification {
   id: string;
   storeSlug: string;
@@ -737,7 +739,11 @@ export interface AppNotification {
   titleEn: string;
   detailAr: string;
   detailEn: string;
-  category: "order" | "rfq" | "payment" | "stock" | "governance" | "procurement" | "dispatch";
+  category: "order" | "rfq" | "payment" | "stock" | "governance" | "procurement" | "dispatch" | "accounting";
+  severity?: NotificationSeverity;
+  targetRoute?: string;
+  entityType?: string;
+  entityId?: string;
   isRead: boolean;
   createdAt: string;
 }

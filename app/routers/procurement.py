@@ -38,6 +38,7 @@ from app.main import (
     validate_currency,
 )
 from app.media import validate_tenant_slug
+from app.notifications import emit_notification
 from app.tax_engine import compute_line_vat, resolve_effective_tax_rate
 
 router = APIRouter(prefix="/api/v1/procurement", tags=["procurement-p2p"])
@@ -1316,6 +1317,20 @@ async def create_grn_receipt(
         notes=grn_number,
         details={"total_goods_base_amount": str(total_goods_base_amount), "lines": len(processed_lines)},
     )
+    await emit_notification(
+        db,
+        tenant_id=tenant["id"],
+        recipient_scope="staff",
+        category="procurement",
+        title_en=f"GRN posted with variance: {grn_number}" if has_variance else f"GRN posted: {grn_number}",
+        title_ar=f"استلام بضاعة بفروقات: {grn_number}" if has_variance else f"ترحيل سند استلام بضاعة: {grn_number}",
+        body_en=f"Received {len(processed_lines)} line(s) totaling {total_goods_amount} {currency}.",
+        body_ar=f"تم استلام {len(processed_lines)} بنداً بقيمة {total_goods_amount} {currency}.",
+        entity_type="grn",
+        entity_id=str(grn_id),
+        severity="warning" if has_variance else "success",
+        target_route="procurement",
+    )
     await db.commit()
     return {
         "id": str(grn_id),
@@ -1749,6 +1764,22 @@ async def _create_three_way_bill_internal(
                 """
             ),
             bl,
+        )
+    if total_ppv_base != Decimal("0.00"):
+        await emit_notification(
+            db,
+            tenant_id=tenant["id"],
+            recipient_scope="staff",
+            category="procurement",
+            title_en=f"3-Way Match variance on bill {bill_number}",
+            title_ar=f"فرق تسعير بالمطابقة الثلاثية للفاتورة {bill_number}",
+            body_en=f"Purchase price variance posted to PPV: {total_ppv_base} {base_currency}.",
+            body_ar=f"تم تسجيل فرق سعر الشراء بقيمة {total_ppv_base} {base_currency}.",
+            entity_type="vendor_bill",
+            entity_id=str(bill_id),
+            severity="warning",
+            target_route="procurement",
+            dedup_key=f"bill_ppv:{bill_id}",
         )
     return {
         "id": str(bill_id),

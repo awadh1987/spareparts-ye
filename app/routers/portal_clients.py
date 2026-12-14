@@ -388,7 +388,11 @@ async def _portal_session(
     row = (
         await db.execute(
             text(f"""
-                SELECT s.id AS session_id, {', '.join('c.' + c.strip() for c in _CLIENT_COLS.split(','))}
+                SELECT s.id AS session_id,
+                       c.id, c.store_slug, c.client_code, c.workshop_name, c.contact_name, c.phone, c.email,
+                       c.status, c.credit_status, c.credit_limit, c.currency, c.coa_account_code,
+                       COALESCE(c.tax_exempt, FALSE) AS tax_exempt, c.tax_exemption_reason, c.tax_number,
+                       c.created_at
                 FROM portal_client_sessions s JOIN portal_clients c ON c.id = s.client_id
                 WHERE s.token_hash = :th AND s.store_slug = :s AND c.store_slug = :s
                   AND s.revoked_at IS NULL AND s.expires_at > NOW() AND c.status = 'ACTIVE'

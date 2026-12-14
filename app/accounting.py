@@ -1248,6 +1248,21 @@ class PostingEngine:
             notes=str(entry["entry_number"]),
             details={"entry_number": entry["entry_number"]},
         )
+        await emit_notification(
+            db,
+            tenant_id=tenant_id,
+            recipient_scope="staff",
+            category="accounting",
+            title_en=f"Journal pending approval: {entry['entry_number']}",
+            title_ar=f"قيد محاسبي بانتظار الاعتماد: {entry['entry_number']}",
+            body_en=f"Submitted by {clean_actor} for Maker-Checker review.",
+            body_ar=f"تم إرسال القيد بواسطة {clean_actor} للمراجعة والاعتماد.",
+            entity_type="journal_entry",
+            entity_id=str(entry_id),
+            severity="warning",
+            target_route="statements",
+            dedup_key=f"journal_submit:{entry_id}",
+        )
         return entry_id
 
     @classmethod

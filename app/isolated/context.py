@@ -74,22 +74,50 @@ async def require_platform_admin(
     return user_id
 
 
-def store_membership(required_permission: str | None = None):
-    async def dependency(
-        store_id: UUID,
-        user_id: UUID = Depends(require_platform_user),
-        factory: async_sessionmaker[AsyncSession] = Depends(platform_factory),
+async def resolve_store_uuid(db: AsyncSession, store_ref: str) -> UUID:
+    cleaned = store_ref.strip()
+    try:
+        return UUID(cleaned)
+    except ValueError:
+        pass
+    resolved = await db.scalar(
+        text("SELECT store_id FROM stores WHERE lower(slug) = lower(:slug) LIMIT 1"),
+        {"slug": cleaned},
+    )
+    if resolved is None:
+        resolved = await db.scalar(
+            text("SELECT id FROM tenants WHERE lower(slug) = lower(:slug) LIMIT 1"),
+            {"slug": cleaned},
+        )
+    if resolved is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Store not found")
+    return resolved
+
+
+def store_membership(required_permission: str | None = None, *, allow_slug: bool = False):
+    async def _resolve_membership(
+        store_ref: str,
+        user_id: UUID,
+        factory: async_sessionmaker[AsyncSession],
     ) -> dict[str, object]:
         async with factory() as db:
+            resolved_store_id = await resolve_store_uuid(db, store_ref)
             row = (
                 await db.execute(
                     text("""
                       SELECT role_code, permissions FROM store_memberships
                       WHERE store_id=:store_id AND user_id=:user_id AND is_active
                     """),
-                    {"store_id": store_id, "user_id": user_id},
+                    {"store_id": resolved_store_id, "user_id": user_id},
                 )
             ).all()
+            if not row:
+                platform_role = await db.scalar(
+                    text("SELECT platform_role FROM platform_users WHERE user_id=:id AND is_active"),
+                    {"id": user_id},
+                )
+                if platform_role == "PLATFORM_ADMIN":
+                    row = [("STORE_OWNER", [])]
         if not row:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Active store membership required")
         # Deterministic primary role (highest privilege) + union of every active grant.
@@ -100,7 +128,29 @@ def store_membership(required_permission: str | None = None):
             permissions |= effective_permissions(role_code, custom if isinstance(custom, list) else [])
         if required_permission and required_permission not in permissions:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Store permission denied")
-        return {"user_id": user_id, "role_code": role, "permissions": sorted(permissions)}
+        return {
+            "user_id": user_id,
+            "store_id": resolved_store_id,
+            "role_code": role,
+            "permissions": sorted(permissions),
+        }
+
+    if allow_slug:
+        async def dependency_slug(
+            store_id: str,
+            user_id: UUID = Depends(require_platform_user),
+            factory: async_sessionmaker[AsyncSession] = Depends(platform_factory),
+        ) -> dict[str, object]:
+            return await _resolve_membership(store_id, user_id, factory)
+
+        return dependency_slug
+
+    async def dependency(
+        store_id: UUID,
+        user_id: UUID = Depends(require_platform_user),
+        factory: async_sessionmaker[AsyncSession] = Depends(platform_factory),
+    ) -> dict[str, object]:
+        return await _resolve_membership(str(store_id), user_id, factory)
 
     return dependency
 
