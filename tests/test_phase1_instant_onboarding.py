@@ -22,6 +22,7 @@ async def _cleanup_store(slug: str, username: str | None = None, email: str | No
             await db.execute(text("DELETE FROM store_memberships WHERE store_id = :tid"), {"tid": tid})
             await db.execute(text("DELETE FROM warehouses WHERE tenant_id = :tid"), {"tid": tid})
             await db.execute(text("DELETE FROM stores WHERE store_id = :tid"), {"tid": tid})
+            await db.execute(text("DELETE FROM saas_payments WHERE lower(tenant_slug) = :s"), {"s": slug.lower()})
             await db.execute(
                 text("DELETE FROM merchant_registration_requests WHERE provisioned_tenant_id = :tid"),
                 {"tid": tid},
@@ -96,11 +97,15 @@ async def test_phase1_availability_check_and_instant_free_provisioning() -> None
                 assert body["slug"] == slug
                 assert body["status"] == "active"
                 assert body["is_active"] is True
-                assert body["subscription_status"] == "active"
-                assert body["plan_tier"] == "free"
-                assert body["billing_cycle"] == "free"
+                assert body["registration_mode"] == "trial_30d"
+                assert body["subscription_status"] == "trialing"
+                assert body["plan_tier"] == "starter"
+                assert body["billing_cycle"] == "monthly"
+                assert body["billing_status"] == "trial"
                 assert body["payment_method"] == "none"
                 assert body["payment_status"] == "not_required"
+                assert body["payment_reference"] is None
+                assert isinstance(body["trial_ends_at"], str) and len(body["trial_ends_at"]) >= 10
                 assert body["workspace_url"] == f"/app/{slug}"
                 assert body["storefront_url"] == f"https://{slug}.spareparts-ye.online"
                 assert body["portal_url"] == f"/portal/{slug}"
@@ -150,8 +155,9 @@ async def test_phase1_availability_check_and_instant_free_provisioning() -> None
                 )
                 assert brand_res.status_code == 200, brand_res.text
                 brand_body = brand_res.json()
-                assert brand_body["plan_tier"] == "free"
-                assert brand_body["billing_cycle"] == "free"
+                assert brand_body["plan_tier"] == "starter"
+                assert brand_body["billing_cycle"] == "monthly"
+                assert brand_body["billing_status"] == "trial"
                 assert brand_body["payment_method"] == "none"
                 assert brand_body["payment_status"] == "not_required"
                 assert brand_body["status"] == "active"
@@ -182,14 +188,14 @@ async def test_phase1_availability_check_and_instant_free_provisioning() -> None
             ).mappings().one()
             assert row["is_active"] is True
             assert row["status"] == "active"
-            assert row["subscription_status"] == "active"
-            assert row["selected_plan"] == "free"
+            assert row["subscription_status"] == "trialing"
+            assert row["selected_plan"] == "starter"
             assert row["t_payment_status"] == "not_required"
-            assert row["trial_ends_at"] is None
+            assert row["trial_ends_at"] is not None
             assert row["marketplace_opt_in"] is True
-            assert row["plan_tier"] == "free"
-            assert row["billing_cycle"] == "free"
-            assert row["billing_status"] == "active"
+            assert row["plan_tier"] == "starter"
+            assert row["billing_cycle"] == "monthly"
+            assert row["billing_status"] == "trial"
             assert row["payment_method"] == "none"
             assert row["b_payment_status"] == "not_required"
             assert row["store_status"] == "ACTIVE"
@@ -370,5 +376,140 @@ async def test_portal_me_and_single_portal_register_4digit_pin() -> None:
             await db.execute(text("DELETE FROM portal_clients WHERE store_slug = :s"), {"s": slug})
             await db.commit()
         await _cleanup_store(slug, username, email)
+
+
+@pytest.mark.asyncio
+async def test_phase1_paid_permanent_direct_registration() -> None:
+    slug_ref = f"p1paidref-{uuid.uuid4().hex[:6]}"
+    user_ref = f"p1pref_{uuid.uuid4().hex[:6]}"
+    email_ref = f"{user_ref}@example.com"
+
+    slug_cash = f"p1paidcash-{uuid.uuid4().hex[:6]}"
+    user_cash = f"p1pcash_{uuid.uuid4().hex[:6]}"
+    email_cash = f"{user_cash}@example.com"
+    password = "StrongPassword123"
+
+    try:
+        async with app.router.lifespan_context(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="https://spareparts-ye.online"
+            ) as client:
+                # 1. Permanent paid registration with transfer reference (Kuraimi / annual / SAR)
+                res_ref = await client.post(
+                    "/api/v1/public/stores/instant-provision",
+                    json={
+                        "slug": slug_ref,
+                        "brand_name_ar": "متجر الدفع المباشر",
+                        "brand_name_en": "Direct Paid Store",
+                        "owner_name": "سالم باوزير",
+                        "phone": "+967773334455",
+                        "email": email_ref,
+                        "city": "المكلا",
+                        "default_currency": "SAR",
+                        "registration_mode": "paid_permanent",
+                        "plan_tier": "pro",
+                        "billing_cycle": "annual",
+                        "payment_method": "kuraimi",
+                        "payment_reference": "KRM-TEST-9901",
+                        "username": user_ref,
+                        "password": password,
+                    },
+                )
+                assert res_ref.status_code == 201, res_ref.text
+                body_ref = res_ref.json()
+                assert body_ref["ok"] is True
+                assert body_ref["registration_mode"] == "paid_permanent"
+                assert body_ref["plan_tier"] == "pro"
+                assert body_ref["billing_cycle"] == "yearly"
+                assert body_ref["billing_status"] == "paid_pending_verification"
+                assert body_ref["subscription_status"] == "active"
+                assert body_ref["payment_method"] == "kuraimi"
+                assert body_ref["payment_status"] == "pending_verification"
+                assert body_ref["payment_reference"] == "KRM-TEST-9901"
+                assert body_ref["trial_ends_at"] is None
+                assert body_ref["default_currency"] == "SAR"
+
+                auth_headers = {"Authorization": f"Bearer {body_ref['access_token']}"}
+                me_res = await client.get("/api/v1/auth/me", headers=auth_headers)
+                assert me_res.status_code == 200, me_res.text
+                assert me_res.json()["authenticated"] is True
+
+                ctx_res = await client.get(
+                    f"/api/v1/stores/{slug_ref}/workspace/context",
+                    headers=auth_headers,
+                )
+                assert ctx_res.status_code == 200, ctx_res.text
+                assert ctx_res.json()["isWriteLocked"] is False
+
+                # 2. Permanent paid registration with cash & no transfer reference
+                res_cash = await client.post(
+                    "/api/v1/public/stores/instant-provision",
+                    json={
+                        "slug": slug_cash,
+                        "brand_name_ar": "متجر المؤسسات النقدي",
+                        "brand_name_en": "Enterprise Cash Store",
+                        "owner_name": "عمر المري",
+                        "phone": "+967774445566",
+                        "email": email_cash,
+                        "default_currency": "USD",
+                        "registration_mode": "paid_permanent",
+                        "plan_tier": "enterprise",
+                        "billing_cycle": "monthly",
+                        "payment_method": "cash",
+                        "username": user_cash,
+                        "password": password,
+                    },
+                )
+                assert res_cash.status_code == 201, res_cash.text
+                body_cash = res_cash.json()
+                assert body_cash["registration_mode"] == "paid_permanent"
+                assert body_cash["plan_tier"] == "enterprise"
+                assert body_cash["billing_cycle"] == "monthly"
+                assert body_cash["billing_status"] == "active"
+                assert body_cash["payment_method"] == "cash"
+                assert body_cash["payment_status"] == "paid"
+                assert body_cash["payment_reference"] is None
+                assert body_cash["trial_ends_at"] is None
+                assert body_cash["default_currency"] == "USD"
+
+        async with SessionLocal() as db:
+            row_ref = (
+                await db.execute(
+                    text("""
+                        SELECT t.subscription_status, t.selected_plan, t.payment_status, t.trial_ends_at,
+                               b.plan_tier, b.billing_cycle, b.billing_status, b.payment_method, b.payment_status AS b_pay
+                        FROM tenants t
+                        JOIN tenant_branding b ON b.tenant_id = t.id
+                        WHERE t.slug = :s
+                    """),
+                    {"s": slug_ref},
+                )
+            ).mappings().one()
+            assert row_ref["subscription_status"] == "active"
+            assert row_ref["selected_plan"] == "pro"
+            assert row_ref["payment_status"] == "pending_verification"
+            assert row_ref["trial_ends_at"] is None
+            assert row_ref["plan_tier"] == "pro"
+            assert row_ref["billing_cycle"] == "yearly"
+            assert row_ref["billing_status"] == "paid_pending_verification"
+            assert row_ref["payment_method"] == "kuraimi"
+            assert row_ref["b_pay"] == "pending_verification"
+
+            pay_row = (
+                await db.execute(
+                    text("SELECT plan_tier, amount, currency, payment_method, reference_no, status, billing_cycle FROM saas_payments WHERE tenant_slug = :s"),
+                    {"s": slug_ref},
+                )
+            ).mappings().one()
+            assert pay_row["plan_tier"] == "pro"
+            assert float(pay_row["amount"]) == 1850.0
+            assert pay_row["currency"] == "SAR"
+            assert pay_row["payment_method"] == "kuraimi"
+            assert pay_row["reference_no"] == "KRM-TEST-9901"
+            assert pay_row["status"] == "pending_verification"
+            assert pay_row["billing_cycle"] == "yearly"
+    finally:
+        await _cleanup_store(slug_ref, user_ref, email_ref)
+        await _cleanup_store(slug_cash, user_cash, email_cash)
 
 

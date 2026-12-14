@@ -319,14 +319,16 @@ export interface InstantProvisionStoreInput {
   username: string;
   cityAr?: string;
   marketplaceOptIn?: boolean;
+  registrationMode?: "trial_30d" | "paid_permanent";
   planTier?: PlanTierId;
-  billingCycle?: "free" | "monthly" | "yearly";
+  billingCycle?: "free" | "monthly" | "yearly" | "annual";
   currency?: Currency;
   amount?: number;
   passwordMode?: "auto" | "custom";
   customPassword?: string;
   paymentChannel?: "bank_transfer" | "ewallet";
   paymentMethod?: PaymentMethod | "none";
+  paymentReference?: string;
   transferReference?: string;
   primaryVertical?: PartVertical;
 }
@@ -351,8 +353,14 @@ export interface InstantProvisionResult {
   adminUsername?: string;
   accessToken?: string;
   status?: string;
+  registrationMode?: "trial_30d" | "paid_permanent";
   planTier?: string;
+  billingCycle?: string;
+  billingStatus?: string;
+  paymentMethod?: string;
   paymentStatus?: string;
+  paymentReference?: string | null;
+  trialEndsAt?: string | null;
   licenseSignature?: string;
   receiptCode?: string;
 }
@@ -4690,6 +4698,18 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const city = input.cityAr?.trim() || "صنعاء";
     const marketplaceOptIn = input.marketplaceOptIn ?? true;
     const currency: Currency = input.currency || "YER";
+    const requestedMode: "trial_30d" | "paid_permanent" =
+      input.registrationMode === "paid_permanent" ? "paid_permanent" : "trial_30d";
+    const requestedPlanTier: PlanTierId =
+      input.planTier || (requestedMode === "paid_permanent" ? "pro" : "starter");
+    const requestedCycle =
+      input.billingCycle === "annual" || input.billingCycle === "yearly"
+        ? "yearly"
+        : "monthly";
+    const requestedPaymentMethod =
+      requestedMode === "paid_permanent" ? input.paymentMethod || "kuraimi" : "none";
+    const requestedPaymentRef =
+      (input.paymentReference ?? input.transferReference ?? "").trim() || undefined;
 
     let resolvedSlug = cleanSlug;
     let adminUsername = input.username.trim().toLowerCase();
@@ -4701,6 +4721,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let storefrontUrl = `https://${cleanSlug}.spareparts-ye.online`;
     let portalUrl = `/portal/${cleanSlug}`;
     let accessToken = "";
+    let resolvedMode: "trial_30d" | "paid_permanent" = requestedMode;
+    let resolvedPlanTier: string = requestedPlanTier;
+    let resolvedBillingCycle: string = requestedCycle;
+    let resolvedBillingStatus = requestedMode === "trial_30d" ? "trial" : "active";
+    let resolvedPaymentMethod: string = requestedPaymentMethod;
+    let resolvedPaymentStatus = requestedMode === "trial_30d" ? "not_required" : "paid";
+    let resolvedPaymentReference: string | null = requestedPaymentRef ?? null;
+    let resolvedTrialEndsAt: string | null = null;
 
     try {
       const resp = await fetch("/api/v1/public/stores/instant-provision", {
@@ -4717,6 +4745,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           city,
           marketplace_opt_in: marketplaceOptIn,
           default_currency: currency,
+          registration_mode: requestedMode,
+          plan_tier: requestedPlanTier,
+          billing_cycle: requestedCycle,
+          payment_method: requestedPaymentMethod,
+          ...(requestedPaymentRef ? { payment_reference: requestedPaymentRef } : {}),
+          ...(typeof input.amount === "number" && input.amount > 0 ? { payment_amount: input.amount } : {}),
           username: adminUsername,
           password: chosenPassword,
         }),
@@ -4733,6 +4767,20 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (typeof body.storefront_url === "string" && body.storefront_url) storefrontUrl = body.storefront_url;
         if (typeof body.portal_url === "string" && body.portal_url) portalUrl = body.portal_url;
         if (typeof body.access_token === "string" && body.access_token) accessToken = body.access_token;
+        if (body.registration_mode === "trial_30d" || body.registration_mode === "paid_permanent") {
+          resolvedMode = body.registration_mode;
+        }
+        if (typeof body.plan_tier === "string" && body.plan_tier) resolvedPlanTier = body.plan_tier;
+        if (typeof body.billing_cycle === "string" && body.billing_cycle) resolvedBillingCycle = body.billing_cycle;
+        if (typeof body.billing_status === "string" && body.billing_status) resolvedBillingStatus = body.billing_status;
+        if (typeof body.payment_method === "string" && body.payment_method) resolvedPaymentMethod = body.payment_method;
+        if (typeof body.payment_status === "string" && body.payment_status) resolvedPaymentStatus = body.payment_status;
+        if (typeof body.payment_reference === "string" || body.payment_reference === null) {
+          resolvedPaymentReference = body.payment_reference ?? null;
+        }
+        if (typeof body.trial_ends_at === "string" || body.trial_ends_at === null) {
+          resolvedTrialEndsAt = body.trial_ends_at ?? null;
+        }
       } else {
         let detail = "";
         try {
@@ -4799,8 +4847,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       logoUrl: storeBrandAssetUrl(resolvedSlug, "logo.svg"),
       faviconUrl: storeBrandAssetUrl(resolvedSlug, "favicon.svg"),
       defaultCurrency: currency,
-      planTier: "free",
-      billingCycle: "free",
+      planTier: (["free", "starter", "pro", "enterprise"].includes(resolvedPlanTier)
+        ? resolvedPlanTier
+        : "starter") as PlanTierId,
+      billingCycle: resolvedBillingCycle === "yearly" ? "yearly" : resolvedBillingCycle === "free" ? "free" : "monthly",
       billingStatus: "active",
       marketplaceOptIn,
       isActive: true,
@@ -4836,10 +4886,19 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           scope: "platform",
           storeSlug: resolvedSlug,
           actor: adminUsername,
-          actionAr: `إطلاق متجر مجاني وتفعيل فوري (${resolvedSlug})`,
-          actionEn: `Instant free store activation (${resolvedSlug})`,
+          actionAr:
+            resolvedMode === "trial_30d"
+              ? `إطلاق متجر بتجربة مجانية 30 يوماً (${resolvedSlug})`
+              : `تسجيل متجر دائم ودفع مباشر (${resolvedSlug})`,
+          actionEn:
+            resolvedMode === "trial_30d"
+              ? `30-day free trial store activation (${resolvedSlug})`
+              : `Permanent paid store activation (${resolvedSlug})`,
           target: `${resolvedSlug}.spareparts-ye.online`,
-          notes: "FREE · ACTIVE",
+          notes:
+            resolvedMode === "trial_30d"
+              ? `TRIAL_30D · ${resolvedPlanTier.toUpperCase()}`
+              : `PERMANENT · ${resolvedPlanTier.toUpperCase()} · ${resolvedBillingCycle.toUpperCase()} · ${resolvedPaymentMethod.toUpperCase()}`,
           timestamp: ts,
         },
         ...prev.auditLogs,
@@ -4854,8 +4913,12 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     showToast(
-      `تم تفعيل مساحة العمل ${resolvedSlug}.spareparts-ye.online مجاناً وبشكل فوري`,
-      `Workspace ${resolvedSlug}.spareparts-ye.online activated free and immediately`
+      resolvedMode === "trial_30d"
+        ? `تم تفعيل مساحة العمل ${resolvedSlug}.spareparts-ye.online بتجربة مجانية 30 يوماً`
+        : `تم تسجيل وتفعيل المتجر الدائم ${resolvedSlug}.spareparts-ye.online بنجاح`,
+      resolvedMode === "trial_30d"
+        ? `Workspace ${resolvedSlug}.spareparts-ye.online activated on 30-day free trial`
+        : `Permanent workspace ${resolvedSlug}.spareparts-ye.online activated`
     );
 
     return {
@@ -4876,8 +4939,14 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       adminUsername,
       accessToken: accessToken || undefined,
       status: "active",
-      planTier: "free",
-      paymentStatus: "not_required",
+      registrationMode: resolvedMode,
+      planTier: resolvedPlanTier,
+      billingCycle: resolvedBillingCycle,
+      billingStatus: resolvedBillingStatus,
+      paymentMethod: resolvedPaymentMethod,
+      paymentStatus: resolvedPaymentStatus,
+      paymentReference: resolvedPaymentReference,
+      trialEndsAt: resolvedTrialEndsAt,
     };
   };
 

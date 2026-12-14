@@ -120,6 +120,32 @@ export const LandingShell: React.FC = () => {
   const [provWhatsappTouched, setProvWhatsappTouched] = useState(false);
   const [provMarketplaceOptIn, setProvMarketplaceOptIn] = useState(true);
 
+  const [provRegMode, setProvRegMode] = useState<"trial_30d" | "paid_permanent">("trial_30d");
+  const [provPlanTier, setProvPlanTier] = useState<"starter" | "pro" | "enterprise">("pro");
+  const [provBillingCycle, setProvBillingCycle] = useState<"monthly" | "yearly">("monthly");
+  const [provCurrency, setProvCurrency] = useState<"YER" | "SAR" | "USD">("YER");
+  const [provPaymentMethod, setProvPaymentMethod] = useState<"kuraimi" | "bank_transfer" | "cash">("kuraimi");
+  const [provPaymentReference, setProvPaymentReference] = useState("");
+
+  const calcPermanentPlanFee = (
+    tier: "starter" | "pro" | "enterprise",
+    cycle: "monthly" | "yearly",
+    currency: "YER" | "SAR" | "USD"
+  ): number => {
+    const table: Record<"starter" | "pro" | "enterprise", Record<"YER" | "SAR" | "USD", number>> = {
+      starter: { USD: 19, SAR: 75, YER: 10000 },
+      pro: { USD: 49, SAR: 185, YER: 25000 },
+      enterprise: { USD: 129, SAR: 485, YER: 65000 },
+    };
+    const monthly = table[tier][currency];
+    return cycle === "yearly" ? monthly * 10 : monthly;
+  };
+
+  const calculatedPermanentFee = useMemo(
+    () => calcPermanentPlanFee(provPlanTier, provBillingCycle, provCurrency),
+    [provPlanTier, provBillingCycle, provCurrency]
+  );
+
   const [provOwnerName, setProvOwnerName] = useState("");
   const [provEmail, setProvEmail] = useState("");
   const [provUsername, setProvUsername] = useState("");
@@ -323,9 +349,15 @@ export const LandingShell: React.FC = () => {
   const handleCopyCredentials = async () => {
     if (!activatedStore) return;
     const slug = activatedStore.slug || "";
+    const modeLabel =
+      activatedStore.registrationMode === "paid_permanent"
+        ? `PERMANENT (${(activatedStore.planTier || "pro").toUpperCase()} · ${(activatedStore.billingCycle || "monthly").toUpperCase()} · ${activatedStore.billingStatus || "active"})`
+        : `30-DAY FREE TRIAL (${(activatedStore.planTier || "starter").toUpperCase()})`;
     const text = [
       `Store: ${activatedStore.storeNameAr || ""} / ${activatedStore.storeNameEn || slug}`,
-      `Status: FREE · ACTIVE`,
+      `Status: ${modeLabel}`,
+      ...(activatedStore.trialEndsAt ? [`Trial Ends: ${activatedStore.trialEndsAt.slice(0, 10)}`] : []),
+      ...(activatedStore.paymentReference ? [`Payment Reference: ${activatedStore.paymentReference}`] : []),
       `Control Panel: ${window.location.origin}${activatedStore.workspaceUrl || `/app/${slug}`}`,
       `Storefront: ${activatedStore.storefrontUrl || activatedStore.subdomainUrl || `https://${slug}.spareparts-ye.online`}`,
       `Client Portal: ${window.location.origin}${activatedStore.portalUrl || `/portal/${slug}`}`,
@@ -402,6 +434,7 @@ export const LandingShell: React.FC = () => {
     }
     setProvSubmitting(true);
     try {
+      const isPaid = provRegMode === "paid_permanent";
       const result = await instantProvisionStore({
         brandNameAr: provBrandAr.trim() || provBrandEn.trim(),
         brandNameEn: provBrandEn.trim() || provBrandAr.trim() || provSlug.trim(),
@@ -413,9 +446,13 @@ export const LandingShell: React.FC = () => {
         email: provEmail.trim(),
         username: provUsername.trim(),
         marketplaceOptIn: provMarketplaceOptIn,
-        planTier: "free",
-        billingCycle: "free",
-        currency: "YER",
+        registrationMode: provRegMode,
+        planTier: isPaid ? provPlanTier : "starter",
+        billingCycle: isPaid ? provBillingCycle : "monthly",
+        currency: isPaid ? provCurrency : "YER",
+        paymentMethod: isPaid ? provPaymentMethod : "none",
+        paymentReference: isPaid ? provPaymentReference.trim() || undefined : undefined,
+        amount: isPaid ? calculatedPermanentFee : 0,
         customPassword: provCustomPassword,
       });
       if (!result.ok) {
@@ -451,6 +488,12 @@ export const LandingShell: React.FC = () => {
     setProvWhatsapp("");
     setProvWhatsappTouched(false);
     setProvMarketplaceOptIn(true);
+    setProvRegMode("trial_30d");
+    setProvPlanTier("pro");
+    setProvBillingCycle("monthly");
+    setProvCurrency("YER");
+    setProvPaymentMethod("kuraimi");
+    setProvPaymentReference("");
     setProvOwnerName("");
     setProvEmail("");
     setProvUsername("");
@@ -982,8 +1025,8 @@ export const LandingShell: React.FC = () => {
                   <span>
                     {tr(
                       lang,
-                      "مجاني بالكامل · تفعيل فوري بدون انتظار موافقة",
-                      "100% Free · Instant Activation · No Admin Approval Required"
+                      "تجربة مجانية 30 يوماً أو اشتراك دائم ودفع مباشر · تفعيل فوري",
+                      "30-Day Free Trial or Permanent Direct Registration & Payment · Instant Launch"
                     )}
                   </span>
                 </div>
@@ -997,8 +1040,8 @@ export const LandingShell: React.FC = () => {
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {tr(
                     lang,
-                    "يتم إنشاء النطاق الفرعي المعزول، المستودع الرئيسي، شجرة الحسابات المتوازنة، وبوابة العملاء مع تسجيل دخولك تلقائياً.",
-                    "Instantly provisions your isolated subdomain, main warehouse, balanced 6-tier COA, and client portal with automatic session sign-in."
+                    "اختر بين تجربة مجانية لمدة 30 يوماً بدون رسوم، أو التسجيل الدائم والدفع المباشر لباقتك، مع إنشاء النطاق الفرعي والمستودع وشجرة الحسابات وبوابة العملاء فوراً.",
+                    "Choose a 30-day free trial with zero upfront fees or direct permanent registration & payment—instantly provisioning your subdomain, warehouse, 6-tier COA, and client portal."
                   )}
                 </p>
               </div>
@@ -1069,9 +1112,217 @@ export const LandingShell: React.FC = () => {
                 })}
               </div>
 
-              {/* STEP 1: Store Identity */}
+              {/* STEP 1: Store Identity & Registration Mode */}
               {wizardStep === 1 && !activatedStore && (
                 <div className="space-y-4 text-xs" data-testid="wizard-step-1">
+                  {/* Dual-Mode Selector: 30-Day Free Trial vs Permanent Direct Registration & Payment */}
+                  <div className="space-y-2.5">
+                    <label className="block font-bold text-slate-800 dark:text-slate-100">
+                      {tr(lang, "اختر مسار التسجيل والتفعيل", "Choose Registration & Activation Mode")}
+                    </label>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        data-testid="reg-mode-trial-30d"
+                        onClick={() => setProvRegMode("trial_30d")}
+                        className={`text-start rounded-xl border p-4 transition-all ${
+                          provRegMode === "trial_30d"
+                            ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-500/40"
+                            : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0b1324]/60 hover:border-emerald-500/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-slate-900 dark:text-white">
+                            {tr(lang, "تجربة مجانية 30 يوماً", "30-Day Free Trial")}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono tabular-nums">
+                            {tr(lang, "0 رسوم الآن", "0 Upfront")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                          {tr(
+                            lang,
+                            "انطلق فوراً لمدة 30 يوماً بكامل صلاحيات المخزون والحسابات وبوابة العملاء بدون دفع مسبق.",
+                            "Launch immediately for 30 days with full inventory, accounting, and client portal features with zero upfront fee."
+                          )}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="reg-mode-paid-permanent"
+                        onClick={() => setProvRegMode("paid_permanent")}
+                        className={`text-start rounded-xl border p-4 transition-all ${
+                          provRegMode === "paid_permanent"
+                            ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-500/40"
+                            : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0b1324]/60 hover:border-emerald-500/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-slate-900 dark:text-white">
+                            {tr(lang, "اشتراك دائم ودفع مباشر", "Permanent Registration & Direct Payment")}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                            {tr(lang, "دائم بدون انتهاء تجريبي", "Permanent")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                          {tr(
+                            lang,
+                            "اختر الباقة ودورة الفوترة والعملة وسجل وسيلة الدفع (كريمي / تحويل بنكي / نقدي) للانطلاق الدائم مباشرة.",
+                            "Select your plan tier, billing cycle, currency, and payment method (Kuraimi / Bank Transfer / Cash) to launch permanently."
+                          )}
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {provRegMode === "paid_permanent" && (
+                    <div
+                      data-testid="paid-permanent-config"
+                      className="rounded-xl border border-emerald-500/35 bg-emerald-50/40 dark:bg-[#0b1324]/80 p-4 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white">
+                            {tr(lang, "إعدادات الباقة والدفع المباشر", "Plan & Direct Payment Configuration")}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {tr(
+                              lang,
+                              "الاشتراك السنوي يمنحك شهرين مجاناً (حساب 10 أشهر فقط).",
+                              "Annual billing includes 2 months free (10x monthly rate)."
+                            )}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-emerald-500/40 bg-white dark:bg-[#111a2e] px-3.5 py-2 text-end">
+                          <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                            {tr(lang, "الرسوم المحسوبة", "Calculated Fee")}
+                          </span>
+                          <span
+                            data-testid="calculated-plan-fee"
+                            className="font-mono text-base font-bold text-emerald-600 dark:text-emerald-400 tabular-nums"
+                          >
+                            {formatMoney(calculatedPermanentFee, provCurrency)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {(
+                          [
+                            { id: "starter", ar: "الباقة الأساسية (Starter)", en: "Starter" },
+                            { id: "pro", ar: "الباقة الاحترافية (Pro)", en: "Pro" },
+                            { id: "enterprise", ar: "باقة المؤسسات (Enterprise)", en: "Enterprise" },
+                          ] as const
+                        ).map((tier) => (
+                          <button
+                            key={tier.id}
+                            type="button"
+                            data-testid={`plan-tier-${tier.id}`}
+                            onClick={() => setProvPlanTier(tier.id)}
+                            className={`rounded-lg border px-3 py-2.5 text-start transition-colors ${
+                              provPlanTier === tier.id
+                                ? "border-emerald-500 bg-emerald-600 text-white font-bold"
+                                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                            }`}
+                          >
+                            <span className="block">{tr(lang, tier.ar, tier.en)}</span>
+                            <span className="block font-mono text-[11px] tabular-nums opacity-90 mt-0.5">
+                              {formatMoney(calcPermanentPlanFee(tier.id, provBillingCycle, provCurrency), provCurrency)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                            {tr(lang, "دورة الفوترة", "Billing Cycle")}
+                          </label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="billing-cycle-monthly"
+                              onClick={() => setProvBillingCycle("monthly")}
+                              className={`px-2.5 py-2 rounded-lg border font-semibold ${
+                                provBillingCycle === "monthly"
+                                  ? "border-emerald-500 bg-emerald-600 text-white"
+                                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e]"
+                              }`}
+                            >
+                              {tr(lang, "شهري", "Monthly")}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="billing-cycle-yearly"
+                              onClick={() => setProvBillingCycle("yearly")}
+                              className={`px-2.5 py-2 rounded-lg border font-semibold ${
+                                provBillingCycle === "yearly"
+                                  ? "border-emerald-500 bg-emerald-600 text-white"
+                                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e]"
+                              }`}
+                            >
+                              {tr(lang, "سنوي", "Annual")}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                            {tr(lang, "العملة الافتراضية", "Currency")}
+                          </label>
+                          <select
+                            name="default_currency"
+                            data-testid="reg-currency-select"
+                            value={provCurrency}
+                            onChange={(e) => setProvCurrency(e.target.value as "YER" | "SAR" | "USD")}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                          >
+                            <option value="YER">YER — {tr(lang, "ريال يمني", "Yemeni Rial")}</option>
+                            <option value="SAR">SAR — {tr(lang, "ريال سعودي", "Saudi Riyal")}</option>
+                            <option value="USD">USD — {tr(lang, "دولار أمريكي", "US Dollar")}</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                            {tr(lang, "وسيلة الدفع", "Payment Method")}
+                          </label>
+                          <select
+                            name="payment_method"
+                            data-testid="reg-payment-method-select"
+                            value={provPaymentMethod}
+                            onChange={(e) =>
+                              setProvPaymentMethod(e.target.value as "kuraimi" | "bank_transfer" | "cash")
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                          >
+                            <option value="kuraimi">{tr(lang, "بنك الكريمي (Kuraimi)", "Kuraimi")}</option>
+                            <option value="bank_transfer">{tr(lang, "تحويل بنكي (Bank Transfer)", "Bank Transfer")}</option>
+                            <option value="cash">{tr(lang, "نقدي مباشر (Cash)", "Cash")}</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
+                            {tr(lang, "رقم مرجع الحوالة (اختياري)", "Transfer Reference (Optional)")}
+                          </label>
+                          <input
+                            type="text"
+                            name="payment_reference"
+                            data-testid="payment-reference-input"
+                            value={provPaymentReference}
+                            onChange={(e) => setProvPaymentReference(e.target.value)}
+                            placeholder={tr(lang, "مثال: KRM-84210", "e.g. KRM-84210")}
+                            dir="ltr"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111a2e] font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
@@ -1301,6 +1552,26 @@ export const LandingShell: React.FC = () => {
               {/* STEP 2: Owner Account */}
               {wizardStep === 2 && !activatedStore && (
                 <form onSubmit={handleInstantProvisionSubmit} className="space-y-4 text-xs" data-testid="wizard-step-2">
+                  <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/60 dark:bg-emerald-950/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">
+                      {provRegMode === "paid_permanent"
+                        ? tr(
+                            lang,
+                            `المسار المختار: اشتراك دائم (${provPlanTier.toUpperCase()} · ${provBillingCycle === "yearly" ? "سنوي" : "شهري"})`,
+                            `Selected Mode: Permanent Paid (${provPlanTier.toUpperCase()} · ${provBillingCycle === "yearly" ? "Annual" : "Monthly"})`
+                          )
+                        : tr(
+                            lang,
+                            "المسار المختار: تجربة مجانية لمدة 30 يوماً (0 رسوم الآن)",
+                            "Selected Mode: 30-Day Free Trial (0 Upfront Fee)"
+                          )}
+                    </span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                      {provRegMode === "paid_permanent"
+                        ? formatMoney(calculatedPermanentFee, provCurrency)
+                        : tr(lang, "مجاني 30 يوماً", "FREE 30 DAYS")}
+                    </span>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold mb-1.5 text-slate-700 dark:text-slate-200">
@@ -1455,8 +1726,10 @@ export const LandingShell: React.FC = () => {
                       {provSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       <span>
                         {provSubmitting
-                          ? tr(lang, "جاري إنشاء وتفعيل المتجر...", "Launching Free Store...")
-                          : tr(lang, "إطلاق المتجر مجاناً الآن", "Launch Free Store Now")}
+                          ? tr(lang, "جاري إنشاء وتفعيل المتجر...", "Launching Store...")
+                          : provRegMode === "paid_permanent"
+                            ? tr(lang, "تأكيد الدفع وإطلاق المتجر الدائم", "Confirm & Launch Permanent Store")
+                            : tr(lang, "إطلاق التجربة المجانية 30 يوماً الآن", "Launch 30-Day Free Trial Now")}
                       </span>
                     </button>
                   </div>
@@ -1471,19 +1744,31 @@ export const LandingShell: React.FC = () => {
                       <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
                         <CheckCircle2 className="w-5 h-5 shrink-0" />
                         <span>
-                          {tr(
-                            lang,
-                            "تم تفعيل متجرك مجاناً وتسجيل دخولك بنجاح!",
-                            "Your Store is Live (Free) & Session Auto-Authenticated!"
-                          )}
+                          {activatedStore.registrationMode === "paid_permanent"
+                            ? tr(
+                                lang,
+                                "تم تسجيل متجرك الدائم وتفعيله وتسجيل دخولك بنجاح!",
+                                "Your Permanent Store is Live & Session Auto-Authenticated!"
+                              )
+                            : tr(
+                                lang,
+                                "تم تفعيل متجرك (تجربة مجانية 30 يوماً) وتسجيل دخولك بنجاح!",
+                                "Your 30-Day Free Trial Store is Live & Auto-Authenticated!"
+                              )}
                         </span>
                       </div>
                       <p className="text-slate-500 dark:text-slate-400">
-                        {tr(
-                          lang,
-                          "متجرك جاهز للعمل فوراً بدون موافقة إدارية أو رسوم. انتقل مباشرة إلى لوحة التحكم أو افتح المتجر العام.",
-                          "Your store is active immediately with no approval queue or payment required. Jump straight into your control panel or storefront."
-                        )}
+                        {activatedStore.registrationMode === "paid_permanent"
+                          ? tr(
+                              lang,
+                              "تم تفعيل مساحتك الدائمة وبوابة العملاء وشجرة الحسابات. انتقل مباشرة إلى لوحة التحكم أو افتح المتجر العام.",
+                              "Your permanent workspace, client portal, and 6-tier COA are active immediately. Jump straight into your control panel or storefront."
+                            )
+                          : tr(
+                              lang,
+                              "متجرك جاهز للعمل فوراً خلال فترة التجربة المجانية (30 يوماً) بدون رسوم مسبقة. انتقل مباشرة إلى لوحة التحكم أو افتح المتجر العام.",
+                              "Your store is active immediately on a 30-day free trial with no upfront fee. Jump straight into your control panel or storefront."
+                            )}
                       </p>
                     </div>
                     <button
@@ -1526,7 +1811,25 @@ export const LandingShell: React.FC = () => {
                         {tr(lang, "حالة المتجر والخطة:", "Status & Plan:")}
                       </span>
                       <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                        {tr(lang, "نشط فوراً · مجاني (FREE)", "ACTIVE · FREE (No Payment)")}
+                        {activatedStore.registrationMode === "paid_permanent"
+                          ? tr(
+                              lang,
+                              `دائم · ${(activatedStore.planTier || "pro").toUpperCase()} (${activatedStore.billingCycle === "yearly" ? "سنوي" : "شهري"}) · ${
+                                activatedStore.billingStatus === "paid_pending_verification"
+                                  ? "بانتظار مطابقة الحوالة"
+                                  : "مدفوع ونشط"
+                              }${activatedStore.paymentReference ? ` · مرجع: ${activatedStore.paymentReference}` : ""}`,
+                              `PERMANENT · ${(activatedStore.planTier || "pro").toUpperCase()} (${activatedStore.billingCycle || "monthly"}) · ${
+                                activatedStore.billingStatus === "paid_pending_verification"
+                                  ? "Pending Verification"
+                                  : "Paid & Active"
+                              }${activatedStore.paymentReference ? ` · Ref: ${activatedStore.paymentReference}` : ""}`
+                            )
+                          : tr(
+                              lang,
+                              `تجربة مجانية 30 يوماً${activatedStore.trialEndsAt ? ` · تنتهي في ${activatedStore.trialEndsAt.slice(0, 10)}` : ""}`,
+                              `30-Day Free Trial${activatedStore.trialEndsAt ? ` · Ends ${activatedStore.trialEndsAt.slice(0, 10)}` : ""}`
+                            )}
                       </span>
                     </div>
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] p-3">

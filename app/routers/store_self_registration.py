@@ -8,6 +8,7 @@ import secrets
 import time
 import uuid
 from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -52,6 +53,26 @@ RESERVED = RESERVED_SUBDOMAINS | {
 }
 RESERVED_USERNAMES = {"admin", "root", "administrator", "system", "support", "platform"}
 CURRENCIES = {"YER", "SAR", "USD"}
+REGISTRATION_MODES = {"trial_30d", "paid_permanent"}
+TRIAL_PLAN_TIERS = {"starter", "pro", "enterprise", "free"}
+PAID_PLAN_TIERS = {"starter", "pro", "enterprise"}
+ALLOWED_BILLING_CYCLES = {"monthly", "yearly", "annual", "free", "trial_30d"}
+ALLOWED_PAYMENT_METHODS = {"kuraimi", "bank_transfer", "cash", "jawali", "floosak", "mobile_money", "card"}
+
+PLAN_PRICING: dict[str, dict[str, dict[str, int]]] = {
+    "starter": {
+        "monthly": {"USD": 19, "SAR": 75, "YER": 10000},
+        "yearly": {"USD": 190, "SAR": 750, "YER": 100000},
+    },
+    "pro": {
+        "monthly": {"USD": 49, "SAR": 185, "YER": 25000},
+        "yearly": {"USD": 490, "SAR": 1850, "YER": 250000},
+    },
+    "enterprise": {
+        "monthly": {"USD": 129, "SAR": 485, "YER": 65000},
+        "yearly": {"USD": 1290, "SAR": 4850, "YER": 650000},
+    },
+}
 
 _HITS: dict[str, deque[float]] = defaultdict(deque)  # per-process; 10 registrations / hour / IP
 
@@ -93,6 +114,20 @@ class InstantProvisionIn(BaseModel):
     city: str | None = Field(default=None, max_length=80)
     marketplace_opt_in: bool = Field(default=True)
     default_currency: str = "YER"
+    registration_mode: str = Field(default="trial_30d", max_length=32)
+    plan_tier: str | None = Field(default=None, max_length=32)
+    billing_cycle: str | None = Field(default=None, max_length=32)
+    payment_method: str | None = Field(default=None, max_length=32)
+    payment_reference: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("payment_reference", "transfer_reference"),
+        max_length=120,
+    )
+    payment_amount: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("payment_amount", "amount"),
+        ge=0,
+    )
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(validation_alias=AliasChoices("password", "custom_password"), max_length=128)
 
@@ -203,6 +238,62 @@ async def instant_provision_store(
     validate_password(payload.password, username, email)
 
     currency = payload.default_currency.upper() if payload.default_currency.upper() in CURRENCIES else "YER"
+    registration_mode = (payload.registration_mode or "trial_30d").strip().lower()
+    if registration_mode not in REGISTRATION_MODES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Invalid registration_mode; expected 'trial_30d' or 'paid_permanent'",
+        )
+
+    raw_cycle = (payload.billing_cycle or "").strip().lower()
+    if raw_cycle and raw_cycle not in ALLOWED_BILLING_CYCLES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Invalid billing_cycle; expected 'monthly', 'yearly', or 'annual'",
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    if registration_mode == "trial_30d":
+        resolved_plan = (payload.plan_tier or "starter").strip().lower()
+        if resolved_plan not in TRIAL_PLAN_TIERS:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Invalid plan_tier; expected 'starter', 'pro', or 'enterprise'",
+            )
+        resolved_cycle = "monthly" if raw_cycle in ("", "free", "trial_30d", "monthly") else "yearly"
+        resolved_payment_method = "none"
+        resolved_payment_status = "not_required"
+        resolved_payment_ref: str | None = None
+        resolved_sub_status = "trialing"
+        resolved_billing_status = "trial"
+        trial_started_at: datetime | None = now_utc
+        trial_ends_at: datetime | None = now_utc + timedelta(days=30)
+        sub_expires_at: datetime = trial_ends_at
+        resolved_amount = 0.0
+    else:
+        resolved_plan = (payload.plan_tier or "pro").strip().lower()
+        if resolved_plan not in PAID_PLAN_TIERS:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Invalid plan_tier for paid_permanent; expected 'starter', 'pro', or 'enterprise'",
+            )
+        resolved_cycle = "yearly" if raw_cycle in ("yearly", "annual") else "monthly"
+        resolved_payment_method = (payload.payment_method or "kuraimi").strip().lower()
+        if resolved_payment_method not in ALLOWED_PAYMENT_METHODS:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Invalid payment_method for paid_permanent",
+            )
+        resolved_payment_ref = (payload.payment_reference or "").strip() or None
+        resolved_sub_status = "active"
+        resolved_billing_status = "paid_pending_verification" if resolved_payment_ref else "active"
+        resolved_payment_status = "pending_verification" if resolved_payment_ref else "paid"
+        trial_started_at = None
+        trial_ends_at = None
+        sub_expires_at = now_utc + timedelta(days=365 if resolved_cycle == "yearly" else 30)
+        default_fee = float(PLAN_PRICING[resolved_plan][resolved_cycle][currency])
+        resolved_amount = float(payload.payment_amount) if payload.payment_amount and payload.payment_amount > 0 else default_fee
+
     phone = (payload.phone or "").strip() or None
     whatsapp = (payload.whatsapp or "").strip() or phone
     city = (payload.city or "").strip() or None
@@ -273,8 +364,8 @@ async def instant_provision_store(
                 )
                 VALUES (
                     :id, :slug, :name, :cur, :opt_in, TRUE,
-                    'active', 'active', 'free', 'not_required',
-                    NULL, NULL, NULL, NULL, NULL
+                    'active', :sub_status, :plan, :pay_status,
+                    :trial_start, :trial_end, NULL, NULL, NULL
                 )
             """),
             {
@@ -283,6 +374,11 @@ async def instant_provision_store(
                 "name": name_ar,
                 "cur": currency,
                 "opt_in": payload.marketplace_opt_in,
+                "sub_status": resolved_sub_status,
+                "plan": resolved_plan,
+                "pay_status": resolved_payment_status,
+                "trial_start": trial_started_at,
+                "trial_end": trial_ends_at,
             },
         )
         await db.execute(
@@ -294,8 +390,8 @@ async def instant_provision_store(
                 )
                 VALUES (
                     :tid, :ar, :en, :city, :phone, :whatsapp,
-                    :email, 'trading_emerald', 'free', 'free', 'active',
-                    'none', 'not_required', NULL, :host
+                    :email, 'trading_emerald', :plan, :cycle, :billing_status,
+                    :pay_method, :pay_status, :sub_expires_at, :host
                 )
             """),
             {
@@ -306,9 +402,42 @@ async def instant_provision_store(
                 "phone": phone,
                 "whatsapp": whatsapp,
                 "email": email,
+                "plan": resolved_plan,
+                "cycle": resolved_cycle,
+                "billing_status": resolved_billing_status,
+                "pay_method": resolved_payment_method,
+                "pay_status": resolved_payment_status,
+                "sub_expires_at": sub_expires_at,
                 "host": host,
             },
         )
+        if registration_mode == "paid_permanent" and resolved_payment_ref:
+            has_saas_payments = await db.scalar(text("SELECT to_regclass('public.saas_payments')"))
+            if has_saas_payments:
+                await db.execute(
+                    text("""
+                        INSERT INTO saas_payments(
+                            id, tenant_slug, plan_tier, amount, currency, payment_method,
+                            reference_no, status, billing_cycle, payer_name, notes
+                        )
+                        VALUES (
+                            :pid, :slug, :plan, :amt, :cur, :pm,
+                            :ref, 'pending_verification', :cycle, :payer, :notes
+                        )
+                    """),
+                    {
+                        "pid": uuid.uuid4(),
+                        "slug": slug,
+                        "plan": resolved_plan,
+                        "amt": resolved_amount,
+                        "cur": currency,
+                        "pm": resolved_payment_method,
+                        "ref": resolved_payment_ref,
+                        "cycle": resolved_cycle,
+                        "payer": owner_name,
+                        "notes": f"Direct permanent registration ({resolved_plan}/{resolved_cycle})",
+                    },
+                )
         await db.execute(
             text(
                 "INSERT INTO warehouses(id, tenant_id, code, name, city, is_active) VALUES (:w, :t, 'WH-MAIN', :n, :c, TRUE)"
@@ -356,13 +485,29 @@ async def instant_provision_store(
             actor=f"self:{username}",
             notes=None,
             details={
-                "plan_tier": "free",
-                "billing_cycle": "free",
-                "payment_method": "none",
-                "payment_status": "not_required",
+                "registration_mode": registration_mode,
+                "plan_tier": resolved_plan,
+                "billing_cycle": resolved_cycle,
+                "billing_status": resolved_billing_status,
+                "payment_method": resolved_payment_method,
+                "payment_status": resolved_payment_status,
+                "payment_reference": resolved_payment_ref,
+                "trial_ends_at": trial_ends_at.isoformat() if trial_ends_at else None,
                 "marketplace_opt_in": payload.marketplace_opt_in,
             },
         )
+        if registration_mode == "trial_30d":
+            notif_body_en = f"Owner @{username} launched a 30-day free trial store workspace ({resolved_plan})."
+            notif_body_ar = f"تم إنشاء وتفعيل متجر {name_ar} بتجربة مجانية 30 يوماً عبر المالك @{username}."
+        else:
+            notif_body_en = (
+                f"Owner @{username} registered permanent store ({resolved_plan}/{resolved_cycle}, "
+                f"{resolved_payment_method}, ref={resolved_payment_ref or 'none'})."
+            )
+            notif_body_ar = (
+                f"تم تسجيل متجر دائم {name_ar} ({resolved_plan}/{resolved_cycle}) عبر المالك @{username} "
+                f"بوسيلة دفع {resolved_payment_method}."
+            )
         await emit_notification(
             db,
             tenant_id=tid,
@@ -370,8 +515,8 @@ async def instant_provision_store(
             category="governance",
             title_en=f"New store activated: {name_en} ({slug})",
             title_ar=f"تم تفعيل متجر جديد: {name_ar} ({slug})",
-            body_en=f"Owner @{username} launched an active free store workspace.",
-            body_ar=f"تم إنشاء وتفعيل متجر {name_ar} مجاناً عبر المالك @{username}.",
+            body_en=notif_body_en,
+            body_ar=notif_body_ar,
             entity_type="tenant",
             entity_id=slug,
         )
@@ -395,11 +540,16 @@ async def instant_provision_store(
         "slug": slug,
         "status": "active",
         "is_active": True,
-        "subscription_status": "active",
-        "plan_tier": "free",
-        "billing_cycle": "free",
-        "payment_method": "none",
-        "payment_status": "not_required",
+        "registration_mode": registration_mode,
+        "subscription_status": resolved_sub_status,
+        "plan_tier": resolved_plan,
+        "billing_cycle": resolved_cycle,
+        "billing_status": resolved_billing_status,
+        "payment_method": resolved_payment_method,
+        "payment_status": resolved_payment_status,
+        "payment_reference": resolved_payment_ref,
+        "trial_ends_at": trial_ends_at.isoformat() if trial_ends_at else None,
+        "subscription_expires_at": sub_expires_at.isoformat(),
         "default_currency": currency,
         "marketplace_opt_in": payload.marketplace_opt_in,
         "store_name_ar": name_ar,
