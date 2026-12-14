@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { CheckCircle2, CloudOff } from "lucide-react";
 import { StandardGlobalLoginShell } from "./components/AuthSignInCard.tsx";
+import { BilingualSuspenseFallback } from "./components/BilingualSuspenseFallback.tsx";
 import {
   GlobalDuplicateClickNotice,
   ProcessingModal,
@@ -9,14 +10,31 @@ import { StandaloneOfflineAndNativeAppsHub } from "./components/UniversalOperati
 import { SpmpProvider, useSpmp } from "./context/SpmpContext.tsx";
 import { IsolatedStoreHubShell } from "./shells/IsolatedStoreHubShell.tsx";
 import { LandingShell } from "./shells/LandingShell.tsx";
-import { MarketplaceAndStorefrontShell } from "./shells/MarketplaceAndStorefrontShell.tsx";
-import { PlatformAdminShell } from "./shells/PlatformAdminShell.tsx";
-import { StoreClientPortalShell } from "./shells/StoreClientPortalShell.tsx";
 import { StoreErpLoginShell } from "./shells/StoreErpLoginShell.tsx";
-import { StoreWorkspaceShell } from "./shells/StoreWorkspaceShell.tsx";
 import { recordBlockedDuplicateClick } from "./utils/concurrencyGuard.ts";
 import { tr } from "./utils/formatters.ts";
 import { DynamicBrowserBrandingSync } from "./utils/storeBranding.tsx";
+
+const MarketplaceAndStorefrontShell = React.lazy(() =>
+  import("./shells/MarketplaceAndStorefrontShell.tsx").then((m) => ({
+    default: m.MarketplaceAndStorefrontShell,
+  }))
+);
+const PlatformAdminShell = React.lazy(() =>
+  import("./shells/PlatformAdminShell.tsx").then((m) => ({
+    default: m.PlatformAdminShell,
+  }))
+);
+const StoreClientPortalShell = React.lazy(() =>
+  import("./shells/StoreClientPortalShell.tsx").then((m) => ({
+    default: m.StoreClientPortalShell,
+  }))
+);
+const StoreWorkspaceShell = React.lazy(() =>
+  import("./shells/StoreWorkspaceShell.tsx").then((m) => ({
+    default: m.StoreWorkspaceShell,
+  }))
+);
 
 const SpmpShellRouter: React.FC = () => {
   const {
@@ -194,12 +212,20 @@ const SpmpShellRouter: React.FC = () => {
         {activeShell === "global_login" && <StandardGlobalLoginShell scope="global" />}
         {activeShell === "hub" && <IsolatedStoreHubShell />}
         {activeShell === "store_login" && <StoreErpLoginShell />}
-        {(activeShell === "marketplace" || activeShell === "storefront") && (
-          <MarketplaceAndStorefrontShell />
+        {(activeShell === "marketplace" ||
+          activeShell === "storefront" ||
+          activeShell === "portal" ||
+          activeShell === "workspace" ||
+          activeShell === "admin") && (
+          <Suspense fallback={<BilingualSuspenseFallback lang={lang} />}>
+            {(activeShell === "marketplace" || activeShell === "storefront") && (
+              <MarketplaceAndStorefrontShell />
+            )}
+            {activeShell === "portal" && <StoreClientPortalShell />}
+            {activeShell === "workspace" && <StoreWorkspaceShell />}
+            {activeShell === "admin" && <PlatformAdminShell />}
+          </Suspense>
         )}
-        {activeShell === "portal" && <StoreClientPortalShell />}
-        {activeShell === "workspace" && <StoreWorkspaceShell />}
-        {activeShell === "admin" && <PlatformAdminShell />}
       </div>
 
       {/* Global Standalone Local IndexedDB, Offline Sync & Native APK/EXE Modal */}

@@ -72,9 +72,12 @@ export const QuickPartRfqDrawer: React.FC<QuickPartRfqDrawerProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submittedRecord, setSubmittedRecord] = useState<QuickPartRfqSubmitInput | null>(null);
   const submitLockRef = useRef<boolean>(false);
+  const prevOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open || wasOpen) return;
     setFormError("");
     setSubmittedRecord(null);
     setStoreSlug(defaultStoreSlug || activeStores[0]?.slug || "");

@@ -27,6 +27,7 @@ import { useStoreBranding } from "../../utils/storeBranding.tsx";
 import { buildReceiptWhatsAppUrl } from "../../utils/whatsappShare.ts";
 import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { AuthoritativeStatementsPanel } from "./AuthoritativeStatementsPanel.tsx";
+import { CostCentersAndBudgetsTab } from "./CostCentersAndBudgetsTab.tsx";
 import { RbacReadOnlyBanner } from "./RbacLockBadge.tsx";
 import { WorkflowProcessStepper, type WorkflowStageItem } from "./StoreLaunchAndWorkflowGuide.tsx";
 import { TreasuryTaxAndClosingTabs } from "./TreasuryTaxAndClosingTabs.tsx";
@@ -37,7 +38,8 @@ type TreasurySubTab =
   | "journals"
   | "banking_pdc_petty"
   | "tax_vat_wht"
-  | "fiscal_closing";
+  | "fiscal_closing"
+  | "cost_centers_budgets";
 
 interface TreasuryProps {
   onOpenPrintableInvoice: (order: OrderRecord) => void;
@@ -616,6 +618,16 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
               }`}
           >
             {tr(lang, "الفترات المالية والإقفال السنوي", "Fiscal Periods & Year-End Close")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("cost_centers_budgets")}
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "cost_centers_budgets"
+                ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300"
+              }`}
+          >
+            {tr(lang, "مراكز التكلفة والموازنات", "Cost Centers & Budgets")}
           </button>
         </div>
       </section>
@@ -1326,6 +1338,8 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
       {(subTab === "banking_pdc_petty" ||
         subTab === "tax_vat_wht" ||
         subTab === "fiscal_closing") && <TreasuryTaxAndClosingTabs activeTab={subTab} />}
+
+      {subTab === "cost_centers_budgets" && <CostCentersAndBudgetsTab />}
 
       <BrandedPrintModal
         lang={lang}

@@ -1196,8 +1196,10 @@ from app.routers import identity_and_profiles  # noqa: E402
 from app.routers import (  # noqa: E402
     accounting_and_rfq,
     brand_assets,
+    cost_centers_and_budgets,
     erp_and_marketplace,
     financial_statements,
+    fixed_assets_and_leases,
     governance,
     inventory_payments,
     notifications,
@@ -1278,6 +1280,8 @@ app.include_router(procurement.router)
 app.include_router(rma_and_cores.router)
 app.include_router(treasury.router)
 app.include_router(tax_and_closing.router)
+app.include_router(cost_centers_and_budgets.router)
+app.include_router(fixed_assets_and_leases.router)
 app.include_router(saas_admin.router)
 app.include_router(platform_admin_ops.router)
 app.include_router(governance.router)

@@ -84,6 +84,8 @@ class SubledgerProvisionIn(BaseModel):
 class JournalLineIn(BaseModel):
     account_id: str | None = None
     account_code: str | None = None
+    cost_center_id: str | None = None
+    cost_center_code: str | None = Field(default=None, max_length=32)
     debit: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
     credit: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_AMOUNT, allow_inf_nan=False)
     description: str | None = Field(default=None, max_length=240)
@@ -102,6 +104,8 @@ class JournalLineOut(BaseModel):
     account_code: str
     account_name_en: str
     account_name_ar: str
+    cost_center_id: str | None = None
+    cost_center_code: str | None = None
     description: str | None
     debit: str
     credit: str
@@ -352,12 +356,16 @@ async def _journal_out(db: AsyncSession, tenant_id: object, entry_id: object) ->
                     """
                     SELECT a.id::text AS account_id, a.code AS account_code,
                            a.name_en AS account_name_en, a.name_ar AS account_name_ar,
+                           l.cost_center_id::text AS cost_center_id,
+                           cc.code AS cost_center_code,
                            l.description, l.debit::text AS debit, l.credit::text AS credit,
                            COALESCE(l.base_debit, l.debit)::text AS base_debit,
                            COALESCE(l.base_credit, l.credit)::text AS base_credit
                     FROM accounting_journal_lines l
                     JOIN accounting_accounts a
                       ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                    LEFT JOIN cost_centers cc
+                      ON cc.tenant_id = l.tenant_id AND cc.id = l.cost_center_id
                     WHERE l.tenant_id = :tenant_id AND l.journal_entry_id = :entry_id
                     ORDER BY l.id
                     """

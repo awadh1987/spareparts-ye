@@ -156,6 +156,8 @@ COA6_DEFAULT_ACCOUNTS: tuple[
     ("115112", "115110", 6, "Withholding Tax Receivable", "ضريبة الاستقطاع المخصومة عند المنبع (عملاء)", "asset", "debit", True, False, None),
     ("121111", "121110", 6, "Equipment, Vehicles & Warehouse Fixtures", "معدات ومركبات وتجهيزات المستودعات", "asset", "debit", True, False, None),
     ("121112", "121110", 6, "Accumulated Depreciation — PPE", "مجمع إهلاك الممتلكات والمعدات", "asset", "credit", True, False, None),
+    ("121113", "121110", 6, "Right-of-Use (ROU) Leased Assets", "أصول حق الاستخدام المؤجرة (IFRS 16)", "asset", "debit", True, False, None),
+    ("121114", "121110", 6, "Accumulated Amortization — ROU Assets", "مجمع إطفاء أصول حق الاستخدام (IFRS 16)", "asset", "credit", True, False, None),
     ("122111", "122110", 6, "Long-Term Security Deposits", "ودائع وضمانات طويلة الأجل", "asset", "debit", True, False, None),
     ("214111", "214110", 6, "Accrued Operating Expenses", "مصروفات تشغيلية مستحقة", "liability", "credit", True, False, None),
     ("214112", "214110", 6, "Goods Received Not Invoiced (GRNI) Control", "حساب مراقبة بضاعة مستلمة غير مفوترة (GRNI)", "liability", "credit", True, True, None),
@@ -165,6 +167,7 @@ COA6_DEFAULT_ACCOUNTS: tuple[
     ("215112", "215110", 6, "Withholding Tax (WHT) Payable", "ضريبة الاستقطاع من المنبع المستحقة (موردين)", "liability", "credit", True, False, None),
     ("215113", "215110", 6, "VAT Settlement & Return Clearing", "حساب تسوية وإقرار ضريبة القيمة المضافة", "liability", "credit", True, False, None),
     ("221111", "221110", 6, "Long-Term Bank & Equipment Loans", "قروض بنكية وتمويل معدات طويل الأجل", "liability", "credit", True, False, None),
+    ("221112", "221110", 6, "IFRS 16 Lease Liabilities", "التزامات عقود الإيجار التمويلية (IFRS 16)", "liability", "credit", True, False, None),
     ("311111", "311110", 6, "Owner capital & opening equity", "رأس المال والأرصدة الافتتاحية", "equity", "credit", True, False, "3000"),
     ("311112", "311110", 6, "Owner Drawings & Distributions", "مسحوبات وتوزيعات المالك", "equity", "debit", True, False, None),
     ("312111", "312110", 6, "Retained Earnings", "الأرباح المبقاة", "equity", "credit", True, False, None),
@@ -181,6 +184,9 @@ COA6_DEFAULT_ACCOUNTS: tuple[
     ("611113", "611110", 6, "Realized FX Loss", "خسائر فروقات العملة المحققة", "expense", "debit", True, False, None),
     ("611114", "611110", 6, "Unrealized FX Revaluation Loss", "خسائر إعادة تقييم العملات غير المحققة", "expense", "debit", True, False, None),
     ("611115", "611110", 6, "Bank, Wallet & Cheque Charges", "عمولات ومصروفات بنكية ومحافظ إلكترونية", "expense", "debit", True, False, None),
+    ("611116", "611110", 6, "Depreciation Expense — PPE (IAS 16)", "مصروف إهلاك الأصول الثابتة (IAS 16)", "expense", "debit", True, False, None),
+    ("611117", "611110", 6, "ROU Lease Amortization Expense (IFRS 16)", "مصروف إطفاء أصول حق الاستخدام (IFRS 16)", "expense", "debit", True, False, None),
+    ("611118", "611110", 6, "Lease Interest Finance Expense (IFRS 16)", "مصروف فوائد التزامات الإيجار (IFRS 16)", "expense", "debit", True, False, None),
 )
 
 
@@ -620,6 +626,7 @@ class PostingEngine:
         lines: Sequence[Mapping[str, object]],
         allow_control_accounts: bool,
         fx_rate_to_base: Decimal = Decimal("1.00000000"),
+        allow_inactive_cost_centers: bool = False,
     ) -> tuple[list[dict[str, object]], Decimal, Decimal, Decimal, Decimal]:
         if len(lines) < 2:
             raise HTTPException(
@@ -632,6 +639,8 @@ class PostingEngine:
         resolved_lines: list[dict[str, object]] = []
         requested_ids: set[uuid.UUID] = set()
         requested_codes: set[str] = set()
+        requested_cc_ids: set[uuid.UUID] = set()
+        requested_cc_codes: set[str] = set()
         debit_total_mid = Decimal("0.000000")
         credit_total_mid = Decimal("0.000000")
         base_debit_total = Decimal("0.00")
@@ -701,10 +710,32 @@ class PostingEngine:
             credit_total_mid += credit
             base_debit_total += base_debit
             base_credit_total += base_credit
+            raw_cc_id = line.get("cost_center_id")
+            raw_cc_code = line.get("cost_center_code")
+            cc_uuid: uuid.UUID | None = None
+            cc_code: str | None = None
+            if raw_cc_id is not None and str(raw_cc_id).strip():
+                if isinstance(raw_cc_id, uuid.UUID):
+                    cc_uuid = raw_cc_id
+                else:
+                    try:
+                        cc_uuid = uuid.UUID(str(raw_cc_id).strip())
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail="Invalid cost_center_id",
+                        ) from exc
+                requested_cc_ids.add(cc_uuid)
+            elif raw_cc_code is not None and str(raw_cc_code).strip():
+                cc_code = str(raw_cc_code).strip().upper()
+                requested_cc_codes.add(cc_code)
+
             resolved_lines.append(
                 {
                     "account_id": acct_uuid,
                     "account_code": acct_code,
+                    "cost_center_id": cc_uuid,
+                    "cost_center_code": cc_code,
                     "description": str(line.get("description") or "").strip() or None,
                     "debit": debit,
                     "credit": credit,
@@ -806,6 +837,49 @@ class PostingEngine:
             item["account_id"] = acct["id"]
             item["account_code"] = str(acct["code"])
 
+        if requested_cc_ids or requested_cc_codes:
+            cc_rows = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                            SELECT id, code, is_active
+                            FROM cost_centers
+                            WHERE tenant_id = :tenant_id
+                              AND (id = ANY(:cc_ids) OR upper(code) = ANY(:cc_codes))
+                            """
+                        ),
+                        {
+                            "tenant_id": tenant_id,
+                            "cc_ids": list(requested_cc_ids),
+                            "cc_codes": list(requested_cc_codes),
+                        },
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            cc_by_id = {row["id"]: row for row in cc_rows}
+            cc_by_code = {str(row["code"]).upper(): row for row in cc_rows}
+            for item in resolved_lines:
+                if item["cost_center_id"] is None and item["cost_center_code"] is None:
+                    continue
+                cc = (
+                    cc_by_id.get(item["cost_center_id"])
+                    if item["cost_center_id"] is not None
+                    else cc_by_code.get(str(item["cost_center_code"]))
+                )
+                if not cc or (not cc["is_active"] and not allow_inactive_cost_centers):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="One or more cost centers are inactive or outside this tenant",
+                    )
+                item["cost_center_id"] = cc["id"]
+                item["cost_center_code"] = str(cc["code"])
+
+        for item in resolved_lines:
+            item.pop("cost_center_code", None)
+
         return resolved_lines, debit_total, credit_total, base_debit_total, base_credit_total
 
     @classmethod
@@ -881,12 +955,13 @@ class PostingEngine:
             (
                 {
                     "account_id": str(ln["account_id"]),
+                    "cost_center_id": str(ln["cost_center_id"]) if ln.get("cost_center_id") else None,
                     "debit": str(_to_decimal(ln["debit"]).quantize(POSTED_QUANT, rounding=ROUND_HALF_UP)),
                     "credit": str(_to_decimal(ln["credit"]).quantize(POSTED_QUANT, rounding=ROUND_HALF_UP)),
                 }
                 for ln in lines
             ),
-            key=lambda x: (x["account_id"], x["debit"], x["credit"]),
+            key=lambda x: (x["account_id"], x["cost_center_id"] or "", x["debit"], x["credit"]),
         )
         canonical = {
             "entry_date": entry_date.isoformat(),
@@ -981,6 +1056,7 @@ class PostingEngine:
             lines=lines,
             allow_control_accounts=allow_control_accounts,
             fx_rate_to_base=resolved_fx,
+            allow_inactive_cost_centers=(source_type == "reversal"),
         )
         await check_accounting_period(
             db,
@@ -1126,10 +1202,10 @@ class PostingEngine:
                         text(
                             """
                             INSERT INTO accounting_journal_lines
-                                (tenant_id, journal_entry_id, account_id, description,
+                                (tenant_id, journal_entry_id, account_id, cost_center_id, description,
                                  debit, credit, base_debit, base_credit)
                             VALUES
-                                (:tenant_id, :entry_id, :account_id, :description,
+                                (:tenant_id, :entry_id, :account_id, :cost_center_id, :description,
                                  :debit, :credit, :base_debit, :base_credit)
                             """
                         ),
@@ -1513,7 +1589,7 @@ class PostingEngine:
                 await db.execute(
                     text(
                         """
-                        SELECT account_id, description, debit, credit, base_debit, base_credit
+                        SELECT account_id, cost_center_id, description, debit, credit, base_debit, base_credit
                         FROM accounting_journal_lines
                         WHERE tenant_id = :tenant_id AND journal_entry_id = :entry_id
                         ORDER BY id
@@ -1535,6 +1611,7 @@ class PostingEngine:
             lines=[
                 {
                     "account_id": line["account_id"],
+                    "cost_center_id": line["cost_center_id"],
                     "description": line["description"],
                     "debit": line["credit"],
                     "credit": line["debit"],

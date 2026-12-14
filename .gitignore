@@ -43,6 +43,10 @@ data/backups/
 *.keystore
 keystore.properties
 frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+frontend/.playwright-browsers/
+frontend/.pw-libs/
 app/static/downloads/
 *.apk
 *.exe

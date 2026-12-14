@@ -43,6 +43,11 @@ import {
   normalizePartCode,
   tr,
 } from "../../utils/formatters.ts";
+import {
+  isPartInClientPortal,
+  isPartInPlatformMarketplace,
+  isPartInStoreMarketplace,
+} from "../../utils/partChannelVisibility.ts";
 import { UniversalFormOpsBar } from "../UniversalOperationsKit.tsx";
 import { WorldBrandDropdown } from "../WorldBrandDropdown.tsx";
 import { partMatchesWorldBrand } from "../../data/worldBrandsCatalog.ts";
@@ -71,24 +76,11 @@ const SCHEMATIC_OPTIONS: Array<{ value: SchematicKind; label: string }> = [
   { value: "gear", label: "Gear / Assembly" },
 ];
 
-export function isPartInClientPortal(part: PartRecord): boolean {
-  if (part.publishInClientPortal !== undefined) return part.publishInClientPortal;
-  return Boolean(
-    part.isPublished &&
-      part.portalPublishStatus !== "hidden" &&
-      part.portalPublishStatus !== "draft"
-  );
-}
-
-export function isPartInStoreMarketplace(part: PartRecord): boolean {
-  if (part.publishInStoreMarketplace !== undefined) return part.publishInStoreMarketplace;
-  return Boolean(part.isPublished);
-}
-
-export function isPartInPlatformMarketplace(part: PartRecord): boolean {
-  if (part.publishInPlatformMarketplace !== undefined) return part.publishInPlatformMarketplace;
-  return Boolean(part.isPublished);
-}
+export {
+  isPartInClientPortal,
+  isPartInPlatformMarketplace,
+  isPartInStoreMarketplace,
+};
 
 export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlViewProps> = ({
   activeWarehouseFilter,

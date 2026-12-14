@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   RbacReadOnlyBanner,
   WorkspaceLockProvider,
@@ -21,6 +21,7 @@ import {
   FolderTree,
   Globe,
   Home,
+  Landmark,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -45,12 +46,10 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { BilingualSuspenseFallback } from "../components/BilingualSuspenseFallback.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
 import { Coa6TreeView } from "../components/workspace/Coa6TreeView.tsx";
 import { CustomersAndPortalDeskView } from "../components/workspace/CustomersAndPortalDeskView.tsx";
-import { InboundProcurementView } from "../components/workspace/InboundProcurementView.tsx";
-import { OutboundDispatchPodView } from "../components/workspace/OutboundDispatchPodView.tsx";
-import { RbacAndBackupView } from "../components/workspace/RbacAndBackupView.tsx";
 import { StoreTeamChatHub } from "../components/workspace/StoreTeamChatHub.tsx";
 import {
   StoreLaunchGuideCard,
@@ -58,15 +57,44 @@ import {
   type WorkflowStageItem,
 } from "../components/workspace/StoreLaunchAndWorkflowGuide.tsx";
 import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
-import { TreasuryAndStatementsView } from "../components/workspace/TreasuryAndStatementsView.tsx";
 import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
 import {
-  WarehouseInventoryControlView,
   isPartInClientPortal,
   isPartInPlatformMarketplace,
   isPartInStoreMarketplace,
-} from "../components/workspace/WarehouseInventoryControlView.tsx";
+} from "../utils/partChannelVisibility.ts";
 import { ProcessingModal, type ProcessingStatus } from "../components/ProcessingModal.tsx";
+
+const InboundProcurementView = React.lazy(() =>
+  import("../components/workspace/InboundProcurementView.tsx").then((m) => ({
+    default: m.InboundProcurementView,
+  }))
+);
+const FixedAssetsAndLeasesView = React.lazy(() =>
+  import("../components/workspace/FixedAssetsAndLeasesView.tsx").then((m) => ({
+    default: m.FixedAssetsAndLeasesView,
+  }))
+);
+const OutboundDispatchPodView = React.lazy(() =>
+  import("../components/workspace/OutboundDispatchPodView.tsx").then((m) => ({
+    default: m.OutboundDispatchPodView,
+  }))
+);
+const RbacAndBackupView = React.lazy(() =>
+  import("../components/workspace/RbacAndBackupView.tsx").then((m) => ({
+    default: m.RbacAndBackupView,
+  }))
+);
+const TreasuryAndStatementsView = React.lazy(() =>
+  import("../components/workspace/TreasuryAndStatementsView.tsx").then((m) => ({
+    default: m.TreasuryAndStatementsView,
+  }))
+);
+const WarehouseInventoryControlView = React.lazy(() =>
+  import("../components/workspace/WarehouseInventoryControlView.tsx").then((m) => ({
+    default: m.WarehouseInventoryControlView,
+  }))
+);
 import { AuthSignInCard, type LoginSuccessPayload } from "../components/AuthSignInCard.tsx";
 import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
 import { partMatchesWorldBrand } from "../data/worldBrandsCatalog.ts";
@@ -142,6 +170,7 @@ type WorkspaceSectionId =
   | "dispatch_pod"
   | "coa6_ledger"
   | "treasury_accounting"
+  | "fixed_assets_leases"
   | "governance"
   | "rbac_settings";
 
@@ -725,6 +754,7 @@ export const StoreWorkspaceShell: React.FC = () => {
     else if (route === "procurement") setSection("procurement");
     else if (route === "dispatch") setSection("dispatch_pod");
     else if (route === "treasury" || route === "payment" || route === "payments") setSection("treasury_accounting");
+    else if (route === "fixed_assets" || route === "leases") setSection("fixed_assets_leases");
     else if (route === "statements" || route === "accounting") setSection("coa6_ledger");
     else if (route === "governance") setSection("governance");
     else setSection("sales_rfqs");
@@ -1381,6 +1411,12 @@ export const StoreWorkspaceShell: React.FC = () => {
           badge: storeBuyerProofs.filter((p) => p.status === "pending").length || undefined,
           icon: <Wallet className="w-4 h-4 shrink-0" />,
         },
+        {
+          id: "fixed_assets_leases",
+          labelAr: "الأصول الثابتة وعقود الإيجار (IAS 16 / IFRS 16)",
+          labelEn: "Fixed Assets & Leases (IAS 16 / IFRS 16)",
+          icon: <Landmark className="w-4 h-4 shrink-0" />,
+        },
       ],
     },
     {
@@ -1862,6 +1898,7 @@ export const StoreWorkspaceShell: React.FC = () => {
                         dispatch_pod: "dispatch",
                         coa6_ledger: "coa6",
                         treasury_accounting: "treasury_gl",
+                        fixed_assets_leases: "treasury_gl",
                         governance: "warehouse",
                         rbac_settings: "rbac_settings",
                       } satisfies Record<WorkspaceSectionId, OperationalModuleId>
@@ -2808,20 +2845,30 @@ export const StoreWorkspaceShell: React.FC = () => {
             )}
 
             {/* 4. INBOUND PROCUREMENT (Vendors -> PO -> GRN -> Vendor Bills) */}
-            {section === "procurement" && <InboundProcurementView />}
+            {section === "procurement" && (
+              <Suspense fallback={<BilingualSuspenseFallback lang={lang} compact />}>
+                <InboundProcurementView />
+              </Suspense>
+            )}
 
             {/* 5. FULL WAREHOUSE & INVENTORY CONTROL PANEL + VISUAL BULK IMPORT & 3 CHANNELS */}
             {section === "warehouses" && (
-              <WarehouseInventoryControlView
-                key={warehouseInitialTab}
-                activeWarehouseFilter={activeWarehouseFilter}
-                onChangeWarehouseFilter={setActiveWarehouseFilter}
-                initialTab={warehouseInitialTab}
-              />
+              <Suspense fallback={<BilingualSuspenseFallback lang={lang} compact />}>
+                <WarehouseInventoryControlView
+                  key={warehouseInitialTab}
+                  activeWarehouseFilter={activeWarehouseFilter}
+                  onChangeWarehouseFilter={setActiveWarehouseFilter}
+                  initialTab={warehouseInitialTab}
+                />
+              </Suspense>
             )}
 
             {/* 6. OUTBOUND PICK/PACK/SPLIT & DISPATCH TRIPS (POD) */}
-            {section === "dispatch_pod" && <OutboundDispatchPodView />}
+            {section === "dispatch_pod" && (
+              <Suspense fallback={<BilingualSuspenseFallback lang={lang} compact />}>
+                <OutboundDispatchPodView />
+              </Suspense>
+            )}
 
             {/* 6B. 6-GENERATION CHART OF ACCOUNTS & PARTNER SUB-LEDGERS (COA-6) */}
             {section === "coa6_ledger" && (
@@ -2835,10 +2882,19 @@ export const StoreWorkspaceShell: React.FC = () => {
 
             {/* 7. TREASURY WALLETS, SETTLEMENTS & LIVE FINANCIAL STATEMENTS */}
             {section === "treasury_accounting" && (
-              <TreasuryAndStatementsView
-                onOpenPrintableInvoice={setInvoiceOrder}
-                externalAccountDrilldown={coaDrilldownTarget}
-              />
+              <Suspense fallback={<BilingualSuspenseFallback lang={lang} compact />}>
+                <TreasuryAndStatementsView
+                  onOpenPrintableInvoice={setInvoiceOrder}
+                  externalAccountDrilldown={coaDrilldownTarget}
+                />
+              </Suspense>
+            )}
+
+            {/* 7B. FIXED ASSETS (IAS 16) & LEASES (IFRS 16) */}
+            {section === "fixed_assets_leases" && (
+              <Suspense fallback={<BilingualSuspenseFallback lang={lang} compact />}>
+                <FixedAssetsAndLeasesView />
+              </Suspense>
             )}
 
             {/* 8. GOVERNANCE & APPROVALS */}
@@ -3220,7 +3276,9 @@ export const StoreWorkspaceShell: React.FC = () => {
                 </section>
 
                 {/* RBAC 6-Role Matrix & JSON Snapshot Backup/Restore */}
-                <RbacAndBackupView />
+                <Suspense fallback={<BilingualSuspenseFallback lang={lang} compact />}>
+                  <RbacAndBackupView />
+                </Suspense>
 
                 {/* Standalone PWA, Local IndexedDB, Offline Outbox Sync & Native .EXE / .APK Bundles */}
                 <StandaloneOfflineAndNativeAppsHub

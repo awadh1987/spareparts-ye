@@ -41,7 +41,7 @@ import {
 import {
   isPartInPlatformMarketplace,
   isPartInStoreMarketplace,
-} from "../components/workspace/WarehouseInventoryControlView.tsx";
+} from "../utils/partChannelVisibility.ts";
 import type { ConditionGrade, PartRecord, PartVertical } from "../types/spmp.ts";
 import {
   formatMoney,
