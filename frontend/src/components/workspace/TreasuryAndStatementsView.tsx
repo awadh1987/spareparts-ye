@@ -459,22 +459,20 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
           <button
             type="button"
             onClick={() => setSubTab("statements")}
-            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-              subTab === "statements"
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "statements"
                 ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
                 : "text-slate-600 dark:text-slate-300"
-            }`}
+              }`}
           >
             {tr(lang, "القوائم المالية وكشوف الحساب", "Financial & Partner Statements")}
           </button>
           <button
             type="button"
             onClick={() => setSubTab("settlements")}
-            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-              subTab === "settlements"
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "settlements"
                 ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
                 : "text-slate-600 dark:text-slate-300"
-            }`}
+              }`}
           >
             {tr(lang, "إشعارات سداد العملاء", "Buyer Payment Proofs")} (
             {storeBuyerProofs.filter((p) => p.status === "pending").length})
@@ -482,44 +480,40 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
           <button
             type="button"
             onClick={() => setSubTab("journals")}
-            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-              subTab === "journals"
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "journals"
                 ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
                 : "text-slate-600 dark:text-slate-300"
-            }`}
+              }`}
           >
             {tr(lang, "دفتر اليومية المزدوجة", "Double-Entry Journal")} ({allStoreJournals.length})
           </button>
           <button
             type="button"
             onClick={() => setSubTab("banking_pdc_petty")}
-            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-              subTab === "banking_pdc_petty"
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "banking_pdc_petty"
                 ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
                 : "text-slate-600 dark:text-slate-300"
-            }`}
+              }`}
           >
             {tr(lang, "التسوية البنكية والشيكات والعهد", "Bank Recon, PDC & Petty Cash")}
           </button>
           <button
             type="button"
             onClick={() => setSubTab("tax_vat_wht")}
-            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-              subTab === "tax_vat_wht"
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "tax_vat_wht"
                 ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
                 : "text-slate-600 dark:text-slate-300"
-            }`}
+              }`}
           >
             {tr(lang, "ضريبة القيمة المضافة والاستقطاع", "VAT & WHT Returns")}
           </button>
           <button
             type="button"
             onClick={() => setSubTab("fiscal_closing")}
-            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-              subTab === "fiscal_closing"
+            className={`px-3.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${subTab === "fiscal_closing"
                 ? "bg-white dark:bg-[#16332a] text-slate-900 dark:text-white"
                 : "text-slate-600 dark:text-slate-300"
-            }`}
+              }`}
           >
             {tr(lang, "الفترات المالية والإقفال السنوي", "Fiscal Periods & Year-End Close")}
           </button>
@@ -961,11 +955,10 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                 key={statusKey}
                 type="button"
                 onClick={() => setJournalStatusFilter(statusKey)}
-                className={`px-3 py-1.5 rounded-lg font-semibold ${
-                  journalStatusFilter === statusKey
+                className={`px-3 py-1.5 rounded-lg font-semibold ${journalStatusFilter === statusKey
                     ? "bg-emerald-600 text-white"
                     : "bg-slate-100 dark:bg-[#0e221c] text-slate-600 dark:text-slate-300"
-                }`}
+                  }`}
               >
                 {tr(lang, arLabel, enLabel)} (
                 {statusKey === "all"
@@ -998,15 +991,14 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                         {jrn.entryNumber}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          jrn.status === "posted"
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${jrn.status === "posted"
                             ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                             : jrn.status === "pending_approval"
                               ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                               : jrn.status === "rejected"
                                 ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
                                 : "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200"
-                        }`}
+                          }`}
                       >
                         {jrn.status}
                       </span>
@@ -1170,59 +1162,59 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
                   )}
 
                   <div className="overflow-x-auto">
-                  <table className="w-full min-w-[440px]">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#1c382f] text-slate-500">
-                        <th className="py-2 px-4 text-start font-semibold">
-                          {tr(lang, "كود الحساب", "Acct")}
-                        </th>
-                        <th className="py-2 px-4 text-start font-semibold">
-                          {tr(lang, "اسم الحساب", "Account Title")}
-                        </th>
-                        <th className="py-2 px-4 text-end font-semibold">
-                          {tr(lang, "مدين (Debit)", "Debit")}
-                        </th>
-                        <th className="py-2 px-4 text-end font-semibold">
-                          {tr(lang, "دائن (Credit)", "Credit")}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#162d26]">
-                      {jrn.lines.map((line, idx) => (
-                        <tr key={idx}>
-                          <td className="py-2 px-4 font-mono">{line.accountCode}</td>
-                          <td className="py-2 px-4">
-                            {tr(lang, line.accountNameAr, line.accountNameEn)}
-                          </td>
-                          <td className="py-2 px-4 text-end font-mono tabular-nums">
-                            {line.debit > 0 ? formatMoney(line.debit, jrn.currency) : "—"}
-                          </td>
-                          <td className="py-2 px-4 text-end font-mono tabular-nums">
-                            {line.credit > 0 ? formatMoney(line.credit, jrn.currency) : "—"}
-                          </td>
+                    <table className="w-full min-w-[440px]">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-[#1c382f] text-slate-500">
+                          <th className="py-2 px-4 text-start font-semibold">
+                            {tr(lang, "كود الحساب", "Acct")}
+                          </th>
+                          <th className="py-2 px-4 text-start font-semibold">
+                            {tr(lang, "اسم الحساب", "Account Title")}
+                          </th>
+                          <th className="py-2 px-4 text-end font-semibold">
+                            {tr(lang, "مدين (Debit)", "Debit")}
+                          </th>
+                          <th className="py-2 px-4 text-end font-semibold">
+                            {tr(lang, "دائن (Credit)", "Credit")}
+                          </th>
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="bg-slate-50/70 dark:bg-[#0e221c]/60 border-t border-slate-200 dark:border-[#1c382f] font-mono font-bold tabular-nums">
-                      <tr>
-                        <td colSpan={2} className="py-2 px-4 text-emerald-700 dark:text-emerald-400">
-                          {isBalanced
-                            ? tr(
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-[#162d26]">
+                        {jrn.lines.map((line, idx) => (
+                          <tr key={idx}>
+                            <td className="py-2 px-4 font-mono">{line.accountCode}</td>
+                            <td className="py-2 px-4">
+                              {tr(lang, line.accountNameAr, line.accountNameEn)}
+                            </td>
+                            <td className="py-2 px-4 text-end font-mono tabular-nums">
+                              {line.debit > 0 ? formatMoney(line.debit, jrn.currency) : "—"}
+                            </td>
+                            <td className="py-2 px-4 text-end font-mono tabular-nums">
+                              {line.credit > 0 ? formatMoney(line.credit, jrn.currency) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="bg-slate-50/70 dark:bg-[#0e221c]/60 border-t border-slate-200 dark:border-[#1c382f] font-mono font-bold tabular-nums">
+                        <tr>
+                          <td colSpan={2} className="py-2 px-4 text-emerald-700 dark:text-emerald-400">
+                            {isBalanced
+                              ? tr(
                                 lang,
                                 "قيد متوازن (المدين = الدائن)",
                                 "Balanced Entry (Debit = Credit)"
                               )
-                            : tr(lang, "غير متوازن", "Unbalanced")}
-                        </td>
-                        <td className="py-2 px-4 text-end">
-                          {formatMoney(totalDebit, jrn.currency)}
-                        </td>
-                        <td className="py-2 px-4 text-end">
-                          {formatMoney(totalCredit, jrn.currency)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                              : tr(lang, "غير متوازن", "Unbalanced")}
+                          </td>
+                          <td className="py-2 px-4 text-end">
+                            {formatMoney(totalDebit, jrn.currency)}
+                          </td>
+                          <td className="py-2 px-4 text-end">
+                            {formatMoney(totalCredit, jrn.currency)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
                   </div>
                 </div>
               );
@@ -1243,11 +1235,11 @@ export const TreasuryAndStatementsView: React.FC<TreasuryProps> = ({
         whatsappHref={
           printableProof
             ? buildReceiptWhatsAppUrl({
-                lang,
-                store: activeStore,
-                targetPhone: null,
-                proof: printableProof,
-              })
+              lang,
+              store: activeStore,
+              targetPhone: null,
+              proof: printableProof,
+            })
             : "https://wa.me/"
         }
         onClose={() => setPrintableProof(null)}

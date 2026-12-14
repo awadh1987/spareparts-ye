@@ -844,10 +844,10 @@ export const PlatformAdminShell: React.FC = () => {
           typeof data?.detail === "string"
             ? data.detail
             : tr(
-                lang,
-                "تعذر تحميل طلبات تسجيل التجار.",
-                "Failed to load merchant registration requests."
-              )
+              lang,
+              "تعذر تحميل طلبات تسجيل التجار.",
+              "Failed to load merchant registration requests."
+            )
         );
         return;
       }
@@ -910,15 +910,15 @@ export const PlatformAdminShell: React.FC = () => {
       setRegQueueNotice(
         decision === "approve"
           ? tr(
-              lang,
-              `تم اعتماد المتجر (${data.slug}) وتجهيز المستودع الرئيسي.`,
-              `Approved store (${data.slug}) and provisioned main warehouse.`
-            )
+            lang,
+            `تم اعتماد المتجر (${data.slug}) وتجهيز المستودع الرئيسي.`,
+            `Approved store (${data.slug}) and provisioned main warehouse.`
+          )
           : tr(
-              lang,
-              `تم رفض طلب المتجر (${data.slug}).`,
-              `Rejected registration request (${data.slug}).`
-            )
+            lang,
+            `تم رفض طلب المتجر (${data.slug}).`,
+            `Rejected registration request (${data.slug}).`
+          )
       );
       await loadMerchantRegistrations();
     } catch {
@@ -1067,12 +1067,12 @@ export const PlatformAdminShell: React.FC = () => {
         existingSession={
           canContinue
             ? {
-                label: String(
-                  meData?.full_name || meData?.email || tr(lang, "رمز مشغل المنصة", "Operator Token")
-                ),
-                onContinue: () => setAdminLocked(false),
-                onSignOut: () => void handlePasswordLogout(),
-              }
+              label: String(
+                meData?.full_name || meData?.email || tr(lang, "رمز مشغل المنصة", "Operator Token")
+              ),
+              onContinue: () => setAdminLocked(false),
+              onSignOut: () => void handlePasswordLogout(),
+            }
             : undefined
         }
       />
@@ -1147,50 +1147,50 @@ export const PlatformAdminShell: React.FC = () => {
     count?: number;
     icon: React.ReactNode;
   }> = [
-    {
-      id: "all_stores",
-      labelAr: "دليل المتاجر والمنشآت",
-      labelEn: "Stores Directory",
-      tabLabelAr: "دليل المتاجر",
-      tabLabelEn: "Stores Fleet",
-      count: state.stores.length,
-      icon: <Building2 className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "approvals_drafts",
-      labelAr: "اعتمادات الحوكمة",
-      labelEn: "Governance Approvals",
-      tabLabelAr: "اعتمادات المنصة",
-      tabLabelEn: "Approvals",
-      count: pendingOpsApprovalsCount + pendingSaasProofs.length || undefined,
-      icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "platform_users",
-      labelAr: "مستخدمو المنصة",
-      labelEn: "Platform Users",
-      tabLabelAr: "مستخدمو المنصة والمستأجرون",
-      tabLabelEn: "Platform & Tenant Users",
-      count: adminUsers.length || undefined,
-      icon: <Users className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "plans_quotas",
-      labelAr: "طرق الدفع وفوترة المنصة",
-      labelEn: "Billing & Payment Methods",
-      tabLabelAr: "طرق دفع وفوترة المنصة",
-      tabLabelEn: "Billing & SaaS Plans",
-      icon: <CreditCard className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "backups_recovery",
-      labelAr: "النسخ الاحتياطي والتعافي",
-      labelEn: "Backup & Disaster Recovery",
-      tabLabelAr: "النسخ الاحتياطي والتعافي",
-      tabLabelEn: "Backups & Recovery",
-      icon: <HardDrive className="w-4 h-4 shrink-0" />,
-    },
-  ];
+      {
+        id: "all_stores",
+        labelAr: "دليل المتاجر والمنشآت",
+        labelEn: "Stores Directory",
+        tabLabelAr: "دليل المتاجر",
+        tabLabelEn: "Stores Fleet",
+        count: state.stores.length,
+        icon: <Building2 className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "approvals_drafts",
+        labelAr: "اعتمادات الحوكمة",
+        labelEn: "Governance Approvals",
+        tabLabelAr: "اعتمادات المنصة",
+        tabLabelEn: "Approvals",
+        count: pendingOpsApprovalsCount + pendingSaasProofs.length || undefined,
+        icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "platform_users",
+        labelAr: "مستخدمو المنصة",
+        labelEn: "Platform Users",
+        tabLabelAr: "مستخدمو المنصة والمستأجرون",
+        tabLabelEn: "Platform & Tenant Users",
+        count: adminUsers.length || undefined,
+        icon: <Users className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "plans_quotas",
+        labelAr: "طرق الدفع وفوترة المنصة",
+        labelEn: "Billing & Payment Methods",
+        tabLabelAr: "طرق دفع وفوترة المنصة",
+        tabLabelEn: "Billing & SaaS Plans",
+        icon: <CreditCard className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "backups_recovery",
+        labelAr: "النسخ الاحتياطي والتعافي",
+        labelEn: "Backup & Disaster Recovery",
+        tabLabelAr: "النسخ الاحتياطي والتعافي",
+        tabLabelEn: "Backups & Recovery",
+        icon: <HardDrive className="w-4 h-4 shrink-0" />,
+      },
+    ];
 
   const secondaryNavItems: Array<{
     id: AdminSectionId;
@@ -1201,73 +1201,73 @@ export const PlatformAdminShell: React.FC = () => {
     count?: number;
     icon: React.ReactNode;
   }> = [
-    {
-      id: "communications_logs",
-      labelAr: "قنوات التواصل والسجلات",
-      labelEn: "Communications & Logs",
-      tabLabelAr: "بوابات التواصل والسجلات",
-      tabLabelEn: "Comms & Dispatch Logs",
-      icon: <MessageSquare className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "audit_log",
-      labelAr: "سجل التدقيق السيادي",
-      labelEn: "Sovereign Audit Log",
-      tabLabelAr: "سجل التدقيق السيادي",
-      tabLabelEn: "Sovereign Audit",
-      count: state.auditLogs.length,
-      icon: <FileText className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "my_profile_security",
-      labelAr: "ملفي الشخصي والأمان",
-      labelEn: "My Profile & Security",
-      tabLabelAr: "ملفي الشخصي والأمان",
-      tabLabelEn: "Profile & Security",
-      icon: <UserRoundCog className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "onboarding_workspaces",
-      labelAr: "تسجيل وتفعيل متجر جديد",
-      labelEn: "Store Workspaces & Onboarding",
-      tabLabelAr: "مساحات المتاجر والتفعيل الفوري",
-      tabLabelEn: "Workspaces & Onboarding",
-      icon: <Sparkles className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "landing_studio",
-      labelAr: "استوديو واجهة المنصة",
-      labelEn: "Landing Page Studio",
-      tabLabelAr: "استوديو الواجهة",
-      tabLabelEn: "Landing Studio",
-      icon: <Palette className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "geo_maps",
-      labelAr: "الخريطة الجغرافية والتوريد",
-      labelEn: "Geo Maps & Logistics",
-      tabLabelAr: "الخريطة والتوريد",
-      tabLabelEn: "Maps & Routes",
-      icon: <Compass className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "offline_native_arch",
-      labelAr: "العمل أوفلاين و APK / EXE",
-      labelEn: "Offline DB & APK/EXE",
-      tabLabelAr: "أوفلاين و APK/EXE",
-      tabLabelEn: "Offline & Native",
-      count: localDbTelemetry.queuedCount || undefined,
-      icon: <Database className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: "platform_overview",
-      labelAr: "مركز القيادة والمؤشرات",
-      labelEn: "Executive Overview",
-      tabLabelAr: "المؤشرات التنفيذية",
-      tabLabelEn: "Executive Overview",
-      icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
-    },
-  ];
+      {
+        id: "communications_logs",
+        labelAr: "قنوات التواصل والسجلات",
+        labelEn: "Communications & Logs",
+        tabLabelAr: "بوابات التواصل والسجلات",
+        tabLabelEn: "Comms & Dispatch Logs",
+        icon: <MessageSquare className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "audit_log",
+        labelAr: "سجل التدقيق السيادي",
+        labelEn: "Sovereign Audit Log",
+        tabLabelAr: "سجل التدقيق السيادي",
+        tabLabelEn: "Sovereign Audit",
+        count: state.auditLogs.length,
+        icon: <FileText className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "my_profile_security",
+        labelAr: "ملفي الشخصي والأمان",
+        labelEn: "My Profile & Security",
+        tabLabelAr: "ملفي الشخصي والأمان",
+        tabLabelEn: "Profile & Security",
+        icon: <UserRoundCog className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "onboarding_workspaces",
+        labelAr: "تسجيل وتفعيل متجر جديد",
+        labelEn: "Store Workspaces & Onboarding",
+        tabLabelAr: "مساحات المتاجر والتفعيل الفوري",
+        tabLabelEn: "Workspaces & Onboarding",
+        icon: <Sparkles className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "landing_studio",
+        labelAr: "استوديو واجهة المنصة",
+        labelEn: "Landing Page Studio",
+        tabLabelAr: "استوديو الواجهة",
+        tabLabelEn: "Landing Studio",
+        icon: <Palette className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "geo_maps",
+        labelAr: "الخريطة الجغرافية والتوريد",
+        labelEn: "Geo Maps & Logistics",
+        tabLabelAr: "الخريطة والتوريد",
+        tabLabelEn: "Maps & Routes",
+        icon: <Compass className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "offline_native_arch",
+        labelAr: "العمل أوفلاين و APK / EXE",
+        labelEn: "Offline DB & APK/EXE",
+        tabLabelAr: "أوفلاين و APK/EXE",
+        tabLabelEn: "Offline & Native",
+        count: localDbTelemetry.queuedCount || undefined,
+        icon: <Database className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: "platform_overview",
+        labelAr: "مركز القيادة والمؤشرات",
+        labelEn: "Executive Overview",
+        tabLabelAr: "المؤشرات التنفيذية",
+        tabLabelEn: "Executive Overview",
+        icon: <LayoutGrid className="w-4 h-4 shrink-0" />,
+      },
+    ];
 
   const navItems = [...coreNavItems, ...secondaryNavItems];
   const horizontalTabOrder: AdminSectionId[] = [
@@ -1333,11 +1333,10 @@ export const PlatformAdminShell: React.FC = () => {
                     type="button"
                     title={tr(lang, item.labelAr, item.labelEn)}
                     onClick={() => setSection(item.id)}
-                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
-                      active
+                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${active
                         ? "spmp-identity-btn shadow-xs"
                         : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60"
-                    }`}
+                      }`}
                   >
                     {item.icon}
                     {item.count !== undefined && item.count > 0 && (
@@ -1394,11 +1393,10 @@ export const PlatformAdminShell: React.FC = () => {
                       setSection(item.id);
                       setMobileSidebarOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
-                      active
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${active
                         ? "spmp-identity-btn shadow-xs"
                         : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60"
-                    }`}
+                      }`}
                   >
                     <span className="inline-flex items-center gap-2.5 min-w-0">
                       {item.icon}
@@ -1426,9 +1424,8 @@ export const PlatformAdminShell: React.FC = () => {
                 {tr(lang, "التواصل والتدقيق والحساب", "Comms, Audit & Workspaces")}
               </span>
               <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${
-                  secondaryGroupOpen ? "" : "-rotate-90"
-                }`}
+                className={`w-3.5 h-3.5 transition-transform ${secondaryGroupOpen ? "" : "-rotate-90"
+                  }`}
               />
             </button>
 
@@ -1444,11 +1441,10 @@ export const PlatformAdminShell: React.FC = () => {
                         setSection(item.id);
                         setMobileSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
-                        active
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${active
                           ? "spmp-identity-btn shadow-xs"
                           : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60"
-                      }`}
+                        }`}
                     >
                       <span className="inline-flex items-center gap-2.5 min-w-0">
                         {item.icon}
@@ -1945,11 +1941,10 @@ export const PlatformAdminShell: React.FC = () => {
                       key={tabId}
                       type="button"
                       onClick={() => setSection(tabId)}
-                      className={`pb-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                        active
+                      className={`pb-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 ${active
                           ? "spmp-identity-underline text-slate-900 dark:text-white"
                           : "border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                      }`}
+                        }`}
                     >
                       {tr(lang, item.tabLabelAr, item.tabLabelEn)}
                     </button>
@@ -2304,11 +2299,10 @@ export const PlatformAdminShell: React.FC = () => {
                         key={stFilter}
                         type="button"
                         onClick={() => setRegStatusFilter(stFilter)}
-                        className={`px-2.5 py-1 rounded-lg font-semibold border whitespace-nowrap ${
-                          regStatusFilter === stFilter
+                        className={`px-2.5 py-1 rounded-lg font-semibold border whitespace-nowrap ${regStatusFilter === stFilter
                             ? "spmp-identity-btn border-transparent"
                             : "bg-white dark:bg-[#111b2c] border-slate-300 dark:border-slate-700"
-                        }`}
+                          }`}
                       >
                         {stFilter === "pending"
                           ? tr(lang, "قيد المراجعة", "Pending")
@@ -2522,11 +2516,10 @@ export const PlatformAdminShell: React.FC = () => {
                                     cnameVerified: !st.cnameVerified,
                                   })
                                 }
-                                className={`px-2.5 py-1 rounded-lg border font-semibold whitespace-nowrap ${
-                                  st.cnameVerified
+                                className={`px-2.5 py-1 rounded-lg border font-semibold whitespace-nowrap ${st.cnameVerified
                                     ? "spmp-identity-border spmp-identity-text"
                                     : "border-slate-300 dark:border-slate-700 text-slate-500"
-                                }`}
+                                  }`}
                                 title={tr(lang, "توثيق نطاق CNAME", "Toggle Verified CNAME")}
                               >
                                 {st.cnameVerified ? "CNAME ✓" : "CNAME"}
@@ -2566,11 +2559,10 @@ export const PlatformAdminShell: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => toggleStoreActive(st.slug)}
-                                className={`px-2.5 py-1 rounded-lg border font-semibold whitespace-nowrap ${
-                                  st.isActive
+                                className={`px-2.5 py-1 rounded-lg border font-semibold whitespace-nowrap ${st.isActive
                                     ? "border-rose-400/70 text-rose-600 dark:text-rose-400"
                                     : "border-emerald-500 text-emerald-700 dark:text-emerald-300"
-                                }`}
+                                  }`}
                               >
                                 {st.isActive
                                   ? tr(lang, "تعليق", "Suspend")
@@ -2785,11 +2777,10 @@ export const PlatformAdminShell: React.FC = () => {
                                     onClick={() =>
                                       void handlePatchPlatformUser(uid, { is_active: !isActive })
                                     }
-                                    className={`px-2.5 py-1 rounded-lg border font-semibold ${
-                                      isActive
+                                    className={`px-2.5 py-1 rounded-lg border font-semibold ${isActive
                                         ? "border-rose-400 text-rose-600"
                                         : "border-emerald-500 text-emerald-700"
-                                    }`}
+                                      }`}
                                   >
                                     {isActive
                                       ? tr(lang, "تجميد", "Suspend")
@@ -3668,11 +3659,10 @@ export const PlatformAdminShell: React.FC = () => {
                       key={sc}
                       type="button"
                       onClick={() => setAuditScopeFilter(sc)}
-                      className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                        auditScopeFilter === sc
+                      className={`px-3 py-1.5 rounded-lg border font-semibold ${auditScopeFilter === sc
                           ? "spmp-identity-btn border-transparent"
                           : "border-slate-300 dark:border-slate-700"
-                      }`}
+                        }`}
                     >
                       {sc === "all"
                         ? tr(lang, "كل الأحداث", "All Scopes")
@@ -3797,7 +3787,7 @@ export const PlatformAdminShell: React.FC = () => {
                         onChange={(event) => void handleUserAvatarUpload(event)}
                       />
                     </label>
-                  
+
                     {apiTokenMode && (
                       <p className="text-amber-600 dark:text-amber-400">
                         {tr(
@@ -3807,7 +3797,7 @@ export const PlatformAdminShell: React.FC = () => {
                         )}
                       </p>
                     )}
-</div>
+                  </div>
                 </div>
 
                 {meData ? (
@@ -4224,11 +4214,10 @@ export const PlatformAdminShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPanelTab("user_profile")}
-                  className={`px-3 py-1.5 rounded-lg ${
-                    panelTab === "user_profile"
+                  className={`px-3 py-1.5 rounded-lg ${panelTab === "user_profile"
                       ? "spmp-identity-btn"
                       : "border border-slate-300 dark:border-slate-700"
-                  }`}
+                    }`}
                 >
                   {tr(lang, "ملفي والجلسات", "My Profile & Sessions")}
                 </button>
@@ -4238,11 +4227,10 @@ export const PlatformAdminShell: React.FC = () => {
                     setPanelTab("store_profile");
                     void loadSelectedStoreProfile(selectedStoreSlugForProfile);
                   }}
-                  className={`px-3 py-1.5 rounded-lg ${
-                    panelTab === "store_profile"
+                  className={`px-3 py-1.5 rounded-lg ${panelTab === "store_profile"
                       ? "spmp-identity-btn"
                       : "border border-slate-300 dark:border-slate-700"
-                  }`}
+                    }`}
                 >
                   {tr(lang, "هوية ونطاق المتجر", "Store Branding & Theme")}
                 </button>

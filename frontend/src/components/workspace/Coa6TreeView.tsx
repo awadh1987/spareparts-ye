@@ -335,11 +335,10 @@ export const Coa6TreeView: React.FC<Coa6TreeViewProps> = ({ onDrilldownAccount }
                 key={key}
                 type="button"
                 onClick={() => setCategoryFilter(key)}
-                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  categoryFilter === key
+                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap shrink-0 ${categoryFilter === key
                     ? "bg-emerald-600 text-white"
                     : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                }`}
+                  }`}
               >
                 {tr(lang, ar, en)}
               </button>
@@ -402,13 +401,12 @@ export const Coa6TreeView: React.FC<Coa6TreeViewProps> = ({ onDrilldownAccount }
                         ? tr(lang, "اضغط لفتح دفتر الأستاذ التفصيلي لهذا الحساب", "Click to open Account Ledger Drill-Down")
                         : undefined
                     }
-                    className={`${onDrilldownAccount ? "cursor-pointer " : ""}${
-                      node.generation === 1
+                    className={`${onDrilldownAccount ? "cursor-pointer " : ""}${node.generation === 1
                         ? "bg-slate-100/80 dark:bg-[#0f261f] font-bold hover:bg-emerald-50/40"
                         : isHeader
                           ? "bg-slate-50/50 dark:bg-[#0c1e18]/70 font-semibold hover:bg-emerald-50/40"
                           : "hover:bg-emerald-50/50 dark:hover:bg-[#0e221c]/60"
-                    }`}
+                      }`}
                   >
                     <td className="py-2.5 px-3.5 font-mono tabular-nums whitespace-nowrap text-slate-900 dark:text-emerald-100">
                       <bdi dir="ltr" className={onDrilldownAccount ? "text-emerald-700 dark:text-emerald-400 underline decoration-dotted" : ""}>

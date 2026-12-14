@@ -160,11 +160,11 @@ export function exportToExcelWorkbook(payload: UniversalExportPayload): void {
       (sp) => `
       <Row ss:Height="20">
         <Cell ss:StyleID="MetaLabel"><Data ss:Type="String">${escapeXml(
-          isAr ? sp.labelAr : sp.labelEn
-        )}</Data></Cell>
+        isAr ? sp.labelAr : sp.labelEn
+      )}</Data></Cell>
         <Cell ss:StyleID="MetaValue" ss:MergeAcross="${colCount - 2}"><Data ss:Type="String">${escapeXml(
-          sp.value
-        )}</Data></Cell>
+        sp.value
+      )}</Data></Cell>
       </Row>`
     )
     .join("");
@@ -212,17 +212,17 @@ export function exportToExcelWorkbook(payload: UniversalExportPayload): void {
   const hasFooterSum = payload.rows.length > 0 && payload.columns.some((c) => c.sumInFooter);
   const footerRowXml = hasFooterSum
     ? `<Row ss:Height="24">${payload.columns
-        .map((col, idx) => {
-          if (idx === 0) {
-            return `<Cell ss:StyleID="TblHeader"><Data ss:Type="String">${escapeXml(isAr ? "الإجمالي" : "TOTAL")}</Data></Cell>`;
-          }
-          if (col.sumInFooter) {
-            const rSpan = payload.rows.length;
-            return `<Cell ss:StyleID="TblNum" ss:Formula="=SUM(R[-${rSpan}]C:R[-1]C)"><Data ss:Type="Number">0</Data></Cell>`;
-          }
-          return `<Cell ss:StyleID="TblText"><Data ss:Type="String"></Data></Cell>`;
-        })
-        .join("")}</Row>`
+      .map((col, idx) => {
+        if (idx === 0) {
+          return `<Cell ss:StyleID="TblHeader"><Data ss:Type="String">${escapeXml(isAr ? "الإجمالي" : "TOTAL")}</Data></Cell>`;
+        }
+        if (col.sumInFooter) {
+          const rSpan = payload.rows.length;
+          return `<Cell ss:StyleID="TblNum" ss:Formula="=SUM(R[-${rSpan}]C:R[-1]C)"><Data ss:Type="Number">0</Data></Cell>`;
+        }
+        return `<Cell ss:StyleID="TblText"><Data ss:Type="String"></Data></Cell>`;
+      })
+      .join("")}</Row>`
     : "";
 
   const columnsWidthXml = payload.columns
@@ -298,15 +298,15 @@ export function exportToExcelWorkbook(payload: UniversalExportPayload): void {
    <Row ss:Height="20">
     <Cell ss:StyleID="SubTitle" ss:MergeAcross="${colCount - 1}">
      <Data ss:Type="String">${escapeXml(
-       [
-         subtitle,
-         payload.docCode ? `Ref: ${payload.docCode}` : "",
-         payload.taxOrCrNumber ? `CR/Tax: ${payload.taxOrCrNumber}` : "",
-         `Exported: ${nowStr}`,
-       ]
-         .filter(Boolean)
-         .join(" · ")
-     )}</Data>
+    [
+      subtitle,
+      payload.docCode ? `Ref: ${payload.docCode}` : "",
+      payload.taxOrCrNumber ? `CR/Tax: ${payload.taxOrCrNumber}` : "",
+      `Exported: ${nowStr}`,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  )}</Data>
     </Cell>
    </Row>
    ${summaryXml}
