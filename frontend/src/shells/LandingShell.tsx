@@ -35,6 +35,7 @@ import { StoreLogo } from "../components/BrandImages.tsx";
 import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
 import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
+import { MotionModeToggle, SlideIn, Tilt3DCard, type SlideDirection } from "../components/SlideMotion.tsx";
 import { useSpmp, type InstantProvisionResult } from "../context/SpmpContext.tsx";
 import { isDemoDataEnabled } from "../data/mockSpmpData.ts";
 import { formatMoney, tr } from "../utils/formatters.ts";
@@ -506,7 +507,7 @@ export const LandingShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#080e1a] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-[#080e1a] text-slate-900 dark:text-slate-100">
       {/* Optional Live Announcement Strip from Super-Admin Landing Studio */}
       {cfg.announcementEnabled && (cfg.announcementAr || cfg.announcementEn) && (
         <div className="bg-emerald-700 text-white px-6 py-2 text-xs font-semibold text-center">
@@ -574,6 +575,8 @@ export const LandingShell: React.FC = () => {
               <UserCheck className="w-3.5 h-3.5" />
               <span>{tr(lang, "بوابة العملاء", "Client Portals")}</span>
             </button>
+
+            <MotionModeToggle lang={lang} />
 
             <button
               type="button"
@@ -683,6 +686,10 @@ export const LandingShell: React.FC = () => {
                   )}
                   <span>{theme === "dark" ? tr(lang, "فاتح", "Light") : tr(lang, "داكن", "Dark")}</span>
                 </button>
+                <MotionModeToggle
+                  lang={lang}
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#111a2e] inline-flex items-center gap-1 font-semibold whitespace-nowrap disabled:opacity-60"
+                />
                 <button
                   type="button"
                   onClick={() => setLang(lang === "ar" ? "en" : "ar")}
@@ -705,26 +712,33 @@ export const LandingShell: React.FC = () => {
               cfg.showQrVerifier ? "lg:col-span-7" : "lg:col-span-12"
             } flex flex-col justify-center space-y-4`}
           >
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-              {tr(lang, cfg.heroEyebrowAr, cfg.heroEyebrowEn)}
-            </p>
+            <SlideIn direction="drop-bounce" immediate delayMs={40} durationMs={560}>
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                {tr(lang, cfg.heroEyebrowAr, cfg.heroEyebrowEn)}
+              </p>
+            </SlideIn>
 
-            <h1
-              className="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight text-slate-900 dark:text-white leading-[1.2]"
-              style={{ textWrap: "balance" }}
-            >
-              {tr(lang, cfg.heroTitleAr, cfg.heroTitleEn)}
-            </h1>
+            <SlideIn direction="curtain-up" immediate delayMs={110} durationMs={680}>
+              <h1
+                className="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight text-slate-900 dark:text-white leading-[1.2]"
+                style={{ textWrap: "balance" }}
+              >
+                {tr(lang, cfg.heroTitleAr, cfg.heroTitleEn)}
+              </h1>
+            </SlideIn>
 
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-              {tr(lang, cfg.heroDescriptionAr, cfg.heroDescriptionEn)}
-            </p>
+            <SlideIn direction="blur-rise" immediate delayMs={190} durationMs={640}>
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                {tr(lang, cfg.heroDescriptionAr, cfg.heroDescriptionEn)}
+              </p>
+            </SlideIn>
 
             {cfg.showOemQuickSearch && (
-              <form
-                onSubmit={handleOemSearch}
-                className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1 max-w-2xl"
-              >
+              <SlideIn direction="from-bottom" immediate delayMs={250} durationMs={580}>
+                <form
+                  onSubmit={handleOemSearch}
+                  className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1 max-w-2xl"
+                >
                 <input
                   type="text"
                   value={oemLookup}
@@ -755,11 +769,14 @@ export const LandingShell: React.FC = () => {
                   <span>{tr(lang, "بحث في السوق", "Search Market")}</span>
                 </button>
               </form>
+              </SlideIn>
             )}
           </div>
 
           {cfg.showQrVerifier && (
-            <div className="lg:col-span-5 spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 flex flex-col justify-between gap-4">
+            <SlideIn direction="perspective-rise" immediate delayMs={170} durationMs={720} className="lg:col-span-5 h-full">
+              <Tilt3DCard maxTiltDeg={5} className="h-full">
+                <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 flex flex-col justify-between gap-4 h-full">
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -876,13 +893,16 @@ export const LandingShell: React.FC = () => {
                   )}
                 </p>
               )}
-            </div>
+                </div>
+              </Tilt3DCard>
+            </SlideIn>
           )}
         </section>
 
         {/* Active Store Portals Directory */}
         {cfg.showActivePortals && (
           <section id="active-portals" className="space-y-4">
+            <SlideIn direction="curtain-side">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h2 className="text-xl font-bold text-slate-900 dark:text-white">
@@ -923,13 +943,27 @@ export const LandingShell: React.FC = () => {
                 </button>
               </div>
             </div>
+            </SlideIn>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredPortals.map((st) => (
-                <div
+              {filteredPortals.map((st, idx) => {
+                const portalDirs: SlideDirection[] = [
+                  "from-bottom-left",
+                  "zoom-in",
+                  "from-bottom-right",
+                  "flip-3d-y",
+                  "swivel-3d",
+                  "flip-3d-x",
+                ];
+                return (
+                <SlideIn
                   key={st.id}
-                  className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex flex-col justify-between gap-4"
+                  direction={portalDirs[idx % portalDirs.length]}
+                  delayMs={Math.min(320, (idx % 6) * 55)}
+                  className="h-full"
                 >
+                  <Tilt3DCard maxTiltDeg={4.5} className="h-full">
+                    <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex flex-col justify-between gap-4 h-full">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -1006,18 +1040,24 @@ export const LandingShell: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                </div>
-              ))}
+                    </div>
+                  </Tilt3DCard>
+                </SlideIn>
+                );
+              })}
             </div>
           </section>
         )}
 
         {/* Interactive Google Maps Store Hubs, Warehouses & Delivery Route Planner */}
-        <SpmpGoogleMapsHub scope="platform" compact />
+        <SlideIn direction="blur-rise" durationMs={660}>
+          <SpmpGoogleMapsHub scope="platform" compact />
+        </SlideIn>
 
         {/* Instant Free 3-Step Store Launch Wizard */}
         {cfg.showInstantProvisioning && (
           <section id="instant-activation" className="space-y-6 pt-2">
+            <SlideIn direction="curtain-up">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
@@ -1046,7 +1086,9 @@ export const LandingShell: React.FC = () => {
                 </p>
               </div>
             </div>
+            </SlideIn>
 
+            <SlideIn direction="perspective-rise" delayMs={80} durationMs={680}>
             <div
               id="store-registration-form"
               ref={provFormRef}
@@ -1926,158 +1968,181 @@ export const LandingShell: React.FC = () => {
                 </div>
               )}
             </div>
+            </SlideIn>
           </section>
         )}
 
         {/* 4-Card Live Platform Financial & Inventory Strip */}
         {cfg.showLiveKpis && (
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {tr(lang, "المستودعات والأصناف التجارية", "Warehouses & Active SKUs")}
-                </p>
-                <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5">
-                  {totalPartsCount + totalWarehousesCount}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                  {tr(
-                    lang,
-                    `${totalWarehousesCount} مستودع/فرع · ${totalPartsCount} صنف نشط`,
-                    `${totalWarehousesCount} warehouses · ${totalPartsCount} active SKUs`
-                  )}
-                </p>
-              </div>
-              <Store className="w-4 h-4 text-emerald-500 shrink-0" />
-            </div>
+            <SlideIn direction="from-top-left" delayMs={0} className="h-full">
+              <Tilt3DCard maxTiltDeg={4} className="h-full">
+                <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between h-full">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {tr(lang, "المستودعات والأصناف التجارية", "Warehouses & Active SKUs")}
+                    </p>
+                    <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5">
+                      {totalPartsCount + totalWarehousesCount}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                      {tr(
+                        lang,
+                        `${totalWarehousesCount} مستودع/فرع · ${totalPartsCount} صنف نشط`,
+                        `${totalWarehousesCount} warehouses · ${totalPartsCount} active SKUs`
+                      )}
+                    </p>
+                  </div>
+                  <Store className="w-4 h-4 text-emerald-500 shrink-0" />
+                </div>
+              </Tilt3DCard>
+            </SlideIn>
 
-            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {tr(lang, "إجمالي الأصول المخزنية المسجلة", "Registered Inventory Assets")}
-                </p>
-                <p className="font-mono text-xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums mt-1.5">
-                  {formatMoney(totalInventoryYerApprox, "YER")}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  {tr(lang, "مطابقة لميزانية مخزنية متزنة", "Reconciled 4-bucket stock valuation")}
-                </p>
-              </div>
-              <Building2 className="w-4 h-4 text-indigo-500 shrink-0" />
-            </div>
+            <SlideIn direction="zoom-in" delayMs={80} className="h-full">
+              <Tilt3DCard maxTiltDeg={4} className="h-full">
+                <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between h-full">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {tr(lang, "إجمالي الأصول المخزنية المسجلة", "Registered Inventory Assets")}
+                    </p>
+                    <p className="font-mono text-xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums mt-1.5">
+                      {formatMoney(totalInventoryYerApprox, "YER")}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      {tr(lang, "مطابقة لميزانية مخزنية متزنة", "Reconciled 4-bucket stock valuation")}
+                    </p>
+                  </div>
+                  <Building2 className="w-4 h-4 text-indigo-500 shrink-0" />
+                </div>
+              </Tilt3DCard>
+            </SlideIn>
 
-            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {tr(lang, "الموردون والورش المعتمدة", "Vendors & Workshop Clients")}
-                </p>
-                <p className="font-mono text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1.5">
-                  {totalPartnersCount}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  {tr(
-                    lang,
-                    "حسابات تفصيلية من الجيل السادس",
-                    "Generation-6 customer & vendor sub-ledgers"
-                  )}
-                </p>
-              </div>
-              <UserCheck className="w-4 h-4 text-amber-500 shrink-0" />
-            </div>
+            <SlideIn direction="zoom-out-settle" delayMs={160} className="h-full">
+              <Tilt3DCard maxTiltDeg={4} className="h-full">
+                <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between h-full">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {tr(lang, "الموردون والورش المعتمدة", "Vendors & Workshop Clients")}
+                    </p>
+                    <p className="font-mono text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1.5">
+                      {totalPartnersCount}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      {tr(
+                        lang,
+                        "حسابات تفصيلية من الجيل السادس",
+                        "Generation-6 customer & vendor sub-ledgers"
+                      )}
+                    </p>
+                  </div>
+                  <UserCheck className="w-4 h-4 text-amber-500 shrink-0" />
+                </div>
+              </Tilt3DCard>
+            </SlideIn>
 
-            <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {tr(lang, "توازن دفتر الأستاذ العام", "General Ledger Equilibrium")}
-                </p>
-                <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5">
-                  Σ DR = Σ CR
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                  {state.journals.length}{" "}
-                  {tr(lang, "سند قيد مزدوج مرحّل", "posted balanced GL entries")}
-                </p>
-              </div>
-              <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-            </div>
+            <SlideIn direction="from-top-right" delayMs={240} className="h-full">
+              <Tilt3DCard maxTiltDeg={4} className="h-full">
+                <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-start justify-between h-full">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      {tr(lang, "توازن دفتر الأستاذ العام", "General Ledger Equilibrium")}
+                    </p>
+                    <p className="font-mono text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5">
+                      Σ DR = Σ CR
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                      {state.journals.length}{" "}
+                      {tr(lang, "سند قيد مزدوج مرحّل", "posted balanced GL entries")}
+                    </p>
+                  </div>
+                  <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+                </div>
+              </Tilt3DCard>
+            </SlideIn>
           </section>
         )}
 
         {/* About the Platform & Direct Contact */}
-        <section className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 md:p-7">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-7 space-y-2">
-              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                {tr(lang, "عن المؤسسة والمنهج المالي", "About the Platform & Financial Methodology")}
-              </p>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                {tr(lang, cfg.platformBrandAr, cfg.platformBrandEn)}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {tr(
-                  lang,
-                  "تمكين وكالات ومتاجر قطع الغيار والمولدات والمعدات الثقيلة من إدارة الفروع والمستودعات وطلبات الورش والموردين بشفافية مالية متوازنة وعمل أوفلاين متكامل.",
-                  "Enabling spare parts agencies, generator suppliers, and fleet distributors to manage branches, warehouses, workshop orders, and vendor settlements online or offline."
-                )}
-              </p>
-            </div>
+        <SlideIn direction="perspective-rise" durationMs={660}>
+          <section className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-6 md:p-7">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <SlideIn direction="from-left" delayMs={60} className="lg:col-span-7 space-y-2">
+                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  {tr(lang, "عن المؤسسة والمنهج المالي", "About the Platform & Financial Methodology")}
+                </p>
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                  {tr(lang, cfg.platformBrandAr, cfg.platformBrandEn)}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {tr(
+                    lang,
+                    "تمكين وكالات ومتاجر قطع الغيار والمولدات والمعدات الثقيلة من إدارة الفروع والمستودعات وطلبات الورش والموردين بشفافية مالية متوازنة وعمل أوفلاين متكامل.",
+                    "Enabling spare parts agencies, generator suppliers, and fleet distributors to manage branches, warehouses, workshop orders, and vendor settlements online or offline."
+                  )}
+                </p>
+              </SlideIn>
 
-            <div className="lg:col-span-5 space-y-2.5">
-              <a
-                href={`tel:${cfg.supportPhone.replace(/\s+/g, "")}`}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] hover:border-emerald-500 transition-colors text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
-                dir="ltr"
-              >
-                <span>{cfg.supportPhone}</span>
-                <Phone className="w-4 h-4 text-emerald-500" />
-              </a>
-              <a
-                href={buildPlatformWhatsAppUrl({
-                  lang,
-                  brandAr: cfg.platformBrandAr,
-                  brandEn: cfg.platformBrandEn,
-                  targetPhone: cfg.supportWhatsapp || cfg.supportPhone,
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full flex items-center justify-between px-4 py-3 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 transition-colors text-xs font-bold text-emerald-800 dark:text-emerald-300"
-              >
-                <span>{tr(lang, "التواصل المباشر ومشاركة المنصة عبر واتساب", "Direct WhatsApp Support & Platform Link")}</span>
-                <MessageCircle className="w-4 h-4 text-emerald-500" />
-              </a>
+              <SlideIn direction="from-right" delayMs={140} className="lg:col-span-5 space-y-2.5">
+                <a
+                  href={`tel:${cfg.supportPhone.replace(/\s+/g, "")}`}
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] hover:border-emerald-500 transition-colors text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
+                  dir="ltr"
+                >
+                  <span>{cfg.supportPhone}</span>
+                  <Phone className="w-4 h-4 text-emerald-500" />
+                </a>
+                <a
+                  href={buildPlatformWhatsAppUrl({
+                    lang,
+                    brandAr: cfg.platformBrandAr,
+                    brandEn: cfg.platformBrandEn,
+                    targetPhone: cfg.supportWhatsapp || cfg.supportPhone,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 transition-colors text-xs font-bold text-emerald-800 dark:text-emerald-300"
+                >
+                  <span>{tr(lang, "التواصل المباشر ومشاركة المنصة عبر واتساب", "Direct WhatsApp Support & Platform Link")}</span>
+                  <MessageCircle className="w-4 h-4 text-emerald-500" />
+                </a>
+              </SlideIn>
             </div>
-          </div>
-        </section>
+          </section>
+        </SlideIn>
 
         {/* Official Standalone Desktop (.exe) & Android (.apk) Applications */}
         {cfg.showOfficialApps && (
           <section id="official-apps" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                {tr(
-                  lang,
-                  "التطبيقات الرسمية والتشغيل المستقل بدون إنترنت",
-                  "Official Standalone Desktop, Android & Offline Sync Apps"
-                )}{" "}
-                <span className="font-mono text-xs font-normal text-slate-500">
-                  {cfg.winExeVersion}
-                </span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setOfflineArchModalOpen(true)}
-                className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-              >
-                {tr(
-                  lang,
-                  "فتح مركز قاعدة البيانات المحلية والمزامنة (IndexedDB / SQLite)",
-                  "Open Local DB, Offline Sync & Architecture Console"
-                )}
-              </button>
-            </div>
+            <SlideIn direction="curtain-side">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  {tr(
+                    lang,
+                    "التطبيقات الرسمية والتشغيل المستقل بدون إنترنت",
+                    "Official Standalone Desktop, Android & Offline Sync Apps"
+                  )}{" "}
+                  <span className="font-mono text-xs font-normal text-slate-500">
+                    {cfg.winExeVersion}
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setOfflineArchModalOpen(true)}
+                  className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                >
+                  {tr(
+                    lang,
+                    "فتح مركز قاعدة البيانات المحلية والمزامنة (IndexedDB / SQLite)",
+                    "Open Local DB, Offline Sync & Architecture Console"
+                  )}
+                </button>
+              </div>
+            </SlideIn>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-center justify-between gap-4">
+              <SlideIn direction="flip-3d-y" delayMs={0} className="h-full">
+                <Tilt3DCard maxTiltDeg={4.5} className="h-full">
+                  <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-center justify-between gap-4 h-full">
                 <div className="flex items-center gap-3.5">
                   <span className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400 shrink-0">
                     <Monitor className="w-5 h-5" />
@@ -2115,9 +2180,13 @@ export const LandingShell: React.FC = () => {
                   <Download className="w-3.5 h-3.5" />
                   <span>{tr(lang, "تنزيل الحزمة", "Download")}</span>
                 </button>
-              </div>
+                  </div>
+                </Tilt3DCard>
+              </SlideIn>
 
-              <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-center justify-between gap-4">
+              <SlideIn direction="flip-3d-x" delayMs={100} className="h-full">
+                <Tilt3DCard maxTiltDeg={4.5} className="h-full">
+                  <div className="spmp-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111a2e] p-5 flex items-center justify-between gap-4 h-full">
                 <div className="flex items-center gap-3.5">
                   <span className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400 shrink-0">
                     <Smartphone className="w-5 h-5" />
@@ -2155,7 +2224,9 @@ export const LandingShell: React.FC = () => {
                   <Download className="w-3.5 h-3.5" />
                   <span>{tr(lang, "تنزيل الحزمة", "Download")}</span>
                 </button>
-              </div>
+                  </div>
+                </Tilt3DCard>
+              </SlideIn>
             </div>
           </section>
         )}

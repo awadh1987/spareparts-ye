@@ -126,7 +126,7 @@ export const BrandedPrintModal: React.FC<BrandedPrintModalProps> = ({
       aria-label={docTitle}
       className="spmp-print-modal fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-6 overflow-y-auto"
     >
-      <div className="spmp-print-sheet w-full max-w-3xl rounded-2xl bg-white text-slate-900 border border-slate-300 shadow-xl p-6 sm:p-8 space-y-6 my-4 sm:my-8">
+      <div className="spmp-print-sheet sm-modal-pop w-full max-w-3xl rounded-2xl bg-white text-slate-900 border border-slate-300 shadow-xl p-6 sm:p-8 space-y-6 my-4 sm:my-8">
         {/* Top Action Bar (hidden in print) */}
         <div className="no-print flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="space-y-0.5">

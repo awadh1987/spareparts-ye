@@ -7,6 +7,7 @@ import {
   ProcessingModal,
 } from "./components/ProcessingModal.tsx";
 import { StandaloneOfflineAndNativeAppsHub } from "./components/UniversalOperationsKit.tsx";
+import { SlideMotionProvider } from "./components/SlideMotion.tsx";
 import { SpmpProvider, useSpmp } from "./context/SpmpContext.tsx";
 import { IsolatedStoreHubShell } from "./shells/IsolatedStoreHubShell.tsx";
 import { LandingShell } from "./shells/LandingShell.tsx";
@@ -272,9 +273,11 @@ const SpmpShellRouter: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <SpmpProvider>
-      <SpmpShellRouter />
-    </SpmpProvider>
+    <SlideMotionProvider>
+      <SpmpProvider>
+        <SpmpShellRouter />
+      </SpmpProvider>
+    </SlideMotionProvider>
   );
 };
 
