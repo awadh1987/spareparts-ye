@@ -50,3 +50,6 @@ frontend/.pw-libs/
 app/static/downloads/
 *.apk
 *.exe
+
+_update-notifier-last-check
+.npm/
