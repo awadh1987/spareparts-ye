@@ -2,16 +2,17 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Compass,
+  Copy,
   Cpu,
   Edit3,
   FileText,
   GraduationCap,
   Loader2,
-  MessageSquare,
   Mic,
   MicOff,
   Paperclip,
@@ -21,6 +22,7 @@ import {
   Square,
   Volume2,
   VolumeX,
+  Wrench,
   X,
 } from "lucide-react";
 import { useSpmp } from "../context/SpmpContext.tsx";
@@ -38,6 +40,7 @@ interface AccentProfile {
   locale: string;
   rate: number;
   pitch: number;
+  welcomeAr: string;
   slangHint?: string;
 }
 
@@ -47,6 +50,7 @@ interface FollowUpChip {
   promptEn: string;
   promptAr: string;
   accentSwitch?: ArabicAccentId;
+  langSwitch?: "ar" | "en";
   subagent?: string;
 }
 
@@ -65,13 +69,31 @@ interface ExecutionTrace {
   subagent: string;
   subagentLabelAr: string;
   subagentLabelEn: string;
+  activeRoleAr?: string;
+  activeRoleEn?: string;
+  workspaceLabel?: string;
+  activeScreen?: string;
+  activeScreenLabelAr?: string;
+  activeScreenLabelEn?: string;
   targetRouteOrModal: string;
   safetyTier: string;
+  gateStatus?: string;
+  gateStatusLabelAr?: string;
+  gateStatusLabelEn?: string;
+  contextSignalsAr?: string[];
+  contextSignalsEn?: string[];
+  reasoningStepsAr?: string[];
+  reasoningStepsEn?: string[];
+  modelUsed?: string;
   identityScope: string;
   workspaceScope: string;
 }
 
 interface ContextEnvelope {
+  platform?: string;
+  platformId?: string;
+  workspace_slug?: string;
+  workspaceSlug?: string;
   actorType: string;
   displayRoleAr: string;
   displayRoleEn: string;
@@ -215,6 +237,8 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  speechText?: string;
+  isWelcome?: boolean;
   attachments?: Array<{ name: string; mimeType: string; dataUrl: string }>;
   subagent?: string;
   subagentLabelAr?: string;
@@ -230,6 +254,7 @@ let clientIdSeq = 0;
 const nextClientId = (prefix: string) => `${prefix}_${++clientIdSeq}`;
 
 const ACCENT_STORAGE_KEY = "spareparts_ye_ai_concierge_accent";
+const AUTO_READ_STORAGE_KEY = "spareparts_ye_ai_concierge_auto_read";
 const ALLOWED_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
@@ -242,7 +267,17 @@ const ACCENT_ORDER: ArabicAccentId[] = [
 ];
 
 const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
-  msa: { id: "msa", shortAr: "فصحى (معتدل)", shortEn: "MSA", isYemeni: false, locale: "ar-SA", rate: 1.0, pitch: 1.0 },
+  msa: {
+    id: "msa",
+    shortAr: "فصحى (معتدل)",
+    shortEn: "MSA",
+    isYemeni: false,
+    locale: "ar-SA",
+    rate: 1.0,
+    pitch: 1.0,
+    welcomeAr:
+      "أهلاً وسهلاً بك! أنا رفيقك الذكي وخبير قطع الغيار في **SpareParts-YE**.\n\nأخبرني بنوع سيارتك أو القطعة التي تبحث عنها، أو أرسل **رقم الشاصي (VIN)** أو **صورة القطعة**، وسأساعدك خطوة بخطوة في التوافق ومقارنة الأصلي بالبديل وطلبات التسعيرة.",
+  },
   "ye-sanaani": {
     id: "ye-sanaani",
     shortAr: "يمني · صنعاني",
@@ -251,6 +286,8 @@ const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
     locale: "ar-YE",
     rate: 0.95,
     pitch: 0.97,
+    welcomeAr:
+      "حياك الله يا غالي! أبشر، أنا معك خبير قطع الغيار والمعلم الذكي في **SpareParts-YE**.\n\nقل لي نوع السيارة والموديل والقطعة اللي تدور عليها، أو أرسل **رقم الشاصي (VIN)** أو **صورة القطعة** بالكاميرا، ومافيش مشكلة نضبط لك التوافق والاختيار الصح خطوة بخطوة.",
     slangHint: "Use light, warm, business-appropriate Sana'ani Yemeni phrasing while keeping part-number and fitment details clear.",
   },
   "ye-adeni": {
@@ -261,6 +298,8 @@ const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
     locale: "ar-YE",
     rate: 1.02,
     pitch: 1.04,
+    welcomeAr:
+      "أهلاً بك يا طيب ولا يهمك! أنا معك خبير قطع الغيار والمعلم الذكي في **SpareParts-YE**.\n\nشاركني نوع سيارتك واسم القطعة أو أرسل **رقم الشاصي (VIN)** أو **صورة القطعة**، وحاضر نرتب لك التوافق ومقارنة الأصلي بالتجاري عال العال.",
     slangHint: "Use light, friendly Adeni Yemeni phrasing while keeping auto-parts guidance clear.",
   },
   "ye-hadhrami": {
@@ -271,6 +310,8 @@ const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
     locale: "ar-YE",
     rate: 0.96,
     pitch: 0.98,
+    welcomeAr:
+      "حياك الله وعلى راسي! أبشر بالخير، أنا خبير قطع الغيار والمعلم الذكي في **SpareParts-YE**.\n\nأخبرني بنوع السيارة والقطعة المطلوبة أو أرسل **رقم الشاصي (VIN)** أو **صورة القطعة**، ونمشي معك في فحص التوافق والتسعيرة على أتم وجه.",
     slangHint: "Use light, courteous Hadhrami Yemeni phrasing while keeping parts details clear.",
   },
   "ye-taizzi": {
@@ -281,31 +322,50 @@ const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
     locale: "ar-YE",
     rate: 0.99,
     pitch: 1.02,
+    welcomeAr:
+      "أهلاً وسهلاً ومن عيوني! أنا خبير قطع الغيار والمعلم الذكي في **SpareParts-YE**.\n\nاكتب لي نوع السيارة والقطعة أو أرسل **رقم الشاصي (VIN)** أو **صورة القطعة**، ونتأكد من التوافق ونقارن الخيارات معاً خطوة بخطوة.",
     slangHint: "Use light, approachable Ta'izzi Yemeni phrasing while keeping parts details clear.",
   },
 };
 
+const WELCOME_EN =
+  "Welcome! I'm your **SpareParts-YE** auto-parts specialist & interactive **Teacher AI**.\n\nTell me your vehicle make/model/year and the part you need—or share a **17-char VIN**, **OEM number**, or **part photo**—and I'll guide you step by step on fitment, OEM vs. aftermarket trade-offs, and multi-store RFQs.";
+
+const THINKING_STEPS_AR = [
+  "أفهم طلبك وأحلّل السياق...",
+  "أتحقق من التوافق ورقم الشاصي و OEM...",
+  "أراجع صلاحيات المساحة وبوابة الأمان...",
+  "أجهّز الخطوات والإجابة الواضحة...",
+];
+
+const THINKING_STEPS_EN = [
+  "Understanding your request...",
+  "Checking fitment, VIN & OEM signals...",
+  "Verifying workspace context & safety gate...",
+  "Preparing clear next steps...",
+];
+
 const STARTER_CHIPS: FollowUpChip[] = [
+  {
+    labelEn: "Brake pads: OEM vs. aftermarket",
+    labelAr: "أقمشة فرامل هايلوكس 2018 (أصلي أم بديل؟)",
+    promptEn: "I need front brake pads for a 2018 Hilux diesel—should I pick OEM or Grade-A aftermarket?",
+    promptAr: "أحتاج أقمشة فرامل أمامية لهايلوكس 2018 ديزل، هل الأفضل أصلي أم بديل ممتاز؟",
+    subagent: "fitment_caveat",
+  },
+  {
+    labelEn: "VIN & OEM fitment check",
+    labelAr: "التحقق برقم الشاصي (VIN) و OEM",
+    promptEn: "How do I verify 17-char VIN, OEM part numbers, and part photos before checkout?",
+    promptAr: "كيف أتحقق من رقم الشاصي (VIN) ورقم القطعة (OEM) وصور القطعة قبل الشراء؟",
+    subagent: "vin_oem_lookup",
+  },
   {
     labelEn: "Teacher AI walkthrough",
     labelAr: "جولة المعلم الذكي خطوة بخطوة",
     promptEn: "Walk me step by step through VIN lookup, multi-store RFQs, or onboarding a spare parts store.",
     promptAr: "علّمني خطوة بخطوة كيف أستخدم SpareParts-YE للبحث بالشاصي وطلبات التسعيرة أو تسجيل متجر.",
     subagent: "teacher_ai",
-  },
-  {
-    labelEn: "VIN & fitment check",
-    labelAr: "فحص رقم الشاصي والتوافق",
-    promptEn: "How do I verify VIN, OEM part numbers, and part photos before checkout?",
-    promptAr: "كيف أتحقق من رقم الشاصي (VIN) ورقم OEM وصور القطعة قبل إتمام الطلب؟",
-    subagent: "fitment_caveat",
-  },
-  {
-    labelEn: "Ask in Yemeni Arabic",
-    labelAr: "تحدث باللهجة الصنعانية",
-    promptEn: "كلّمني باللهجة الصنعانية واشرح لي كيف ألاقي قطعة غيار أصلية لسيارتي عبر المنصة.",
-    promptAr: "كلّمني باللهجة الصنعانية واشرح لي كيف ألاقي قطعة غيار أصلية لسيارتي عبر المنصة.",
-    accentSwitch: "ye-sanaani",
   },
 ];
 
@@ -328,7 +388,8 @@ const readStoredAccent = (): ArabicAccentId => {
 const sanitizeForSpeech = (raw: string) =>
   raw
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[*_`#]+/g, " ")
+    .replace(/\|/g, " ")
+    .replace(/[*_`#>]+/g, " ")
     .replace(/[ \t\r]+/g, " ")
     .replace(/\n{2,}/g, "\n")
     .trim();
@@ -399,29 +460,64 @@ const pickVoice = (voices: SpeechSynthesisVoice[], lang: SpeechLang): SpeechSynt
 };
 
 const renderInline = (text: string): React.ReactNode[] =>
-  text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+  text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g).map((part, i) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
-        <strong key={i} className="font-semibold">
+        <strong key={i} className="font-semibold text-slate-950 dark:text-white">
           {part.slice(2, -2)}
         </strong>
       );
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
-        <code key={i} className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono text-[0.88em]">
+        <code
+          key={i}
+          dir="ltr"
+          className="inline-block px-1.5 py-0.5 mx-0.5 rounded-md bg-emerald-950/10 dark:bg-emerald-400/15 text-emerald-900 dark:text-emerald-200 border border-emerald-500/20 font-mono text-[0.86em] align-baseline"
+        >
           {part.slice(1, -1)}
         </code>
       );
     }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={i} className="italic opacity-90">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
     return <React.Fragment key={i}>{part}</React.Fragment>;
   });
+
+const isTableRow = (line: string) => {
+  const t = line.trim();
+  return t.startsWith("|") && t.endsWith("|") && t.split("|").length >= 4;
+};
+
+const isTableDivider = (line: string) => {
+  const cells = line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((c) => c.trim());
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+};
+
+const parseTableCells = (line: string) =>
+  line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((c) => c.trim());
 
 const renderFormatted = (text: string): React.ReactNode => {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
   let paras: string[] = [];
   let bullets: string[] = [];
+  let ordered: Array<{ num: string; text: string }> = [];
+  let quotes: string[] = [];
+
   const flushP = (k: string) => {
     if (!paras.length) return;
     const c = paras.join("\n").trim();
@@ -434,6 +530,7 @@ const renderFormatted = (text: string): React.ReactNode => {
       );
     }
   };
+
   const flushB = (k: string) => {
     if (!bullets.length) return;
     const items = [...bullets];
@@ -448,24 +545,171 @@ const renderFormatted = (text: string): React.ReactNode => {
       </ul>
     );
   };
-  lines.forEach((line, idx) => {
+
+  const flushO = (k: string) => {
+    if (!ordered.length) return;
+    const items = [...ordered];
+    ordered = [];
+    blocks.push(
+      <ol key={k} className="space-y-1.5">
+        {items.map((it, idx) => (
+          <li key={idx} className="flex items-start gap-2 leading-relaxed">
+            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-600/15 dark:bg-emerald-400/20 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+              {it.num}
+            </span>
+            <span dir="auto" style={{ unicodeBidi: "plaintext" }} className="min-w-0 flex-1 break-words">
+              {renderInline(it.text)}
+            </span>
+          </li>
+        ))}
+      </ol>
+    );
+  };
+
+  const flushQ = (k: string) => {
+    if (!quotes.length) return;
+    const content = quotes.join("\n").trim();
+    quotes = [];
+    if (content) {
+      blocks.push(
+        <div
+          key={k}
+          dir="auto"
+          style={{ unicodeBidi: "plaintext" }}
+          className="rounded-lg border-s-2 border-amber-500/80 bg-amber-50/75 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-950 dark:text-amber-100"
+        >
+          {renderInline(content)}
+        </div>
+      );
+    }
+  };
+
+  const flushAll = (k: string) => {
+    flushP(`p_${k}`);
+    flushB(`b_${k}`);
+    flushO(`o_${k}`);
+    flushQ(`q_${k}`);
+  };
+
+  let idx = 0;
+  while (idx < lines.length) {
+    const line = lines[idx];
     const t = line.trim();
+
     if (!t) {
-      flushP(`p_${idx}`);
-      flushB(`b_${idx}`);
-      return;
+      flushAll(String(idx));
+      idx += 1;
+      continue;
     }
-    const m = t.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
-    if (m) {
-      flushP(`p_${idx}`);
-      bullets.push(m[1]);
-    } else {
-      flushB(`b_${idx}`);
-      paras.push(line);
+
+    // Markdown table block
+    if (isTableRow(t) && idx + 1 < lines.length && isTableDivider(lines[idx + 1])) {
+      flushAll(`tbl_${idx}`);
+      const headers = parseTableCells(t);
+      idx += 2;
+      const rows: string[][] = [];
+      while (idx < lines.length && isTableRow(lines[idx])) {
+        rows.push(parseTableCells(lines[idx]));
+        idx += 1;
+      }
+      blocks.push(
+        <div key={`table_${idx}`} className="overflow-x-auto rounded-lg border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 my-1">
+          <table className="w-full text-[11px] border-collapse">
+            <thead>
+              <tr className="bg-emerald-50/90 dark:bg-emerald-950/60 border-b border-slate-200 dark:border-slate-700">
+                {headers.map((h, hIdx) => (
+                  <th
+                    key={hIdx}
+                    dir="auto"
+                    style={{ unicodeBidi: "plaintext" }}
+                    className="px-2 py-1.5 text-start font-bold text-emerald-950 dark:text-emerald-200 whitespace-nowrap"
+                  >
+                    {renderInline(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+              {rows.map((r, rIdx) => (
+                <tr key={rIdx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  {headers.map((_, cIdx) => (
+                    <td
+                      key={cIdx}
+                      dir="auto"
+                      style={{ unicodeBidi: "plaintext" }}
+                      className="px-2 py-1.5 align-top text-slate-800 dark:text-slate-200 leading-snug"
+                    >
+                      {renderInline(r[cIdx] || "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
     }
-  });
-  flushP("p_end");
-  flushB("b_end");
+
+    // Heading
+    const hMatch = t.match(/^#{2,4}\s+(.+)$/);
+    if (hMatch) {
+      flushAll(`h_${idx}`);
+      blocks.push(
+        <div
+          key={`hd_${idx}`}
+          dir="auto"
+          style={{ unicodeBidi: "plaintext" }}
+          className="text-[11.5px] font-extrabold text-emerald-900 dark:text-emerald-300 pt-1"
+        >
+          {renderInline(hMatch[1])}
+        </div>
+      );
+      idx += 1;
+      continue;
+    }
+
+    // Blockquote / caveat callout
+    const qMatch = t.match(/^>\s*(.+)$/);
+    if (qMatch) {
+      flushP(`pq_${idx}`);
+      flushB(`bq_${idx}`);
+      flushO(`oq_${idx}`);
+      quotes.push(qMatch[1]);
+      idx += 1;
+      continue;
+    }
+
+    // Numbered list
+    const oMatch = t.match(/^(\d+)[.)]\s+(.+)$/);
+    if (oMatch) {
+      flushP(`po_${idx}`);
+      flushB(`bo_${idx}`);
+      flushQ(`qo_${idx}`);
+      ordered.push({ num: oMatch[1], text: oMatch[2] });
+      idx += 1;
+      continue;
+    }
+
+    // Unordered bullet
+    const bMatch = t.match(/^[-*•]\s+(.+)$/);
+    if (bMatch) {
+      flushP(`pb_${idx}`);
+      flushO(`ob_${idx}`);
+      flushQ(`qb_${idx}`);
+      bullets.push(bMatch[1]);
+      idx += 1;
+      continue;
+    }
+
+    flushB(`bp_${idx}`);
+    flushO(`op_${idx}`);
+    flushQ(`qp_${idx}`);
+    paras.push(line);
+    idx += 1;
+  }
+
+  flushAll("end");
   return <div className="space-y-1.5">{blocks}</div>;
 };
 
@@ -474,21 +718,27 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
   const [open, setOpen] = useState(false);
   const [teacherMode, setTeacherMode] = useState(false);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [thinkingStepIdx, setThinkingStepIdx] = useState(0);
   const [contextEnvelope, setContextEnvelope] = useState<ContextEnvelope | null>(null);
   const [uiLang, setUiLang] = useState<"ar" | "en">(initialLang || "ar");
   const isAr = uiLang === "ar";
   const [selectedAccent, setSelectedAccent] = useState<ArabicAccentId>(() => readStoredAccent());
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: "welcome_spmp",
-      role: "assistant",
-      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة SpareParts-YE** لقطع غيار السيارات والمعدات. كيف أساعدك اليوم؟",
-      subagent: "teacher_ai",
-      subagentLabelAr: "المعلم الذكي",
-      subagentLabelEn: "Teacher AI",
-      followUpChips: STARTER_CHIPS,
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const initialAccent = readStoredAccent();
+    return [
+      {
+        id: "welcome_spmp",
+        role: "assistant",
+        isWelcome: true,
+        text: (initialLang || "ar") === "ar" ? ACCENT_PROFILES[initialAccent].welcomeAr : WELCOME_EN,
+        subagent: "teacher_ai",
+        subagentLabelAr: "المعلم الذكي · خبير القطع",
+        subagentLabelEn: "Teacher AI · Parts Specialist",
+        followUpChips: STARTER_CHIPS,
+      },
+    ];
+  });
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isSending, setIsSending] = useState(false);
@@ -498,6 +748,14 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
   const [isListening, setIsListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState("");
   const [autoSendVoice, setAutoSendVoice] = useState(false);
+  const [autoReadReplies, setAutoReadReplies] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(AUTO_READ_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [pendingGate, setPendingGate] = useState<SparePartsConfirmationGate | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -508,11 +766,34 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
   const speechRecognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const voiceTranscriptRef = useRef("");
   const backendTtsUnavailableRef = useRef(false);
+  const autoReadRef = useRef(autoReadReplies);
   const sessionRef = useRef(0);
 
   useEffect(() => {
     setUiLang(initialLang || "ar");
   }, [initialLang]);
+
+  // Keep the initial welcome bubble aligned with selected language & Yemeni dialect until user starts chatting
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length !== 1 || !prev[0].isWelcome) return prev;
+      const nextText = isAr ? ACCENT_PROFILES[selectedAccent].welcomeAr : WELCOME_EN;
+      if (prev[0].text === nextText) return prev;
+      return [{ ...prev[0], text: nextText }];
+    });
+  }, [isAr, selectedAccent]);
+
+  // Rotate realistic thinking status labels while waiting for reply
+  useEffect(() => {
+    if (!isSending) {
+      setThinkingStepIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setThinkingStepIdx((prev) => (prev + 1) % THINKING_STEPS_AR.length);
+    }, 1450);
+    return () => window.clearInterval(timer);
+  }, [isSending]);
 
   const buildAuthHeaders = useCallback((json = false): Record<string, string> => {
     const h: Record<string, string> = {};
@@ -538,21 +819,20 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
       const data = (await res.json()) as {
         contextEnvelope?: ContextEnvelope;
         followUpChips?: FollowUpChip[];
+        suggestedActions?: FollowUpChip[];
         actionChips?: ActionChip[];
       };
       if (data.contextEnvelope) {
         setContextEnvelope(data.contextEnvelope);
-        if (Array.isArray(data.followUpChips) && data.followUpChips.length > 0) {
+        const chips = data.followUpChips || data.suggestedActions;
+        if (Array.isArray(chips) && chips.length > 0) {
           setMessages((prev) => {
-            if (!prev.length) return prev;
-            const last = prev[prev.length - 1];
-            if (last.role !== "assistant") return prev;
+            if (prev.length !== 1 || !prev[0].isWelcome) return prev;
             return [
-              ...prev.slice(0, -1),
               {
-                ...last,
-                followUpChips: data.followUpChips!.slice(0, 3),
-                actionChips: data.actionChips?.slice(0, 3) ?? last.actionChips,
+                ...prev[0],
+                followUpChips: chips.slice(0, 3),
+                actionChips: data.actionChips?.slice(0, 3) ?? prev[0].actionChips,
               },
             ];
           });
@@ -576,8 +856,17 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
   }, [selectedAccent]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isSending, open]);
+    autoReadRef.current = autoReadReplies;
+    try {
+      window.localStorage.setItem(AUTO_READ_STORAGE_KEY, autoReadReplies ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }, [autoReadReplies]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, isSending, open, pendingGate]);
 
   useEffect(() => {
     return () => {
@@ -605,7 +894,11 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     setSpeakingId(null);
   };
 
-  const speakBrowser = async (msgId: string, text: string): Promise<boolean> => {
+  const speakBrowser = async (
+    msgId: string,
+    text: string,
+    override?: { locale?: string; rate?: number; pitch?: number }
+  ): Promise<boolean> => {
     if (!isSpeechSupported()) {
       setVoiceUnavailable(true);
       return false;
@@ -632,9 +925,9 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
       const u = new SpeechSynthesisUtterance(seg.text);
       const voice = pickVoice(voices, seg.lang);
       if (seg.lang === "ar") {
-        u.lang = voice?.lang || profile.locale;
-        u.rate = profile.rate;
-        u.pitch = profile.pitch;
+        u.lang = voice?.lang || override?.locale || profile.locale;
+        u.rate = override?.rate ?? profile.rate;
+        u.pitch = override?.pitch ?? profile.pitch;
       } else {
         u.lang = voice?.lang || "en-US";
         u.rate = 1.0;
@@ -656,7 +949,11 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     return true;
   };
 
-  const handleSpeak = async (msg: ChatMessage) => {
+  const handleSpeak = async (
+    msg: ChatMessage,
+    accentOverride?: ArabicAccentId,
+    speechTextOverride?: string
+  ) => {
     if (speakingId === msg.id) {
       stopSpeech();
       return;
@@ -664,58 +961,118 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     stopSpeech();
     setNotice(null);
 
-    const playUrl = (url: string) => {
+    const activeAccent = accentOverride ?? selectedAccent;
+    const spokenSource = sanitizeForSpeech(speechTextOverride || msg.speechText || msg.text).slice(0, 950);
+    if (!spokenSource) return;
+
+    const fallbackToBrowser = async (override?: { locale?: string; rate?: number; pitch?: number }) => {
+      activeAudioRef.current = null;
+      const ok = await speakBrowser(msg.id, spokenSource, override);
+      if (!ok) {
+        setSpeakingId(null);
+        setVoiceUnavailable(true);
+      }
+    };
+
+    const playUrl = (url: string, override?: { locale?: string; rate?: number; pitch?: number }) => {
       const a = new Audio(url);
       activeAudioRef.current = a;
       setSpeakingId(msg.id);
-      a.onended = () => setSpeakingId(null);
-      a.onerror = () => setSpeakingId(null);
-      void a.play().catch(() => setSpeakingId(null));
+      let fellBack = false;
+      const triggerFallback = () => {
+        if (fellBack) return;
+        fellBack = true;
+        if (activeAudioRef.current === a) {
+          void fallbackToBrowser(override);
+        }
+      };
+      a.onended = () => {
+        if (activeAudioRef.current === a) activeAudioRef.current = null;
+        setSpeakingId((curr) => (curr === msg.id ? null : curr));
+      };
+      a.onerror = triggerFallback;
+      void a.play().catch(triggerFallback);
     };
 
-    if (msg.voiceAudioDataUrl && msg.voiceAudioAccent === selectedAccent) {
-      playUrl(msg.voiceAudioDataUrl);
+    const profile = ACCENT_PROFILES[activeAccent];
+    const defaultBrowserOverride = {
+      locale: isAr ? "ar-YE" : "en-US",
+      rate: isAr ? profile.rate : 1.0,
+      pitch: isAr ? profile.pitch : 1.0,
+    };
+
+    if (msg.voiceAudioDataUrl && msg.voiceAudioAccent === activeAccent) {
+      playUrl(msg.voiceAudioDataUrl, defaultBrowserOverride);
       return;
     }
 
+    let browserOverride: { locale?: string; rate?: number; pitch?: number } = defaultBrowserOverride;
+
     if (!backendTtsUnavailableRef.current) {
-      const profile = ACCENT_PROFILES[selectedAccent];
       setLoadingTtsId(msg.id);
       try {
         const res = await fetch("/api/ai/concierge-tts", {
           method: "POST",
           headers: buildAuthHeaders(true),
           body: JSON.stringify({
-            text: sanitizeForSpeech(msg.text).slice(0, 950),
+            text: spokenSource,
             voice: "Kore",
-            accent: selectedAccent,
-            ...(profile.isYemeni ? { locale: "ar-YE" } : {}),
+            accent: activeAccent,
+            voiceAccent: activeAccent,
+            locale: isAr ? "ar-YE" : "en-US",
+            language: uiLang,
+            uiLang,
           }),
         });
         if (res.status === 404 || res.status === 501 || res.status === 503) {
           backendTtsUnavailableRef.current = true;
         }
-        const data = (await res.json().catch(() => ({}))) as { audioDataUrl?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          audioDataUrl?: string | null;
+          fallback?: boolean;
+          locale?: string;
+          rate?: number;
+          pitch?: number;
+          speechText?: string;
+        };
+        if (res.ok && data.locale) {
+          browserOverride = {
+            locale: data.locale,
+            rate: data.rate ?? defaultBrowserOverride.rate,
+            pitch: data.pitch ?? defaultBrowserOverride.pitch,
+          };
+        }
         if (res.ok && data.audioDataUrl) {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === msg.id
-                ? { ...m, voiceAudioDataUrl: data.audioDataUrl, voiceAudioAccent: selectedAccent }
+                ? { ...m, voiceAudioDataUrl: data.audioDataUrl || undefined, voiceAudioAccent: activeAccent }
                 : m
             )
           );
-          playUrl(data.audioDataUrl);
+          playUrl(data.audioDataUrl, browserOverride);
           return;
         }
       } catch {
-        // fallback to speechSynthesis
+        // fallback to browser speechSynthesis
       } finally {
         setLoadingTtsId(null);
       }
     }
 
-    const ok = await speakBrowser(msg.id, msg.text);
-    if (!ok) setVoiceUnavailable(true);
+    await fallbackToBrowser(browserOverride);
+  };
+
+  const handleCopyMessage = async (msg: ChatMessage) => {
+    try {
+      await navigator.clipboard.writeText(msg.text);
+      setCopiedId(msg.id);
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === msg.id ? null : curr));
+      }, 1800);
+    } catch {
+      setNotice(isAr ? "تعذر النسخ التلقائي — يمكنك تحديد النص يدوياً." : "Could not copy automatically — please select text manually.");
+    }
   };
 
   const handleAttach = (files: FileList | null) => {
@@ -811,6 +1168,7 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     }
 
     try {
+      stopSpeech();
       const recognition = new SpeechRecCtor();
       recognition.lang = isAr ? "ar-YE" : "en-US";
       recognition.continuous = false;
@@ -876,20 +1234,25 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     overrideText?: string,
     accentOverride?: ArabicAccentId,
     subagentOverride?: string,
-    options?: { bypassClientGate?: boolean }
+    options?: { bypassClientGate?: boolean; langOverride?: "ar" | "en" }
   ) => {
     const query = (overrideText ?? input).trim();
     const pendingAtts = [...attachments];
     if (!query && pendingAtts.length === 0) return;
     if (isSending) return;
 
+    const effectiveLang = options?.langOverride ?? uiLang;
+    if (options?.langOverride && options.langOverride !== uiLang) {
+      setUiLang(options.langOverride);
+    }
+
     if (!options?.bypassClientGate && query) {
       const wsLabel = contextEnvelope?.workspaceLabel || activeStoreSlug || "SpareParts-YE";
       const roleLabel = contextEnvelope
-        ? isAr
+        ? effectiveLang === "ar"
           ? contextEnvelope.displayRoleAr
           : contextEnvelope.displayRoleEn
-        : isAr
+        : effectiveLang === "ar"
         ? "زائر"
         : "Visitor";
       const clientGate = detectClientWriteGate(query, wsLabel, roleLabel, "chat");
@@ -909,11 +1272,14 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     const userMsg: ChatMessage = {
       id: nextClientId("u"),
       role: "user",
-      text: query || (isAr ? "تحليل صورة القطعة المرفقة." : "Analyze attached part image."),
+      text: query || (effectiveLang === "ar" ? "تحليل صورة القطعة المرفقة." : "Analyze attached part image."),
       attachments: pendingAtts.map((a) => ({ name: a.name, mimeType: a.mimeType, dataUrl: a.dataUrl })),
     };
 
-    const historyPayload = messages.slice(-12).map((m) => ({ role: m.role, text: m.text }));
+    const historyPayload = messages
+      .filter((m) => !m.isWelcome)
+      .slice(-12)
+      .map((m) => ({ role: m.role, text: m.text }));
     setMessages((prev) => [...prev, userMsg]);
     setIsSending(true);
 
@@ -925,8 +1291,11 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
         credentials: "include",
         body: JSON.stringify({
           message: query,
-          uiLang,
+          language: effectiveLang,
+          uiLang: effectiveLang,
+          accent: effectiveAccent,
           voiceAccent: effectiveAccent,
+          locale: effectiveLang === "ar" ? "ar-YE" : "en-US",
           activeScreen: activeShell,
           storeSlug: activeStoreSlug || undefined,
           teacherMode: teacherMode || subagentOverride === "teacher_ai",
@@ -938,10 +1307,12 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
       });
       const data = (await res.json().catch(() => ({}))) as {
         reply?: string;
+        speechFriendlyReply?: string;
         subagent?: string;
         subagentLabelAr?: string;
         subagentLabelEn?: string;
         followUpChips?: FollowUpChip[];
+        suggestedActions?: FollowUpChip[];
         actionChips?: ActionChip[];
         executionTrace?: ExecutionTrace;
         confirmationGate?: {
@@ -973,25 +1344,30 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
           source: "server",
         });
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextClientId("a"),
-          role: "assistant",
-          text:
-            data.reply ||
-            (isAr ? "عذراً، لم أتمكن من صياغة الرد الآن." : "Sorry, I couldn't generate a reply right now."),
-          subagent: data.subagent,
-          subagentLabelAr: data.subagentLabelAr,
-          subagentLabelEn: data.subagentLabelEn,
-          followUpChips:
-            Array.isArray(data.followUpChips) && data.followUpChips.length > 0
-              ? data.followUpChips.slice(0, 3)
-              : STARTER_CHIPS,
-          actionChips: Array.isArray(data.actionChips) ? data.actionChips.slice(0, 3) : undefined,
-          executionTrace: data.executionTrace,
-        },
-      ]);
+      const nextChips =
+        Array.isArray(data.followUpChips) && data.followUpChips.length > 0
+          ? data.followUpChips
+          : Array.isArray(data.suggestedActions) && data.suggestedActions.length > 0
+          ? data.suggestedActions
+          : STARTER_CHIPS;
+      const assistantMsg: ChatMessage = {
+        id: nextClientId("a"),
+        role: "assistant",
+        text:
+          data.reply ||
+          (isAr ? "عذراً، لم أتمكن من صياغة الرد الآن." : "Sorry, I couldn't generate a reply right now."),
+        speechText: data.speechFriendlyReply,
+        subagent: data.subagent,
+        subagentLabelAr: data.subagentLabelAr,
+        subagentLabelEn: data.subagentLabelEn,
+        followUpChips: nextChips.slice(0, 3),
+        actionChips: Array.isArray(data.actionChips) ? data.actionChips.slice(0, 3) : undefined,
+        executionTrace: data.executionTrace,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      if (autoReadRef.current && assistantMsg.text) {
+        void handleSpeak(assistantMsg, effectiveAccent, assistantMsg.speechText || assistantMsg.text);
+      }
     } catch {
       setNotice(isAr ? "تعذر الاتصال بالمساعد حالياً." : "Unable to reach the assistant right now.");
     } finally {
@@ -1007,6 +1383,20 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
     ? `زائر · ${activeStoreSlug || "SpareParts-YE"} · ${activeShell}`
     : `Visitor · ${activeStoreSlug || "SpareParts-YE"} · ${activeShell}`;
 
+  const thinkingLabel = isAr
+    ? THINKING_STEPS_AR[thinkingStepIdx % THINKING_STEPS_AR.length]
+    : THINKING_STEPS_EN[thinkingStepIdx % THINKING_STEPS_EN.length];
+
+  const getGateBadgeClass = (gateStatus?: string, safetyTier?: string) => {
+    if (gateStatus === "rbac_blocked" || safetyTier === "restricted_denied") {
+      return "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200 border-rose-200 dark:border-rose-800";
+    }
+    if (gateStatus === "pending_confirmation" || safetyTier === "confirmation_required") {
+      return "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700";
+    }
+    return "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800";
+  };
+
   return (
     <div
       data-testid="spareparts-unified-ai-widget"
@@ -1019,41 +1409,80 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
           data-testid="spareparts-unified-ai-launcher"
           onClick={() => setOpen(true)}
           aria-label={isAr ? "فتح المساعد الذكي والمعلم لـ SpareParts-YE" : "Open SpareParts-YE Unified AI & Teacher"}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xl border border-emerald-500/40 transition-all"
+          className="group inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] text-white text-xs font-bold shadow-xl border border-emerald-400/40 transition-all"
         >
-          <Sparkles className="w-4 h-4" />
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-200" />
+          </span>
+          <Sparkles className="w-4 h-4 transition-transform group-hover:rotate-12" />
           <span>{isAr ? "المساعد الذكي · المعلم" : "AI Assistant · Teacher"}</span>
         </button>
       ) : (
         <div
           data-testid="spareparts-unified-ai-drawer"
-          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
+          className="w-[min(94vw,444px)] h-[min(82vh,640px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200/90 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
         >
-          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 space-y-2 shrink-0">
+          {/* Clean 2-row RTL-safe header */}
+          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-b from-emerald-50/75 to-slate-50/95 dark:from-emerald-950/45 dark:to-slate-900 space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
-                <h2 className="text-xs font-bold truncate">
-                  {isAr ? "المساعد الذكي · SpareParts-YE" : "SpareParts-YE Unified AI"}
-                </h2>
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-sm shrink-0">
+                  <Wrench className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[12.5px] font-extrabold leading-tight text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                    <span>{isAr ? "المساعد الذكي" : "Unified AI"}</span>
+                    <span className="text-slate-400 dark:text-slate-500">·</span>
+                    <span dir="ltr" className="text-emerald-700 dark:text-emerald-400">SpareParts-YE</span>
+                  </h2>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
+                    {isAr ? "خبير قطع الغيار والورش · المعلم الذكي" : "Auto-Parts Specialist · Teacher AI"}
+                  </p>
+                </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <select
-                  value={selectedAccent}
-                  onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
-                  aria-label={isAr ? "اللهجة الصوتية" : "Voice accent"}
-                  className="max-w-[106px] truncate px-1.5 py-1 text-[10px] font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md"
+                <button
+                  type="button"
+                  data-testid="spareparts-ai-header-listen-btn"
+                  onClick={() => {
+                    if (speakingId) {
+                      stopSpeech();
+                      return;
+                    }
+                    const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+                    if (latestAssistant) void handleSpeak(latestAssistant);
+                  }}
+                  disabled={Boolean(loadingTtsId) || voiceUnavailable}
+                  title={speakingId ? (isAr ? "إيقاف الصوت" : "Stop speaking") : isAr ? "استماع لآخر رد" : "Listen to latest reply"}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold rounded-lg border transition-colors disabled:opacity-50 ${
+                    speakingId
+                      ? "bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200"
+                      : "border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+                  }`}
                 >
-                  {ACCENT_ORDER.map((id) => (
-                    <option key={id} value={id}>
-                      {isAr ? ACCENT_PROFILES[id].shortAr : ACCENT_PROFILES[id].shortEn}
-                    </option>
-                  ))}
-                </select>
+                  {loadingTtsId ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : speakingId ? (
+                    <>
+                      <span className="inline-flex items-end gap-0.5 h-2.5" aria-hidden="true">
+                        <span className="w-0.5 h-2 bg-rose-600 rounded-full animate-pulse" />
+                        <span className="w-0.5 h-2.5 bg-rose-600 rounded-full animate-bounce" />
+                        <span className="w-0.5 h-1.5 bg-rose-600 rounded-full animate-pulse" />
+                      </span>
+                      <span>{isAr ? "إيقاف" : "Stop"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3 h-3" />
+                      <span>{isAr ? "استماع" : "Listen"}</span>
+                    </>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => setUiLang((l) => (l === "ar" ? "en" : "ar"))}
-                  className="px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100"
+                  className="px-2 py-1 text-[10px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                 >
                   {isAr ? "EN" : "عربي"}
                 </button>
@@ -1064,96 +1493,156 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                     setOpen(false);
                   }}
                   aria-label={isAr ? "إغلاق" : "Close"}
-                  className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <span
-                data-testid="spareparts-ai-context-badge"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200 truncate"
-                title={liveBadgeText}
-              >
-                <ShieldCheck className="w-3 h-3 shrink-0" />
-                <span className="truncate">{liveBadgeText}</span>
-              </span>
-              <button
-                type="button"
-                data-testid="spareparts-ai-teacher-toggle"
-                onClick={() => {
-                  const next = !teacherMode;
-                  setTeacherMode(next);
-                  if (next) {
-                    void handleSend(
-                      isAr
-                        ? "علّمني خطوة بخطوة البحث برقم الشاصي وفحص التوافق ورفع صور القطع."
-                        : "Teach me step by step how to run VIN lookup, fitment checks, and upload part media.",
-                      undefined,
-                      "teacher_ai"
-                    );
-                  }
-                }}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 transition-colors ${
-                  teacherMode
-                    ? "bg-amber-500 text-slate-950 border-amber-500"
-                    : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-100"
-                }`}
-              >
-                <GraduationCap className="w-3 h-3" />
-                <span>{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
-              </button>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <span
+                  data-testid="spareparts-ai-context-badge"
+                  dir="auto"
+                  style={{ unicodeBidi: "plaintext" }}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200 min-w-0 flex-1"
+                  title={liveBadgeText}
+                >
+                  <ShieldCheck className="w-3 h-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span className="truncate">{liveBadgeText}</span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="spareparts-ai-teacher-toggle"
+                  onClick={() => {
+                    const next = !teacherMode;
+                    setTeacherMode(next);
+                    if (next) {
+                      void handleSend(
+                        isAr
+                          ? "علّمني خطوة بخطوة البحث برقم الشاصي وفحص التوافق ورفع صور القطع."
+                          : "Teach me step by step how to run VIN lookup, fitment checks, and upload part media.",
+                        undefined,
+                        "teacher_ai"
+                      );
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0 transition-all active:scale-95 ${
+                    teacherMode
+                      ? "bg-amber-500 text-slate-950 border-amber-500 shadow-sm"
+                      : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-100"
+                  }`}
+                >
+                  <GraduationCap className="w-3 h-3" />
+                  <span>{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                  {isAr ? "اللهجة:" : "Dialect:"}
+                </span>
+                <select
+                  data-testid="spareparts-ai-accent-select"
+                  value={selectedAccent}
+                  onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
+                  aria-label={isAr ? "اللهجة الصوتية والمحادثة" : "Voice & chat dialect"}
+                  className="flex-1 min-w-0 px-2.5 py-1 text-[10.5px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  {ACCENT_ORDER.map((id) => (
+                    <option key={id} value={id}>
+                      {isAr ? ACCENT_PROFILES[id].shortAr : ACCENT_PROFILES[id].shortEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+          {/* Messages stream */}
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs scroll-smooth">
             {messages.map((msg) => {
               const isUser = msg.role === "user";
               const isLatest = msg.id === messages[messages.length - 1]?.id;
+              const trace = msg.executionTrace;
+              const isTraceOpen = Boolean(expandedTraces[msg.id]);
               return (
                 <div key={msg.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div
-                    className={`max-w-[92%] rounded-xl px-3.5 py-2.5 ${
+                    className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 shadow-sm ${
                       isUser
-                        ? "bg-emerald-700 text-white"
-                        : "bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/80"
+                        ? "bg-emerald-700 text-white rounded-ee-sm"
+                        : msg.isWelcome
+                        ? "bg-gradient-to-br from-emerald-50/85 via-white to-slate-50 dark:from-emerald-950/45 dark:via-slate-900 dark:to-slate-900 text-slate-900 dark:text-slate-100 border border-emerald-200/80 dark:border-emerald-800/70 rounded-es-sm"
+                        : "bg-slate-50 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 border border-slate-200/85 dark:border-slate-700/80 rounded-es-sm"
                     }`}
                   >
                     {!isUser && (
-                      <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200/70 dark:border-slate-700/70 text-[10px] text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
-                          {msg.subagent === "teacher_ai" && <GraduationCap className="w-3 h-3 text-amber-600" />}
-                          <span>
+                      <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-slate-200/70 dark:border-slate-700/70 text-[10px] text-slate-500 dark:text-slate-400">
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 min-w-0">
+                          {msg.subagent === "teacher_ai" ? (
+                            <GraduationCap className="w-3 h-3 text-amber-600 shrink-0" />
+                          ) : (
+                            <Sparkles className="w-3 h-3 text-emerald-600 shrink-0" />
+                          )}
+                          <span className="truncate">
                             {isAr ? msg.subagentLabelAr || "المساعد الذكي" : msg.subagentLabelEn || "SpareParts-YE AI"}
                           </span>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleSpeak(msg)}
-                          disabled={loadingTtsId === msg.id || voiceUnavailable}
-                          className="inline-flex items-center gap-1 hover:text-emerald-700 disabled:opacity-50"
-                        >
-                          {loadingTtsId === msg.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : voiceUnavailable ? (
-                            <VolumeX className="w-3 h-3" />
-                          ) : speakingId === msg.id ? (
-                            <Square className="w-2.5 h-2.5 fill-current" />
-                          ) : (
-                            <Volume2 className="w-3 h-3" />
-                          )}
-                          <span>
-                            {voiceUnavailable
-                              ? isAr ? "الصوت غير متاح" : "Voice unavailable"
-                              : speakingId === msg.id
-                              ? isAr ? "إيقاف" : "Stop"
-                              : isAr ? "استماع" : "Listen"}
-                          </span>
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMessage(msg)}
+                            title={isAr ? "نسخ الرد" : "Copy reply"}
+                            className="inline-flex items-center gap-0.5 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                <span className="text-emerald-700 dark:text-emerald-400">{isAr ? "نُسخ" : "Copied"}</span>
+                              </>
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSpeak(msg)}
+                            disabled={loadingTtsId === msg.id || voiceUnavailable}
+                            className={`inline-flex items-center gap-1 disabled:opacity-50 transition-colors ${
+                              speakingId === msg.id
+                                ? "text-rose-600 dark:text-rose-400 font-bold"
+                                : "hover:text-emerald-700 dark:hover:text-emerald-300"
+                            }`}
+                          >
+                            {loadingTtsId === msg.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : voiceUnavailable ? (
+                              <VolumeX className="w-3 h-3" />
+                            ) : speakingId === msg.id ? (
+                              <>
+                                <Square className="w-2.5 h-2.5 fill-current text-rose-600" />
+                                <span className="inline-flex items-end gap-0.5 h-2.5" aria-hidden="true">
+                                  <span className="w-0.5 h-1.5 bg-rose-500 rounded-full animate-pulse" />
+                                  <span className="w-0.5 h-2.5 bg-rose-600 rounded-full animate-bounce" />
+                                  <span className="w-0.5 h-2 bg-rose-500 rounded-full animate-pulse" />
+                                </span>
+                              </>
+                            ) : (
+                              <Volume2 className="w-3 h-3" />
+                            )}
+                            <span>
+                              {voiceUnavailable
+                                ? isAr ? "الصوت غير متاح" : "Voice unavailable"
+                                : speakingId === msg.id
+                                ? isAr ? "إيقاف" : "Stop"
+                                : isAr ? "استماع" : "Listen"}
+                            </span>
+                          </button>
+                        </div>
                       </div>
                     )}
+
                     {msg.attachments && msg.attachments.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mb-2">
                         {msg.attachments.map((att, idx) =>
@@ -1176,31 +1665,117 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                         )}
                       </div>
                     )}
+
                     <div dir="auto" style={{ unicodeBidi: "plaintext" }}>
                       {renderFormatted(msg.text)}
                     </div>
 
-                    {!isUser && msg.executionTrace && (
-                      <div className="mt-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedTraces((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
-                          }
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                        >
-                          {expandedTraces[msg.id] ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                          <Cpu className="w-3 h-3" />
-                          <span>{isAr ? "تتبع الاستدلال والتنفيذ" : "Reasoning / Execution Trace"}</span>
-                        </button>
-                        {expandedTraces[msg.id] && (
-                          <div className="mt-1.5 p-2 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[10px] font-mono space-y-0.5 text-slate-600 dark:text-slate-300">
-                            <div>Intent: {msg.executionTrace.intent}</div>
-                            <div>Subagent: {isAr ? msg.executionTrace.subagentLabelAr : msg.executionTrace.subagentLabelEn}</div>
-                            <div>Target: {msg.executionTrace.targetRouteOrModal}</div>
-                            <div>Safety: {msg.executionTrace.safetyTier}</div>
-                            <div>Identity: {msg.executionTrace.identityScope}</div>
-                            <div>Workspace: {msg.executionTrace.workspaceScope}</div>
+                    {/* Collapsible Reasoning & Execution Trace drawer */}
+                    {!isUser && trace && (
+                      <div
+                        data-testid="spareparts-reasoning-trace"
+                        className="mt-2.5 pt-2 border-t border-slate-200/75 dark:border-slate-700/75"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTraces((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                            }
+                            className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-300 transition-colors"
+                          >
+                            {isTraceOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <Cpu className="w-3 h-3" />
+                            <span>{isAr ? "خطوات التفكير والتنفيذ" : "Reasoning & Trace"}</span>
+                          </button>
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold border ${getGateBadgeClass(
+                              trace.gateStatus,
+                              trace.safetyTier
+                            )}`}
+                          >
+                            {isAr
+                              ? trace.gateStatusLabelAr || trace.safetyTier
+                              : trace.gateStatusLabelEn || trace.safetyTier}
+                          </span>
+                        </div>
+
+                        {isTraceOpen && (
+                          <div className="mt-2 p-2.5 rounded-xl bg-white/95 dark:bg-slate-950/90 border border-slate-200 dark:border-slate-700/80 text-[10.5px] space-y-2 text-slate-700 dark:text-slate-300">
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <div className="rounded-lg bg-slate-50 dark:bg-slate-900 px-2 py-1 border border-slate-200/70 dark:border-slate-800">
+                                <div className="text-[9px] text-slate-400 font-semibold">
+                                  {isAr ? "النية المكتشفة" : "Matched Intent"}
+                                </div>
+                                <div dir="ltr" className="font-mono text-[10px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                                  {trace.intent}
+                                </div>
+                              </div>
+                              <div className="rounded-lg bg-slate-50 dark:bg-slate-900 px-2 py-1 border border-slate-200/70 dark:border-slate-800">
+                                <div className="text-[9px] text-slate-400 font-semibold">
+                                  {isAr ? "الدور ومساحة العمل" : "Role & Workspace"}
+                                </div>
+                                <div className="font-semibold text-[10px] text-slate-900 dark:text-slate-100 truncate">
+                                  {isAr
+                                    ? `${trace.activeRoleAr || trace.identityScope} · ${trace.workspaceLabel || trace.workspaceScope}`
+                                    : `${trace.activeRoleEn || trace.identityScope} · ${trace.workspaceLabel || trace.workspaceScope}`}
+                                </div>
+                              </div>
+                            </div>
+
+                            {((isAr ? trace.contextSignalsAr : trace.contextSignalsEn) || []).length > 0 && (
+                              <div>
+                                <div className="text-[9.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                                  {isAr ? "إشارات السياق المستخدمة:" : "Context signals used:"}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {((isAr ? trace.contextSignalsAr : trace.contextSignalsEn) || []).map((sig, sIdx) => (
+                                    <span
+                                      key={sIdx}
+                                      dir="auto"
+                                      style={{ unicodeBidi: "plaintext" }}
+                                      className="px-1.5 py-0.5 rounded-md bg-emerald-50/80 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/70 text-[9.5px] text-emerald-900 dark:text-emerald-200"
+                                    >
+                                      {sig}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {((isAr ? trace.reasoningStepsAr : trace.reasoningStepsEn) || []).length > 0 && (
+                              <div>
+                                <div className="text-[9.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                                  {isAr ? "ملخص خطوات التفكير:" : "Reasoning summary:"}
+                                </div>
+                                <ol className="space-y-1">
+                                  {((isAr ? trace.reasoningStepsAr : trace.reasoningStepsEn) || []).map((st, stIdx) => (
+                                    <li key={stIdx} className="flex items-start gap-1.5 leading-snug">
+                                      <span className="font-mono text-[9.5px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                        {stIdx + 1}.
+                                      </span>
+                                      <span dir="auto" style={{ unicodeBidi: "plaintext" }}>
+                                        {st}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ol>
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-slate-800 text-[9.5px] text-slate-400">
+                              <span>
+                                {isAr ? "الوحدة:" : "Agent:"}{" "}
+                                <strong className="text-slate-600 dark:text-slate-300">
+                                  {isAr ? trace.subagentLabelAr : trace.subagentLabelEn}
+                                </strong>
+                              </span>
+                              {trace.modelUsed && (
+                                <span dir="ltr" className="font-mono text-[9px]">
+                                  {trace.modelUsed}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1208,13 +1783,13 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                   </div>
 
                   {!isUser && !isSending && isLatest && msg.actionChips && msg.actionChips.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[94%]">
+                    <div className="mt-2 flex flex-wrap gap-1.5 max-w-[96%]">
                       {msg.actionChips.slice(0, 3).map((ac) => (
                         <button
                           key={ac.id}
                           type="button"
                           onClick={() => handleActionChip(ac)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10.5px] font-bold bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 hover:-translate-y-0.5 active:scale-[0.98] shadow-sm transition-all"
                         >
                           <Compass className="w-3 h-3" />
                           <span>{isAr ? ac.labelAr : ac.labelEn}</span>
@@ -1224,22 +1799,25 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                   )}
 
                   {!isUser && !isSending && isLatest && msg.followUpChips && msg.followUpChips.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[94%]">
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[96%]">
                       {msg.followUpChips.slice(0, 3).map((ch, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() =>
                             void handleSend(
-                              isAr ? ch.promptAr : ch.promptEn,
+                              ch.langSwitch === "en" ? ch.promptEn : isAr ? ch.promptAr : ch.promptEn,
                               ch.accentSwitch,
-                              ch.subagent
+                              ch.subagent,
+                              ch.langSwitch ? { langOverride: ch.langSwitch } : undefined
                             )
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-colors"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[10.5px] font-medium bg-emerald-50/90 dark:bg-emerald-950/55 text-emerald-900 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 hover:border-emerald-300 hover:-translate-y-0.5 active:scale-[0.98] transition-all text-start"
                         >
-                          <Sparkles className="w-2.5 h-2.5 opacity-75" />
-                          <span>{isAr ? ch.labelAr : ch.labelEn}</span>
+                          <Sparkles className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span dir="auto" style={{ unicodeBidi: "plaintext" }}>
+                            {isAr ? ch.labelAr : ch.labelEn}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -1247,15 +1825,20 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                 </div>
               );
             })}
+
+            {/* Animated thinking / typing indicator with rotating domain status labels */}
             {isSending && (
-              <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
-                <Sparkles className="w-3 h-3 text-emerald-600 animate-pulse" />
-                <span className="inline-flex gap-1" aria-hidden="true">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "0ms" }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "150ms" }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" style={{ animationDelay: "300ms" }} />
+              <div
+                data-testid="spareparts-thinking-indicator"
+                className="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl rounded-es-sm bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/70 text-[11px] text-emerald-900 dark:text-emerald-200 shadow-sm"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 animate-pulse shrink-0" />
+                <span className="inline-flex gap-1 shrink-0" aria-hidden="true">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-bounce" style={{ animationDelay: "0ms" }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-bounce" style={{ animationDelay: "150ms" }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-bounce" style={{ animationDelay: "300ms" }} />
                 </span>
-                <span>{isAr ? "يفكّر ويكتب الرد..." : "Thinking..."}</span>
+                <span className="font-medium transition-opacity duration-300">{thinkingLabel}</span>
               </div>
             )}
             <div ref={bottomRef} />
@@ -1295,7 +1878,7 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                 {isAr ? pendingGate.summaryAr : pendingGate.summaryEn}
               </p>
               {pendingGate.fields.length > 0 && (
-                <div className="grid grid-cols-3 gap-1 text-[10px]">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 text-[10px]">
                   {pendingGate.fields.map((f, idx) => (
                     <div
                       key={idx}
@@ -1375,7 +1958,7 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
 
           {notice && (
             <div className="mx-3 mb-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300 flex items-center justify-between gap-2">
-              <span>{notice}</span>
+              <span dir="auto" style={{ unicodeBidi: "plaintext" }}>{notice}</span>
               <button type="button" onClick={() => setNotice(null)}>
                 <X className="w-3 h-3" />
               </button>
@@ -1433,10 +2016,34 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                   data-testid="spareparts-ai-camera-btn"
                   onClick={() => cameraInputRef.current?.click()}
                   title={isAr ? "تصوير قطعة غيار أو رقم OEM بالكاميرا" : "Snap part or OEM number photo"}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium transition-colors"
                 >
                   <Camera className="w-3 h-3 text-emerald-600" />
                   <span>{isAr ? "تصوير قطعة" : "Part Photo"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="spareparts-ai-autoread-toggle"
+                  onClick={() => {
+                    setAutoReadReplies((v) => {
+                      const next = !v;
+                      if (!next) stopSpeech();
+                      return next;
+                    });
+                  }}
+                  title={
+                    isAr
+                      ? "تشغيل/إيقاف القراءة الصوتية التلقائية للردود (محادثة صوتية تفاعلية)"
+                      : "Toggle automatic voice playback for assistant replies"
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border font-medium transition-colors ${
+                    autoReadReplies
+                      ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200"
+                      : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  <Volume2 className="w-3 h-3" />
+                  <span>{isAr ? (autoReadReplies ? "نطق تلقائي" : "نطق يدوي") : autoReadReplies ? "Auto-Read" : "Manual Audio"}</span>
                 </button>
                 <button
                   type="button"
@@ -1464,7 +2071,7 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 aria-label={isAr ? "إرفاق ملف" : "Attach file"}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
@@ -1493,7 +2100,7 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                     void handleSend();
                   }
                 }}
-                placeholder={isAr ? "اسأل المساعد الذكي أو المعلم التفاعلي..." : "Ask SpareParts-YE AI or Teacher..."}
+                placeholder={isAr ? "اكتب سؤالك، نوع السيارة، أو رقم الشاصي..." : "Ask a question, vehicle model, or VIN..."}
                 className="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
               <button
@@ -1501,7 +2108,7 @@ export const SparePartsAiConciergeWidget: React.FC<{ uiLang: "ar" | "en" }> = ({
                 disabled={isSending || (!input.trim() && attachments.length === 0)}
                 onClick={() => void handleSend()}
                 aria-label={isAr ? "إرسال" : "Send"}
-                className="p-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white"
+                className="p-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 active:scale-95 disabled:opacity-50 text-white transition-all"
               >
                 <Send className="w-4 h-4" />
               </button>
