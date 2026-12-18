@@ -1329,7 +1329,7 @@ export const PlatformAdminShell: React.FC = () => {
         labelAr: "مستخدمو المنصة",
         labelEn: "Platform Users",
         tabLabelAr: "مستخدمو المنصة والمستأجرون",
-        tabLabelEn: "Platform & Tenant Users",
+        tabLabelEn: "Platform & Store Workspace Users",
         count: adminUsers.length || undefined,
         icon: <Users className="w-4 h-4 shrink-0" />,
       },
@@ -2440,7 +2440,7 @@ export const PlatformAdminShell: React.FC = () => {
                       {tr(
                         lang,
                         "مراجعة طلبات المتاجر المقدمة واعتمادها لتوليد المتجر والهوية والمستودع الرئيسي.",
-                        "Review incoming merchant applications and approve to provision tenant & WH-MAIN."
+                        "Review incoming merchant applications and approve to provision store workspace & WH-MAIN."
                       )}
                     </p>
                   </div>

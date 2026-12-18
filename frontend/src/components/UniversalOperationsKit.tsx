@@ -1677,7 +1677,7 @@ export const StandaloneOfflineAndNativeAppsHub: React.FC<{
               {tr(
                 lang,
                 "تحقق محلي من شهادة الترخيص الموقعة (Ed25519) وطباعة فورية للفواتير وسندات الجرد بـ QR.",
-                "Offline Ed25519 tenant license verification and direct A4/thermal QR invoice printing."
+                "Offline Ed25519 store workspace license verification and direct A4/thermal QR invoice printing."
               )}
             </li>
           </ul>
@@ -1793,7 +1793,7 @@ export const StandaloneOfflineAndNativeAppsHub: React.FC<{
             <thead>
               <tr className="bg-slate-50 dark:bg-[#081511] text-slate-500 border-b border-slate-200 dark:border-[#1c382f]">
                 <th className="px-3 py-2 text-start">{tr(lang, "المعرف", "Mutation ID")}</th>
-                <th className="px-3 py-2 text-start">{tr(lang, "النطاق", "Tenant")}</th>
+                <th className="px-3 py-2 text-start">{tr(lang, "النطاق", "Workspace")}</th>
                 <th className="px-3 py-2 text-start">{tr(lang, "العملية", "Operation")}</th>
                 <th className="px-3 py-2 text-start">{tr(lang, "الحالة", "Sync Status")}</th>
                 <th className="px-3 py-2 text-start">{tr(lang, "التوقيت", "Timestamp")}</th>
