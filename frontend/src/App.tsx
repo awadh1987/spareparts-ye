@@ -8,6 +8,7 @@ import {
 } from "./components/ProcessingModal.tsx";
 import { StandaloneOfflineAndNativeAppsHub } from "./components/UniversalOperationsKit.tsx";
 import { SlideMotionProvider } from "./components/SlideMotion.tsx";
+import { SparePartsAiConciergeWidget } from "./components/SparePartsAiConciergeWidget.tsx";
 import { SpmpProvider, useSpmp } from "./context/SpmpContext.tsx";
 import { IsolatedStoreHubShell } from "./shells/IsolatedStoreHubShell.tsx";
 import { LandingShell } from "./shells/LandingShell.tsx";
@@ -267,6 +268,8 @@ const SpmpShellRouter: React.FC = () => {
           ))}
         </div>
       )}
+
+      <SparePartsAiConciergeWidget uiLang={lang === "en" ? "en" : "ar"} />
     </div>
   );
 };
