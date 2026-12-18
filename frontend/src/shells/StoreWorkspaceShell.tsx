@@ -48,6 +48,8 @@ import {
 } from "lucide-react";
 import { BilingualSuspenseFallback } from "../components/BilingualSuspenseFallback.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
+import { ItemMediaManager } from "../components/catalog/ItemMediaManager.tsx";
+import type { PartMediaItem } from "../types/spmp.ts";
 import { Coa6TreeView } from "../components/workspace/Coa6TreeView.tsx";
 import { CustomersAndPortalDeskView } from "../components/workspace/CustomersAndPortalDeskView.tsx";
 import { StoreTeamChatHub } from "../components/workspace/StoreTeamChatHub.tsx";
@@ -502,6 +504,10 @@ export const StoreWorkspaceShell: React.FC = () => {
   const [newCurrency, setNewCurrency] = useState<Currency>(activeStore.defaultCurrency);
   const [newSchematic, setNewSchematic] = useState<SchematicKind>("spin_filter");
   const [newCustomImg, setNewCustomImg] = useState<string | undefined>(undefined);
+  const [newMediaGallery, setNewMediaGallery] = useState<PartMediaItem[]>([]);
+  const [newShortVideoUrl, setNewShortVideoUrl] = useState<string | undefined>(undefined);
+  const [newVideoPosterUrl, setNewVideoPosterUrl] = useState<string | undefined>(undefined);
+  const [newVideoDurationSec, setNewVideoDurationSec] = useState<number | undefined>(undefined);
   const [newMake, setNewMake] = useState("Toyota");
   const [newModel, setNewModel] = useState("Hilux / Prado");
   const [newYearFrom, setNewYearFrom] = useState<number>(2016);
@@ -1076,6 +1082,10 @@ export const StoreWorkspaceShell: React.FC = () => {
       warrantyEn: "Verified technical fitment warranty",
       schematic: newSchematic,
       customImageUrl: newCustomImg,
+      mediaGallery: newMediaGallery.length > 0 ? newMediaGallery : undefined,
+      shortVideoUrl: newShortVideoUrl,
+      videoPosterUrl: newVideoPosterUrl,
+      videoDurationSec: newVideoDurationSec,
       make: newMake,
       model: newModel,
       yearFrom: newYearFrom,
@@ -1092,6 +1102,10 @@ export const StoreWorkspaceShell: React.FC = () => {
     setNewNameAr("");
     setNewNameEn("");
     setNewCustomImg(undefined);
+    setNewMediaGallery([]);
+    setNewShortVideoUrl(undefined);
+    setNewVideoPosterUrl(undefined);
+    setNewVideoDurationSec(undefined);
     setNewPublishInClientPortal(true);
     setNewPublishInStoreMkt(true);
     setNewPublishInPlatformMkt(false);
@@ -3988,6 +4002,23 @@ export const StoreWorkspaceShell: React.FC = () => {
                     className="w-full text-xs text-slate-500 file:me-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-emerald-600 file:text-white file:font-semibold"
                   />
                 </div>
+              </div>
+              <div className="sm:col-span-2">
+                <ItemMediaManager
+                  storeSlug={activeStore.slug}
+                  customImageUrl={newCustomImg}
+                  mediaGallery={newMediaGallery}
+                  shortVideoUrl={newShortVideoUrl}
+                  videoPosterUrl={newVideoPosterUrl}
+                  videoDurationSec={newVideoDurationSec}
+                  onChange={(next) => {
+                    setNewCustomImg(next.customImageUrl);
+                    setNewMediaGallery(next.mediaGallery);
+                    setNewShortVideoUrl(next.shortVideoUrl);
+                    setNewVideoPosterUrl(next.videoPosterUrl);
+                    setNewVideoDurationSec(next.videoDurationSec);
+                  }}
+                />
               </div>
 
               {/* Three Optional Isolated Publishing Choices */}

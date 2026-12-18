@@ -5,10 +5,13 @@ import {
   Contrast,
   Download,
   ExternalLink,
+  Film,
+  Image as ImageIcon,
   LayoutGrid,
   List as ListIcon,
   MessageCircle,
   Minus,
+  Play,
   Plus,
   X,
   ZoomIn,
@@ -17,6 +20,7 @@ import { useSpmp } from "../../context/SpmpContext.tsx";
 import type { AccentThemeId, PartRecord } from "../../types/spmp.ts";
 import { formatMoney, labelCondition, labelVertical, tr } from "../../utils/formatters.ts";
 import { PartSchematicSvg } from "../PartSchematicSvg.tsx";
+import { formatPartDuration } from "./ItemMediaManager.tsx";
 
 /* ------------------------------------------------------------------ prefs */
 export type CatalogViewMode = "list" | "cards";
@@ -177,32 +181,80 @@ export const CatalogToolbar: React.FC<{ ui: CatalogUi; total: number }> = ({ ui,
 
 /* --------------------------------------------------------------- lightbox */
 /** Only public images; never cost/margin. Falls back to the schematic when no photo exists. */
-export function partImages(part: PartRecord): string[] {
+export function partPublicMedia(part: PartRecord): {
+  images: string[];
+  shortVideoUrl?: string;
+  videoPosterUrl?: string;
+  videoDurationSec?: number;
+} {
+  const gallery = Array.isArray(part.mediaGallery) ? part.mediaGallery : [];
+  const allGalleryImages = gallery.filter((m) => m.type === "image");
+  const publicGalleryImages = allGalleryImages
+    .filter((m) => m.isPublic !== false)
+    .sort((a, b) => (a.isPrimary === b.isPrimary ? a.sortOrder - b.sortOrder : a.isPrimary ? -1 : 1))
+    .map((m) => m.url);
+
   const extra = (part as PartRecord & { images?: string[] }).images;
-  const list = [part.customImageUrl, ...(Array.isArray(extra) ? extra : [])].filter(
-    (u): u is string => typeof u === "string" && u.trim().length > 0
+  const fallbackList =
+    publicGalleryImages.length > 0
+      ? publicGalleryImages
+      : allGalleryImages.length === 0
+        ? [part.customImageUrl, ...(Array.isArray(extra) ? extra : [])]
+        : [];
+  const images = Array.from(
+    new Set(fallbackList.filter((u): u is string => typeof u === "string" && u.trim().length > 0))
   );
-  return Array.from(new Set(list));
+
+  const videoEntry = gallery.find((m) => m.type === "video");
+  const isVideoPrivate = videoEntry?.isPublic === false;
+  const shortVideoUrl = isVideoPrivate
+    ? undefined
+    : part.shortVideoUrl || videoEntry?.url || undefined;
+  const videoDurationSec = shortVideoUrl
+    ? part.videoDurationSec ?? videoEntry?.durationSec
+    : undefined;
+
+  return {
+    images,
+    shortVideoUrl,
+    videoPosterUrl: shortVideoUrl ? part.videoPosterUrl || images[0] : undefined,
+    videoDurationSec,
+  };
+}
+
+export function partImages(part: PartRecord): string[] {
+  return partPublicMedia(part).images;
 }
 
 const ZOOMS = [1, 1.85, 2.5] as const;
 
 export const ImageLightbox: React.FC<{ part: PartRecord; qty: number; onClose: () => void; initialZoom?: HoverZoom }> = ({ part, qty, onClose, initialZoom = 1 }) => {
   const { lang } = useSpmp();
-  const images = useMemo(() => partImages(part), [part]);
+  const media = useMemo(() => partPublicMedia(part), [part]);
+  const images = media.images;
+  const [tab, setTab] = useState<"photos" | "video">(
+    images.length === 0 && media.shortVideoUrl ? "video" : "photos"
+  );
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState<(typeof ZOOMS)[number]>(initialZoom);
   const current = images[index];
+  const downloadHref = tab === "video" && media.shortVideoUrl ? media.shortVideoUrl : current;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
-      if (images.length > 1 && e.key === "ArrowRight") setIndex((i) => (i + 1) % images.length);
-      if (images.length > 1 && e.key === "ArrowLeft") setIndex((i) => (i - 1 + images.length) % images.length);
+      if (tab === "photos" && images.length > 1 && e.key === "ArrowRight") {
+        setIndex((i) => (i + 1) % images.length);
+        setZoom(1);
+      }
+      if (tab === "photos" && images.length > 1 && e.key === "ArrowLeft") {
+        setIndex((i) => (i - 1 + images.length) % images.length);
+        setZoom(1);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [images.length, onClose]);
+  }, [tab, images.length, onClose]);
 
   const step = (d: number) => {
     setIndex((i) => (i + d + images.length) % images.length);
@@ -212,36 +264,68 @@ export const ImageLightbox: React.FC<{ part: PartRecord; qty: number; onClose: (
 
   return (
     <div
+      dir="auto"
       className="fixed inset-0 z-[100] bg-black/85 flex flex-col"
       role="dialog"
       aria-modal="true"
       aria-label={tr(lang, part.nameAr, part.nameEn)}
       onClick={onClose}
     >
-      <div className="flex items-center justify-between gap-3 p-3 text-white" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-1.5">
-          {ZOOMS.map((z) => (
-            <button
-              key={z}
-              type="button"
-              aria-pressed={zoom === z}
-              onClick={() => setZoom(z)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border ${zoom === z ? "bg-emerald-600 border-emerald-500" : "border-white/30 hover:border-white"}`}
-            >
-              {z}x
-            </button>
-          ))}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 text-white" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {media.shortVideoUrl && (
+            <>
+              <button
+                type="button"
+                onClick={() => setTab("photos")}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border ${
+                  tab === "photos" ? "bg-emerald-600 border-emerald-500" : "border-white/30 hover:border-white"
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                {tr(lang, `الصور (${images.length})`, `Photos (${images.length})`)}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("video")}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border ${
+                  tab === "video" ? "bg-emerald-600 border-emerald-500" : "border-white/30 hover:border-white"
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                {tr(
+                  lang,
+                  `فيديو (${formatPartDuration(media.videoDurationSec)})`,
+                  `15s Video (${formatPartDuration(media.videoDurationSec)})`
+                )}
+              </button>
+            </>
+          )}
+          {tab === "photos" &&
+            ZOOMS.map((z) => (
+              <button
+                key={z}
+                type="button"
+                aria-pressed={zoom === z}
+                onClick={() => setZoom(z)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border ${zoom === z ? "bg-emerald-600 border-emerald-500" : "border-white/30 hover:border-white"}`}
+              >
+                {z}x
+              </button>
+            ))}
         </div>
         <div className="flex items-center gap-1.5">
-          {current && (
+          {downloadHref && (
             <>
-              <a href={current} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/30 text-xs hover:border-white">
+              <a href={downloadHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/30 text-xs hover:border-white">
                 <ExternalLink className="w-3.5 h-3.5" />
                 {tr(lang, "فتح", "Open")}
               </a>
-              <a href={current} download className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/30 text-xs hover:border-white">
+              <a href={downloadHref} download className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/30 text-xs hover:border-white">
                 <Download className="w-3.5 h-3.5" />
-                {tr(lang, "تنزيل", "Download")}
+                {tab === "video"
+                  ? tr(lang, "تنزيل الفيديو", "Download Video")
+                  : tr(lang, "تنزيل الصورة", "Download Photo")}
               </a>
             </>
           )}
@@ -251,29 +335,76 @@ export const ImageLightbox: React.FC<{ part: PartRecord; qty: number; onClose: (
         </div>
       </div>
 
-      <div className="relative flex-1 overflow-auto flex items-center justify-center p-4" onClick={(e) => e.stopPropagation()}>
-        {images.length > 1 && (
-          <>
-            <button type="button" onClick={() => step(-1)} aria-label="Previous" className="absolute start-3 top-1/2 z-10 p-2 rounded-full bg-black/60 text-white">
-              <ChevronLeft className="w-5 h-5 rtl:rotate-180" />
-            </button>
-            <button type="button" onClick={() => step(1)} aria-label="Next" className="absolute end-3 top-1/2 z-10 p-2 rounded-full bg-black/60 text-white">
-              <ChevronRight className="w-5 h-5 rtl:rotate-180" />
-            </button>
-          </>
-        )}
-        <div
-          onClick={cycleZoom}
-          className="cursor-zoom-in origin-center transition-transform duration-150 bg-white rounded-lg overflow-hidden w-[min(80vw,640px)] h-[min(60vh,480px)] shrink-0"
-          style={{ transform: `scale(${zoom})` }}
-        >
-          {current ? (
-            <img src={current} alt={tr(lang, part.nameAr, part.nameEn)} className="w-full h-full object-contain" />
-          ) : (
-            <PartSchematicSvg kind={part.schematic} sku={`${part.brand} · ${part.sku}`} className="w-full h-full" />
-          )}
+      {tab === "video" && media.shortVideoUrl ? (
+        <div className="relative flex-1 flex flex-col items-center justify-center p-4" onClick={(e) => e.stopPropagation()}>
+          <video
+            key={media.shortVideoUrl}
+            src={media.shortVideoUrl}
+            poster={media.videoPosterUrl || images[0]}
+            controls
+            playsInline
+            muted
+            preload="metadata"
+            className="max-h-[64vh] w-[min(92vw,720px)] rounded-xl bg-black object-contain"
+          />
+          <p className="mt-2 text-xs text-slate-300">
+            {tr(
+              lang,
+              `فيديو تعريفي قصير للقطعة (≤ 15 ثانية • ${formatPartDuration(media.videoDurationSec)})`,
+              `Short item video clip (<= 15s • ${formatPartDuration(media.videoDurationSec)})`
+            )}
+          </p>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="relative flex-1 overflow-auto flex items-center justify-center p-4" onClick={(e) => e.stopPropagation()}>
+            {images.length > 1 && (
+              <>
+                <button type="button" onClick={() => step(-1)} aria-label="Previous" className="absolute start-3 top-1/2 z-10 p-2 rounded-full bg-black/60 text-white">
+                  <ChevronLeft className="w-5 h-5 rtl:rotate-180" />
+                </button>
+                <button type="button" onClick={() => step(1)} aria-label="Next" className="absolute end-3 top-1/2 z-10 p-2 rounded-full bg-black/60 text-white">
+                  <ChevronRight className="w-5 h-5 rtl:rotate-180" />
+                </button>
+              </>
+            )}
+            <div
+              onClick={cycleZoom}
+              className="cursor-zoom-in origin-center transition-transform duration-150 bg-white rounded-lg overflow-hidden w-[min(80vw,640px)] h-[min(56vh,460px)] shrink-0"
+              style={{ transform: `scale(${zoom})` }}
+            >
+              {current ? (
+                <img src={current} alt={tr(lang, part.nameAr, part.nameEn)} className="w-full h-full object-contain" />
+              ) : (
+                <PartSchematicSvg kind={part.schematic} sku={`${part.brand} · ${part.sku}`} className="w-full h-full" />
+              )}
+            </div>
+          </div>
+
+          {images.length > 1 && (
+            <div
+              className="px-4 py-2 bg-black/75 flex items-center justify-center gap-2 overflow-x-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {images.map((url, idx) => (
+                <button
+                  key={`${url}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setIndex(idx);
+                    setZoom(1);
+                  }}
+                  className={`w-12 h-12 rounded-lg overflow-hidden shrink-0 border-2 bg-white transition ${
+                    idx === index ? "border-emerald-500 ring-2 ring-emerald-500/40" : "border-white/25 opacity-70 hover:opacity-100"
+                  }`}
+                >
+                  <img src={url} alt={`${part.sku} ${idx + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
 
       <div className="p-3 text-white text-xs sm:text-sm flex flex-wrap items-center justify-between gap-3 bg-black/60" onClick={(e) => e.stopPropagation()}>
         <div className="min-w-0">
@@ -415,7 +546,9 @@ export const CatalogItems: React.FC<CatalogItemsProps> = ({ parts, ui, showStore
     const fit = part.fitments[0];
     const store = state.stores.find((s) => s.slug === part.storeSlug);
     const origin = part.binLocation || (store ? tr(lang, store.cityAr, store.cityEn) : "");
-    const imgs = partImages(part);
+    const media = partPublicMedia(part);
+    const imgs = media.images;
+    const extraPhotos = Math.max(0, imgs.length - 1);
     const total = part.unitPrice * qty;
     const list = ui.mode === "list";
 
@@ -451,6 +584,21 @@ export const CatalogItems: React.FC<CatalogItemsProps> = ({ parts, ui, showStore
               }}
             />
           ) : null}
+          {(extraPhotos > 0 || media.shortVideoUrl) && (
+            <div dir="ltr" className="pointer-events-none absolute top-1.5 start-1.5 flex items-center gap-1 z-10">
+              {extraPhotos > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] leading-none font-bold shadow">
+                  +{extraPhotos}
+                </span>
+              )}
+              {media.shortVideoUrl && (
+                <span className="px-1.5 py-0.5 rounded-md bg-emerald-600/90 text-white text-[10px] leading-none font-bold inline-flex items-center gap-0.5 shadow">
+                  <Play className="w-2.5 h-2.5 fill-current" />
+                  <span>{formatPartDuration(media.videoDurationSec)}</span>
+                </span>
+              )}
+            </div>
+          )}
           <ZoomIn className="absolute bottom-1.5 end-1.5 w-4 h-4 text-slate-700 bg-white/80 rounded p-0.5 pointer-events-none" />
         </button>
         {imgs[0] && !list && (

@@ -8,6 +8,7 @@ import type {
   JournalEntry,
   JournalLine,
   OrderRecord,
+  PartMediaItem,
   PartRecord,
   PaymentProofRecord,
   PurchaseOrderRecord,
@@ -234,6 +235,9 @@ function asPart(row: Row): PartRecord {
     : [];
   const vertical = str(row.vertical, "auto_vehicle");
   const condition = str(row.condition_grade, "oem");
+  const rawGallery = Array.isArray(row.media_gallery)
+    ? (row.media_gallery as PartMediaItem[])
+    : [];
   return {
     id: str(row.id),
     storeSlug: str(row.tenant_slug),
@@ -256,6 +260,13 @@ function asPart(row: Row): PartRecord {
     warrantyEn: str(row.warranty_notes),
     schematic: "gear",
     customImageUrl: str(row.image_url) || undefined,
+    mediaGallery: rawGallery,
+    shortVideoUrl: str(row.short_video_url) || undefined,
+    videoPosterUrl: str(row.video_poster_url) || undefined,
+    videoDurationSec:
+      row.video_duration_sec !== null && row.video_duration_sec !== undefined
+        ? num(row.video_duration_sec)
+        : undefined,
     fitments,
     isPublished: row.is_published !== false,
     publishInClientPortal: row.publish_in_client_portal !== false,
@@ -889,4 +900,156 @@ export async function loadLiveState(
     workshopClients: serverAuthoritative && authed ? workshopClients : mergeById(keep(seed.workshopClients), workshopClients),
     backupSnapshots: keep(seed.backupSnapshots),
   };
+}
+
+export interface PartMediaApiResponse {
+  part_id: string;
+  tenant_slug: string;
+  image_url?: string | null;
+  media_gallery?: PartMediaItem[];
+  short_video_url?: string | null;
+  video_poster_url?: string | null;
+  video_duration_sec?: number | null;
+  uploaded_url?: string | null;
+  content_type?: string | null;
+  size_bytes?: number | null;
+  url?: string | null;
+  posterUrl?: string | null;
+  durationSec?: number | null;
+  width?: number | null;
+  height?: number | null;
+  originalSizeBytes?: number | null;
+  sizeBytes?: number | null;
+  compressionProfile?: string | null;
+}
+
+export async function uploadPartGalleryImage(
+  partId: string,
+  storeSlug: string,
+  file: File,
+  opts?: { isPublic?: boolean; setPrimary?: boolean; alt?: string }
+): Promise<PartMediaApiResponse> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("is_public", opts?.isPublic === false ? "false" : "true");
+  fd.append("set_primary", opts?.setPrimary ? "true" : "false");
+  if (opts?.alt) fd.append("alt", opts.alt);
+  const res = await fetch(`/api/v1/parts/${encodeURIComponent(partId)}/media/images`, {
+    method: "POST",
+    headers: buildHeaders(storeSlug, true),
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new LiveApiError(res.status, await parseErrorDetail(res));
+  }
+  return (await res.json()) as PartMediaApiResponse;
+}
+
+export async function replacePartGalleryImage(
+  partId: string,
+  mediaId: string,
+  storeSlug: string,
+  file: File
+): Promise<PartMediaApiResponse> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(
+    `/api/v1/parts/${encodeURIComponent(partId)}/media/images/${encodeURIComponent(mediaId)}/replace`,
+    {
+      method: "POST",
+      headers: buildHeaders(storeSlug, true),
+      body: fd,
+    }
+  );
+  if (!res.ok) {
+    throw new LiveApiError(res.status, await parseErrorDetail(res));
+  }
+  return (await res.json()) as PartMediaApiResponse;
+}
+
+export async function uploadPartVideoPoster(
+  partId: string,
+  storeSlug: string,
+  file: File
+): Promise<PartMediaApiResponse> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`/api/v1/parts/${encodeURIComponent(partId)}/media/video-poster`, {
+    method: "POST",
+    headers: buildHeaders(storeSlug, true),
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new LiveApiError(res.status, await parseErrorDetail(res));
+  }
+  return (await res.json()) as PartMediaApiResponse;
+}
+
+export async function uploadPartShortVideo(
+  partId: string,
+  storeSlug: string,
+  file: File,
+  opts?: {
+    durationSec?: number;
+    isPublic?: boolean;
+    compress?: boolean;
+    poster?: File | null;
+    originalSizeBytes?: number;
+    compressionProfile?: string;
+    width?: number;
+    height?: number;
+  }
+): Promise<PartMediaApiResponse> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("is_public", opts?.isPublic === false ? "false" : "true");
+  if (opts?.durationSec !== undefined) fd.append("duration_sec", String(opts.durationSec));
+  if (opts?.compress) fd.append("compress", "true");
+  if (opts?.poster) fd.append("poster", opts.poster);
+  if (opts?.originalSizeBytes) fd.append("original_size_bytes", String(opts.originalSizeBytes));
+  if (opts?.compressionProfile) fd.append("compression_profile", opts.compressionProfile);
+  if (opts?.width) fd.append("width", String(opts.width));
+  if (opts?.height) fd.append("height", String(opts.height));
+  const res = await fetch(`/api/v1/parts/${encodeURIComponent(partId)}/media/video`, {
+    method: "POST",
+    headers: buildHeaders(storeSlug, true),
+    body: fd,
+  });
+  if (!res.ok) {
+    throw new LiveApiError(res.status, await parseErrorDetail(res));
+  }
+  return (await res.json()) as PartMediaApiResponse;
+}
+
+export async function recompressPartShortVideo(
+  partId: string,
+  storeSlug: string
+): Promise<PartMediaApiResponse> {
+  const res = await fetch(`/api/v1/parts/${encodeURIComponent(partId)}/media/video/recompress`, {
+    method: "POST",
+    headers: buildHeaders(storeSlug, true),
+  });
+  if (!res.ok) {
+    throw new LiveApiError(res.status, await parseErrorDetail(res));
+  }
+  return (await res.json()) as PartMediaApiResponse;
+}
+
+export async function updatePartMediaGallery(
+  partId: string,
+  storeSlug: string,
+  payload: {
+    media_gallery: PartMediaItem[];
+    image_url?: string | null;
+    short_video_url?: string | null;
+    video_poster_url?: string | null;
+    video_duration_sec?: number | null;
+  }
+): Promise<PartMediaApiResponse> {
+  return requestLiveJson<PartMediaApiResponse>(
+    `/api/v1/parts/${encodeURIComponent(partId)}/media`,
+    "PUT",
+    payload as unknown as Row,
+    storeSlug
+  );
 }

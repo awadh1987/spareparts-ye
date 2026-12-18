@@ -34,7 +34,8 @@ _BRANDING_RESTORABLE = (
 )
 _PART_COLS = (
     "sku", "oem_part_number", "brand", "name", "vertical", "condition_grade", "unit_label", "currency",
-    "unit_price", "warranty_notes", "image_url", "is_published", "base_unit_label", "pack_multiplier", "reorder_qty",
+    "unit_price", "warranty_notes", "image_url", "media_gallery", "short_video_url", "video_poster_url",
+    "video_duration_sec", "is_published", "base_unit_label", "pack_multiplier", "reorder_qty",
 )
 _WH_COLS = ("code", "name", "city", "is_active")
 

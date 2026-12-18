@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
@@ -33,6 +34,8 @@ from app.main import (
 from app.media import (
     MAX_IMAGE_BYTES,
     build_storage_filename,
+    is_safe_media_url,
+    normalize_media_gallery,
     validate_and_detect_image,
     validate_tenant_slug,
 )
@@ -104,6 +107,11 @@ class PartCreateIn(BaseModel):
     tax_code: str | None = Field(default=None, max_length=32)
     tax_exempt: bool = False
     warranty_notes: str | None = Field(default=None, max_length=2000)
+    image_url: str | None = Field(default=None, max_length=600)
+    media_gallery: list[dict[str, Any]] | None = None
+    short_video_url: str | None = Field(default=None, max_length=600)
+    video_poster_url: str | None = Field(default=None, max_length=600)
+    video_duration_sec: float | None = Field(default=None, ge=0, le=15)
     is_published: bool = True
 
 
@@ -144,6 +152,11 @@ class PartUpdateIn(BaseModel):
     tax_code: str | None = Field(default=None, max_length=32)
     tax_exempt: bool | None = None
     warranty_notes: str | None = Field(default=None, max_length=2000)
+    image_url: str | None = Field(default=None, max_length=600)
+    media_gallery: list[dict[str, Any]] | None = None
+    short_video_url: str | None = Field(default=None, max_length=600)
+    video_poster_url: str | None = Field(default=None, max_length=600)
+    video_duration_sec: float | None = Field(default=None, ge=0, le=15)
     is_published: bool | None = None
 
 
@@ -168,6 +181,10 @@ class PartDetailOut(BaseModel):
     tax_exempt: bool = False
     warranty_notes: str | None = None
     image_url: str | None = None
+    media_gallery: list[dict[str, Any]] = Field(default_factory=list)
+    short_video_url: str | None = None
+    video_poster_url: str | None = None
+    video_duration_sec: float | None = None
     is_published: bool
 
 
@@ -342,6 +359,16 @@ async def create_part(
         )
 
     part_id = uuid.uuid4()
+    init_gallery = normalize_media_gallery(payload.media_gallery or [])
+    init_image_url = is_safe_media_url(payload.image_url) or next(
+        (m["url"] for m in init_gallery if m["type"] == "image" and m.get("isPrimary")),
+        next((m["url"] for m in init_gallery if m["type"] == "image"), None),
+    )
+    init_short_video = is_safe_media_url(payload.short_video_url) or next(
+        (m["url"] for m in init_gallery if m["type"] == "video"), None
+    )
+    init_poster = is_safe_media_url(payload.video_poster_url)
+    init_duration = payload.video_duration_sec
     row = (
         (
             await db.execute(
@@ -351,14 +378,18 @@ async def create_part(
                     (id, tenant_id, sku, oem_part_number, brand, name, vertical,
                      condition_grade, unit_label, base_unit_label, pack_multiplier,
                      currency, unit_price, unit_cost, core_deposit_amount,
-                     core_return_window_days, tax_code, tax_exempt, warranty_notes, is_published)
+                     core_return_window_days, tax_code, tax_exempt, warranty_notes,
+                     image_url, media_gallery, short_video_url, video_poster_url, video_duration_sec,
+                     is_published)
                 VALUES
                     (:id, :tid, :sku, :oem, :brand, :name,
                      CAST(:vertical AS part_vertical),
                      CAST(:grade AS condition_grade),
                      :unit_label, :base_unit_label, :pack_multiplier,
                      :currency, :unit_price, :unit_cost, :core_deposit_amount,
-                     :core_return_window_days, :tax_code, :tax_exempt, :warranty_notes, :is_published)
+                     :core_return_window_days, :tax_code, :tax_exempt, :warranty_notes,
+                     :image_url, CAST(:media_gallery AS jsonb), :short_video_url, :video_poster_url, :video_duration_sec,
+                     :is_published)
                 RETURNING
                     id::text AS id, sku, oem_part_number, brand, name,
                     vertical::text AS vertical, condition_grade::text AS condition_grade,
@@ -368,7 +399,10 @@ async def create_part(
                     COALESCE(core_deposit_amount, 0.00)::text AS core_deposit_amount,
                     COALESCE(core_return_window_days, 30) AS core_return_window_days,
                     tax_code, COALESCE(tax_exempt, FALSE) AS tax_exempt,
-                    warranty_notes, image_url, is_published
+                    warranty_notes, image_url,
+                    COALESCE(media_gallery, '[]'::jsonb) AS media_gallery,
+                    short_video_url, video_poster_url, video_duration_sec,
+                    is_published
                 """
                 ),
                 {
@@ -393,6 +427,11 @@ async def create_part(
                     "warranty_notes": payload.warranty_notes.strip()
                     if payload.warranty_notes
                     else None,
+                    "image_url": init_image_url,
+                    "media_gallery": json.dumps(init_gallery),
+                    "short_video_url": init_short_video,
+                    "video_poster_url": init_poster,
+                    "video_duration_sec": init_duration,
                     "is_published": payload.is_published,
                 },
             )
@@ -531,6 +570,31 @@ async def update_part(
     next_published = (
         payload.is_published if payload.is_published is not None else bool(existing["is_published"])
     )
+    next_gallery = (
+        normalize_media_gallery(payload.media_gallery)
+        if payload.media_gallery is not None
+        else normalize_media_gallery(existing.get("media_gallery"))
+    )
+    next_image_url = (
+        is_safe_media_url(payload.image_url)
+        if payload.image_url is not None
+        else existing.get("image_url")
+    )
+    next_short_video = (
+        is_safe_media_url(payload.short_video_url)
+        if payload.short_video_url is not None
+        else existing.get("short_video_url")
+    )
+    next_poster = (
+        is_safe_media_url(payload.video_poster_url)
+        if payload.video_poster_url is not None
+        else existing.get("video_poster_url")
+    )
+    next_duration = (
+        payload.video_duration_sec
+        if payload.video_duration_sec is not None
+        else existing.get("video_duration_sec")
+    )
 
     row = (
         (
@@ -554,6 +618,11 @@ async def update_part(
                     tax_code = :tax_code,
                     tax_exempt = :tax_exempt,
                     warranty_notes = :warranty_notes,
+                    image_url = :image_url,
+                    media_gallery = CAST(:media_gallery AS jsonb),
+                    short_video_url = :short_video_url,
+                    video_poster_url = :video_poster_url,
+                    video_duration_sec = :video_duration_sec,
                     is_published = :is_published,
                     updated_at = now()
                 WHERE id = :id
@@ -566,7 +635,10 @@ async def update_part(
                     COALESCE(core_deposit_amount, 0.00)::text AS core_deposit_amount,
                     COALESCE(core_return_window_days, 30) AS core_return_window_days,
                     tax_code, COALESCE(tax_exempt, FALSE) AS tax_exempt,
-                    warranty_notes, image_url, is_published
+                    warranty_notes, image_url,
+                    COALESCE(media_gallery, '[]'::jsonb) AS media_gallery,
+                    short_video_url, video_poster_url, video_duration_sec,
+                    is_published
                 """
                 ),
                 {
@@ -587,6 +659,11 @@ async def update_part(
                     "tax_code": next_tax_code,
                     "tax_exempt": next_tax_exempt,
                     "warranty_notes": next_warranty,
+                    "image_url": next_image_url,
+                    "media_gallery": json.dumps(next_gallery),
+                    "short_video_url": next_short_video,
+                    "video_poster_url": next_poster,
+                    "video_duration_sec": next_duration,
                     "is_published": next_published,
                 },
             )

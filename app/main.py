@@ -7,7 +7,7 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -615,6 +615,10 @@ class PartOut(BaseModel):
     fitments_summary: str | None = None
     cross_refs: list[str] = Field(default_factory=list)
     image_url: str | None = None
+    media_gallery: list[dict[str, Any]] = Field(default_factory=list)
+    short_video_url: str | None = None
+    video_poster_url: str | None = None
+    video_duration_sec: float | None = None
 
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
@@ -1073,7 +1077,11 @@ async def list_parts(
                 ),
                 ARRAY[]::text[]
             ) AS cross_refs,
-            p.image_url
+            p.image_url,
+            COALESCE(p.media_gallery, '[]'::jsonb) AS media_gallery,
+            p.short_video_url,
+            p.video_poster_url,
+            p.video_duration_sec
         FROM spare_parts p
         JOIN tenants t ON t.id = p.tenant_id
         LEFT JOIN (
@@ -1155,8 +1163,25 @@ async def list_parts(
         LIMIT :limit
     """
 
+    from app.media import filter_public_media, normalize_media_gallery
+
     rows = (await db.execute(text(sql), params)).mappings().all()
-    return [PartOut(**row) for row in rows]
+    results: list[PartOut] = []
+    for row in rows:
+        rec = dict(row)
+        if not include_unpublished:
+            pub = filter_public_media(
+                rec.get("image_url"),
+                rec.get("media_gallery"),
+                rec.get("short_video_url"),
+                rec.get("video_poster_url"),
+                rec.get("video_duration_sec"),
+            )
+            rec.update(pub)
+        else:
+            rec["media_gallery"] = normalize_media_gallery(rec.get("media_gallery"))
+        results.append(PartOut(**rec))
+    return results
 
 
 @app.exception_handler(DBAPIError)

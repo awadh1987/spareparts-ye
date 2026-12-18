@@ -46,6 +46,8 @@ import {
 import { CartDrawer, OrderStatusLookupModal } from "../components/CartDrawerAndOrderCheck.tsx";
 import { QuickPartRfqDrawer } from "../components/QuickPartRfqDrawer.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
+import { ImageLightbox, partPublicMedia } from "../components/catalog/CatalogViewKit.tsx";
+import { formatPartDuration } from "../components/catalog/ItemMediaManager.tsx";
 import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { SpmpRichChatPanel } from "../components/SpmpRichChatPanel.tsx";
 import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
@@ -513,6 +515,7 @@ export const StoreClientPortalShell: React.FC = () => {
   const [preferredWindow, setPreferredWindow] = useState("");
   const [orderNotes, setOrderNotes] = useState("");
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [portalLightboxPart, setPortalLightboxPart] = useState<PartRecord | null>(null);
   const [draftLines, setDraftLines] = useState<DraftOrderLine[]>(() => {
     const firstPart = publishedStoreParts[0];
     return [
@@ -1377,11 +1380,41 @@ export const StoreClientPortalShell: React.FC = () => {
                   >
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-3">
-                        <PartSchematicSvg
-                          kind={part.schematic}
-                          customImageUrl={part.customImageUrl}
-                          className="w-11 h-9 rounded-md border border-slate-200 dark:border-[#214237] shrink-0"
-                        />
+                        {(() => {
+                          const pMedia = partPublicMedia(part);
+                          const extra = Math.max(0, pMedia.images.length - 1);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setPortalLightboxPart(part)}
+                              title={tr(lang, "معاينة الصور والفيديو", "Preview photos & video")}
+                              className="relative group shrink-0 cursor-zoom-in rounded-md overflow-hidden border border-slate-200 dark:border-[#214237]"
+                            >
+                              <PartSchematicSvg
+                                kind={part.schematic}
+                                customImageUrl={pMedia.images[0] || part.customImageUrl}
+                                className="w-11 h-9"
+                              />
+                              {(extra > 0 || pMedia.shortVideoUrl) && (
+                                <span
+                                  dir="ltr"
+                                  className="absolute bottom-0.5 start-0.5 flex items-center gap-0.5"
+                                >
+                                  {extra > 0 && (
+                                    <span className="px-1 rounded bg-slate-950/80 text-white text-[8px] font-bold">
+                                      +{extra}
+                                    </span>
+                                  )}
+                                  {pMedia.shortVideoUrl && (
+                                    <span className="px-1 rounded bg-emerald-600/90 text-white text-[8px] font-bold">
+                                      ▶ {formatPartDuration(pMedia.videoDurationSec)}
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })()}
                         <div>
                           <div className="flex items-center gap-1.5">
                             <p className="font-semibold text-slate-900 dark:text-emerald-50">
@@ -3576,6 +3609,13 @@ export const StoreClientPortalShell: React.FC = () => {
         defaultCustomerPhone={activeClient?.phone}
         onSubmitRfq={submitRfq}
       />
+      {portalLightboxPart && (
+        <ImageLightbox
+          part={portalLightboxPart}
+          qty={qtyMap[portalLightboxPart.id] ?? 1}
+          onClose={() => setPortalLightboxPart(null)}
+        />
+      )}
     </div>
   );
 };

@@ -19,7 +19,8 @@ import { CartDrawer, OrderStatusLookupModal } from "../components/CartDrawerAndO
 import { QuickPartRfqDrawer } from "../components/QuickPartRfqDrawer.tsx";
 import { StoreLogo } from "../components/BrandImages.tsx";
 import { PartSchematicSvg } from "../components/PartSchematicSvg.tsx";
-import { CatalogItems, CatalogToolbar, useCatalogUi } from "../components/catalog/CatalogViewKit.tsx";
+import { CatalogItems, CatalogToolbar, ImageLightbox, partPublicMedia, useCatalogUi } from "../components/catalog/CatalogViewKit.tsx";
+import { formatPartDuration } from "../components/catalog/ItemMediaManager.tsx";
 import { SpmpGoogleMapsHub } from "../components/SpmpGoogleMapsHub.tsx";
 import { HeaderStandaloneAndThemeControls } from "../components/UniversalOperationsKit.tsx";
 import { WorldBrandDropdown } from "../components/WorldBrandDropdown.tsx";
@@ -96,6 +97,7 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
   const [kvaFilter, setKvaFilter] = useState<string>("");
 
   const [inspectedPart, setInspectedPart] = useState<PartRecord | null>(null);
+  const [lightboxInspectPart, setLightboxInspectPart] = useState<PartRecord | null>(null);
   const catalogUi = useCatalogUi();
   const [orderCheckOpen, setOrderCheckOpen] = useState<boolean>(false);
   const [quickRfqOpen, setQuickRfqOpen] = useState<boolean>(false);
@@ -943,12 +945,38 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
 
             <div className="p-6 grid grid-cols-1 sm:grid-cols-12 gap-6">
               <div className="sm:col-span-5">
-                <PartSchematicSvg
-                  kind={inspectedPart.schematic}
-                  sku={inspectedPart.oemNumber}
-                  customImageUrl={inspectedPart.customImageUrl}
-                  className="w-full h-48 rounded-xl border border-slate-200 dark:border-[#1c382f]"
-                />
+                {(() => {
+                  const pMedia = partPublicMedia(inspectedPart);
+                  const extra = Math.max(0, pMedia.images.length - 1);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxInspectPart(inspectedPart)}
+                      className="relative block w-full group cursor-zoom-in rounded-xl overflow-hidden border border-slate-200 dark:border-[#1c382f]"
+                    >
+                      <PartSchematicSvg
+                        kind={inspectedPart.schematic}
+                        sku={inspectedPart.oemNumber}
+                        customImageUrl={pMedia.images[0] || inspectedPart.customImageUrl}
+                        className="w-full h-48"
+                      />
+                      {(extra > 0 || pMedia.shortVideoUrl) && (
+                        <div dir="ltr" className="absolute top-2 start-2 flex items-center gap-1">
+                          {extra > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-950/75 text-white text-[10px] font-bold">
+                              +{extra}
+                            </span>
+                          )}
+                          {pMedia.shortVideoUrl && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[10px] font-bold">
+                              ▶ {formatPartDuration(pMedia.videoDurationSec)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })()}
                 <div className="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-300">
                   <p>
                     {tr(lang, "العلامة:", "Brand:")} <strong>{inspectedPart.brand}</strong>
@@ -1067,6 +1095,13 @@ export const MarketplaceAndStorefrontShell: React.FC = () => {
         initialKva={kvaFilter}
         onSubmitRfq={submitRfq}
       />
+      {lightboxInspectPart && (
+        <ImageLightbox
+          part={lightboxInspectPart}
+          qty={1}
+          onClose={() => setLightboxInspectPart(null)}
+        />
+      )}
     </div>
   );
 };

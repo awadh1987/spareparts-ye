@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
@@ -22,7 +22,7 @@ from app.inventory import (
     resolve_unit_conversion,
 )
 from app.main import AuthVerifyOut, get_db, require_staff_token, require_tenant_id
-from app.media import validate_tenant_slug
+from app.media import filter_public_media, validate_tenant_slug
 from app.notifications import notify_low_stock
 
 router = APIRouter(prefix="/api/v1", tags=["stock-and-fitment"])
@@ -111,6 +111,10 @@ class FitmentSearchOut(BaseModel):
     qty_reserved: str = "0.000"
     available_qty: str = "0.000"
     image_url: str | None = None
+    media_gallery: list[dict[str, Any]] = Field(default_factory=list)
+    short_video_url: str | None = None
+    video_poster_url: str | None = None
+    video_duration_sec: float | None = None
     fitments_summary: str | None = None
     cross_refs: list[str] = Field(default_factory=list)
 
@@ -795,6 +799,10 @@ async def search_by_fitment_or_cross_ref(
                 0.000
             )::numeric(14,3)::text AS available_qty,
             p.image_url,
+            COALESCE(p.media_gallery, '[]'::jsonb) AS media_gallery,
+            p.short_video_url,
+            p.video_poster_url,
+            p.video_duration_sec,
             (
                 SELECT STRING_AGG(
                     CONCAT_WS(
@@ -913,4 +921,17 @@ async def search_by_fitment_or_cross_ref(
 
     sql += " ORDER BY p.sku ASC, t.slug ASC LIMIT 100"
     rows = (await db.execute(text(sql), params)).mappings().all()
-    return [FitmentSearchOut(**r) for r in rows]
+    out: list[FitmentSearchOut] = []
+    for r in rows:
+        rec = dict(r)
+        rec.update(
+            filter_public_media(
+                rec.get("image_url"),
+                rec.get("media_gallery"),
+                rec.get("short_video_url"),
+                rec.get("video_poster_url"),
+                rec.get("video_duration_sec"),
+            )
+        )
+        out.append(FitmentSearchOut(**rec))
+    return out

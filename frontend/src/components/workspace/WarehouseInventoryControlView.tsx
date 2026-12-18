@@ -25,6 +25,16 @@ import {
   X,
 } from "lucide-react";
 import { PartSchematicSvg } from "../PartSchematicSvg.tsx";
+import {
+  ItemMediaManager,
+  MAX_PART_GALLERY_IMAGES,
+  MAX_PART_IMAGE_BYTES,
+  MAX_PART_VIDEO_BYTES,
+  MAX_PART_VIDEO_TOLERANCE_SEC,
+  formatPartDuration,
+  probePartVideoDuration,
+} from "../catalog/ItemMediaManager.tsx";
+import type { PartMediaItem } from "../../types/spmp.ts";
 import { useSpmp } from "../../context/SpmpContext.tsx";
 import { isDemoDataEnabled } from "../../data/mockSpmpData.ts";
 import type {
@@ -139,6 +149,7 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
     "all" | "client_portal" | "store_mkt" | "platform_mkt" | "internal_only"
   >("all");
   const [selectedPartIds, setSelectedPartIds] = useState<string[]>([]);
+  const [mediaModalPartId, setMediaModalPartId] = useState<string | null>(null);
 
   // Quick Cycle-Count Modal State
   const [countingTarget, setCountingTarget] = useState<{
@@ -568,7 +579,7 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
   // =========================================================================
   const handleDownloadBulkCsvTemplate = () => {
     const header =
-      "sku,oemNumber,nameAr,nameEn,brand,condition,vertical,unitPrice,wholesalePrice,initialOnHand,binLocation,make,model,kvaRating";
+      "sku,oemNumber,nameAr,nameEn,brand,condition,vertical,unitPrice,wholesalePrice,initialOnHand,binLocation,make,model,kvaRating,gallery_urls,short_video_url";
     const rows = isDemoDataEnabled()
       ? [
           header,
@@ -617,6 +628,8 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
         makeRaw,
         modelRaw,
         kvaRaw,
+        galleryUrlsRaw,
+        shortVideoUrlRaw,
       ] = cols;
 
       const cleanCond: ConditionGrade =
@@ -631,6 +644,24 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
       const ws = Math.max(1, Number(wsPriceRaw) || Math.round(retail * 0.9));
       const qty = Math.max(0, Number(qtyRaw) || 12);
       const kva = Number(kvaRaw) > 0 ? Number(kvaRaw) : undefined;
+
+      const parsedGalleryUrls = (galleryUrlsRaw || "")
+        .split(/[|]+/)
+        .map((u) => u.trim())
+        .filter((u) => u.startsWith("/api/v1/media/") || /^https?:\/\//i.test(u))
+        .slice(0, MAX_PART_GALLERY_IMAGES);
+      const parsedMediaGallery: PartMediaItem[] = parsedGalleryUrls.map((url, gIdx) => ({
+        id: `imp_${Date.now()}_${idx}_${gIdx}`,
+        url,
+        type: "image",
+        isPrimary: gIdx === 0,
+        sortOrder: gIdx,
+        isPublic: true,
+      }));
+      const cleanShortVideo =
+        shortVideoUrlRaw && (shortVideoUrlRaw.startsWith("/api/v1/media/") || /^https?:\/\//i.test(shortVideoUrlRaw))
+          ? shortVideoUrlRaw.trim()
+          : undefined;
 
       parsed.push({
         localId: `stg-csv-${Date.now()}-${idx}`,
@@ -649,6 +680,10 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
         initialOnHand: qty,
         binLocation: binRaw || `A-0${(idx % 5) + 1}-R1`,
         schematic: kva ? "avr_module" : "gear",
+        customImageUrl: parsedGalleryUrls[0] || undefined,
+        mediaGallery: parsedMediaGallery.length > 0 ? parsedMediaGallery : undefined,
+        shortVideoUrl: cleanShortVideo,
+        galleryUrlsRaw: galleryUrlsRaw || undefined,
         make: makeRaw || undefined,
         model: modelRaw || undefined,
         kvaRating: kva,
@@ -680,62 +715,162 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
     ev.target.value = "";
   };
 
-  // Multi-Photo Batch Upload: matches photos to staged rows by SKU/OEM in filename or appends new visual rows!
-  const handleBatchPhotosUpload = (ev: React.ChangeEvent<HTMLInputElement>) => {
+  // Multi-Media Batch Upload: supports CODE_1.jpg, CODE_2.jpg, CODE_video.mp4 (<=15s)
+  const handleBatchPhotosUpload = async (ev: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(ev.target.files || []);
     if (files.length === 0) return;
 
-    Promise.all(
-      files.map(
-        (file) =>
-          new Promise<{ filename: string; dataUrl: string }>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              resolve({
-                filename: file.name,
-                dataUrl: typeof reader.result === "string" ? reader.result : "",
-              });
-            reader.readAsDataURL(file);
-          })
-      )
-    ).then((loadedImages) => {
-      let matchedCount = 0;
-      let createdCount = 0;
+    type LoadedMedia = {
+      filename: string;
+      kind: "image" | "video";
+      url: string;
+      durationSec?: number;
+      sizeBytes: number;
+      mimeType: string;
+    };
 
-      setStagedRows((prev) => {
-        const next = prev.map((r) => ({ ...r }));
-        const appended: StagedImportRow[] = [];
+    const loaded: LoadedMedia[] = [];
+    let rejectedCount = 0;
 
-        loadedImages.forEach((img, idx) => {
-          if (!img.dataUrl) return;
-          const baseName = img.filename.replace(/\.[^.]+$/, "").trim();
-          const normFile = normalizePartCode(baseName);
-
-          const matchIdx = next.findIndex(
-            (r) =>
-              normFile.length >= 3 &&
-              (normalizePartCode(r.sku).includes(normFile) ||
-                normFile.includes(normalizePartCode(r.sku)) ||
-                normalizePartCode(r.oemNumber).includes(normFile))
+    for (const file of files) {
+      const isVid = file.type.startsWith("video/") || /\.(mp4|webm)$/i.test(file.name);
+      if (isVid) {
+        if (file.size > MAX_PART_VIDEO_BYTES) {
+          rejectedCount += 1;
+          showToast(
+            `تم رفض ${file.name}: حجم الفيديو يتجاوز 5 ميجابايت (استخدم ضغط HD-First في بطاقة القطعة)`,
+            `Rejected ${file.name}: video exceeds 5 MB (use HD-First compressor in item media)`
           );
+          continue;
+        }
+        try {
+          const dur = await probePartVideoDuration(file);
+          if (dur > MAX_PART_VIDEO_TOLERANCE_SEC) {
+            rejectedCount += 1;
+            showToast(
+              `تم رفض ${file.name}: مدة الفيديو (${Math.ceil(dur)}ث) تتجاوز 15 ثانية`,
+              `Rejected ${file.name}: video duration (${Math.ceil(dur)}s) exceeds 15s limit`
+            );
+            continue;
+          }
+          loaded.push({
+            filename: file.name,
+            kind: "video",
+            url: URL.createObjectURL(file),
+            durationSec: Math.min(15, Math.round(dur * 10) / 10),
+            sizeBytes: file.size,
+            mimeType: file.type || "video/mp4",
+          });
+        } catch {
+          rejectedCount += 1;
+        }
+        continue;
+      }
 
-          if (matchIdx >= 0) {
-            next[matchIdx].customImageUrl = img.dataUrl;
+      if (file.size > MAX_PART_IMAGE_BYTES) {
+        rejectedCount += 1;
+        continue;
+      }
+
+      const dataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.readAsDataURL(file);
+      });
+      if (dataUrl) {
+        loaded.push({
+          filename: file.name,
+          kind: "image",
+          url: dataUrl,
+          sizeBytes: file.size,
+          mimeType: file.type || "image/jpeg",
+        });
+      }
+    }
+
+    let matchedCount = 0;
+    let createdCount = 0;
+
+    setStagedRows((prev) => {
+      const next = prev.map((r) => ({
+        ...r,
+        mediaGallery: Array.isArray(r.mediaGallery) ? [...r.mediaGallery] : [],
+      }));
+      const appended: StagedImportRow[] = [];
+
+      loaded.forEach((item, idx) => {
+        const rawBase = item.filename.replace(/\.[^.]+$/, "").trim();
+        const strippedBase = rawBase.replace(/(?:[_-](?:video|vid|clip|\d+))$/i, "").trim();
+        const normFile = normalizePartCode(strippedBase || rawBase);
+
+        const matchIdx = next.findIndex(
+          (r) =>
+            normFile.length >= 3 &&
+            (normalizePartCode(r.sku) === normFile ||
+              normalizePartCode(r.oemNumber) === normFile ||
+              normalizePartCode(r.sku).includes(normFile) ||
+              normFile.includes(normalizePartCode(r.sku)))
+        );
+
+        const attachToRow = (target: StagedImportRow) => {
+          const gal = Array.isArray(target.mediaGallery) ? [...target.mediaGallery] : [];
+          if (item.kind === "video") {
+            target.shortVideoUrl = item.url;
+            target.videoDurationSec = item.durationSec;
+            const withoutOldVid = gal.filter((m) => m.type !== "video");
+            withoutOldVid.push({
+              id: `vid_${Date.now()}_${idx}`,
+              url: item.url,
+              type: "video",
+              isPrimary: false,
+              sortOrder: withoutOldVid.length,
+              durationSec: item.durationSec,
+              mimeType: item.mimeType,
+              sizeBytes: item.sizeBytes,
+              isPublic: true,
+            });
+            target.mediaGallery = withoutOldVid;
+          } else {
+            const imgs = gal.filter((m) => m.type === "image");
+            if (imgs.length < MAX_PART_GALLERY_IMAGES) {
+              if (!target.customImageUrl) target.customImageUrl = item.url;
+              gal.push({
+                id: `img_${Date.now()}_${idx}`,
+                url: item.url,
+                type: "image",
+                isPrimary: imgs.length === 0,
+                sortOrder: imgs.length,
+                mimeType: item.mimeType,
+                sizeBytes: item.sizeBytes,
+                isPublic: true,
+              });
+              target.mediaGallery = gal;
+            }
+          }
+        };
+
+        if (matchIdx >= 0) {
+          attachToRow(next[matchIdx]);
+          matchedCount += 1;
+        } else {
+          const cleanCode =
+            (strippedBase || rawBase)
+              .toUpperCase()
+              .replace(/[^A-Z0-9-]+/g, "-")
+              .replace(/^-+|-+$/g, "") || `IMG-SKU-${Date.now().toString().slice(-4)}-${idx + 1}`;
+          const existingAppended = appended.find((a) => a.sku === cleanCode);
+          if (existingAppended) {
+            attachToRow(existingAppended);
             matchedCount += 1;
           } else {
-            const cleanCode =
-              baseName
-                .toUpperCase()
-                .replace(/[^A-Z0-9-]+/g, "-")
-                .replace(/^-+|-+$/g, "") || `IMG-SKU-${Date.now().toString().slice(-4)}-${idx + 1}`;
-            appended.push({
+            const newRow: StagedImportRow = {
               localId: `stg-img-${Date.now()}-${idx}`,
               sku: cleanCode,
               oemNumber: cleanCode,
               interchangeRaw: cleanCode,
               brand: "OEM",
-              nameAr: `قطعة غيار (${baseName})`,
-              nameEn: `Spare Part (${baseName})`,
+              nameAr: `قطعة غيار (${strippedBase || rawBase})`,
+              nameEn: `Spare Part (${strippedBase || rawBase})`,
               vertical: activeStore.primaryVertical,
               condition: "oem",
               unitPrice: activeStore.defaultCurrency === "YER" ? 15000 : 25,
@@ -745,20 +880,22 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
               initialOnHand: 10,
               binLocation: `P-0${(idx % 5) + 1}-R1`,
               schematic: "gear",
-              customImageUrl: img.dataUrl,
-            });
+              mediaGallery: [],
+            };
+            attachToRow(newRow);
+            appended.push(newRow);
             createdCount += 1;
           }
-        });
-
-        return [...next, ...appended];
+        }
       });
 
-      showToast(
-        `تم ربط ${matchedCount} صورة بأصناف مطابقة وإنشاء ${createdCount} سطر جديد بالصور`,
-        `Matched ${matchedCount} photos by SKU and added ${createdCount} photo rows`
-      );
+      return [...next, ...appended];
     });
+
+    showToast(
+      `تم ربط ${matchedCount} ملف وسائط وإنشاء ${createdCount} سطر جديد${rejectedCount > 0 ? ` (مرفوض ${rejectedCount})` : ""}`,
+      `Matched ${matchedCount} media file(s) by SKU and added ${createdCount} row(s)${rejectedCount > 0 ? ` (${rejectedCount} rejected)` : ""}`
+    );
 
     ev.target.value = "";
   };
@@ -1603,6 +1740,22 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
                               <p className="text-[11px] text-slate-500 truncate">
                                 {row.part.brand} · {labelCondition(lang, row.part.condition)}
                               </p>
+                              {canEditInventory && (
+                                <button
+                                  type="button"
+                                  onClick={() => setMediaModalPartId(row.part.id)}
+                                  className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold hover:bg-indigo-100"
+                                >
+                                  <ImagePlus className="w-3 h-3" />
+                                  <span>
+                                    {tr(
+                                      lang,
+                                      `الوسائط (${(row.part.mediaGallery || []).filter((m) => m.type === "image").length || (row.part.customImageUrl ? 1 : 0)}${row.part.shortVideoUrl ? " + ▶" : ""})`,
+                                      `Media (${(row.part.mediaGallery || []).filter((m) => m.type === "image").length || (row.part.customImageUrl ? 1 : 0)}${row.part.shortVideoUrl ? " + ▶" : ""})`
+                                    )}
+                                  </span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -1976,8 +2129,8 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   {tr(
                     lang,
-                    "اختر صورة واحدة أو عدة صور معاً (PNG / JPG / WEBP). إذا تطابق اسم ملف الصورة مع رقم SKU أو OEM في الجدول أدناه يتم تركيب الصورة تلقائياً، وإلا يُنشأ سطر صنف جديد بالصورة جاهز للتسعير.",
-                    "Select multiple part images at once. Filenames matching a staged SKU or OEM attach automatically; unmatched photos create new staged rows with live previews."
+                    "اختر صوراً أو فيديوهات (≤15ث) بأسماء مثل CODE_1.jpg ، CODE_2.jpg ، CODE_video.mp4. تتطابق تلقائياً مع SKU/OEM. كما يدعم CSV أعمدة اختيارية: gallery_urls (مفصولة بـ |) و short_video_url.",
+                    "Pick images & short videos (<=15s) named CODE_1.jpg, CODE_2.jpg, CODE_video.mp4 for auto SKU matching. CSV also supports optional columns: gallery_urls (pipe-separated) & short_video_url."
                   )}
                 </p>
               </div>
@@ -1987,9 +2140,9 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
                   <span>{tr(lang, "اختيار صور القطع (متعدد)", "Select Part Photos (Multiple)")}</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
                     multiple
-                    onChange={handleBatchPhotosUpload}
+                    onChange={(ev) => void handleBatchPhotosUpload(ev)}
                     className="hidden"
                   />
                 </label>
@@ -2170,6 +2323,18 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
                                   </option>
                                 ))}
                               </select>
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {(row.mediaGallery || []).filter((m) => m.type === "image").length > 1 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold">
+                                    +{(row.mediaGallery || []).filter((m) => m.type === "image").length - 1}
+                                  </span>
+                                )}
+                                {row.shortVideoUrl && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">
+                                    ▶ {formatPartDuration(row.videoDurationSec)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -2943,6 +3108,59 @@ export const WarehouseInventoryControlView: React.FC<WarehouseInventoryControlVi
           </div>
         </div>
       )}
+
+      {/* Item Media Manager Modal (Up to 8 images + 15s short video + Public/Internal toggle) */}
+      {mediaModalPartId && (() => {
+        const targetPart = storeParts.find((p) => p.id === mediaModalPartId);
+        if (!targetPart) return null;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setMediaModalPartId(null)}
+          >
+            <div
+              className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-[#1c382f] bg-white dark:bg-[#0b1b16] p-4 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-[#1c382f] pb-2.5">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-emerald-50 truncate">
+                    {tr(lang, targetPart.nameAr, targetPart.nameEn)}
+                  </h3>
+                  <p className="text-[11px] font-mono text-slate-500">
+                    SKU {targetPart.sku} · OEM {targetPart.oemNumber}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMediaModalPartId(null)}
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-[#214237] text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <ItemMediaManager
+                partId={targetPart.id}
+                storeSlug={activeStore.slug}
+                customImageUrl={targetPart.customImageUrl}
+                mediaGallery={targetPart.mediaGallery || []}
+                shortVideoUrl={targetPart.shortVideoUrl}
+                videoPosterUrl={targetPart.videoPosterUrl}
+                videoDurationSec={targetPart.videoDurationSec}
+                onChange={(next) => {
+                  updatePartInline(targetPart.id, {
+                    customImageUrl: next.customImageUrl,
+                    mediaGallery: next.mediaGallery,
+                    shortVideoUrl: next.shortVideoUrl,
+                    videoPosterUrl: next.videoPosterUrl,
+                    videoDurationSec: next.videoDurationSec,
+                  });
+                }}
+              />
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -289,6 +289,23 @@ export interface FitmentSpec {
   vinPrefix?: string;
 }
 
+export interface PartMediaItem {
+  id: string;
+  url: string;
+  type: "image" | "video";
+  isPrimary: boolean;
+  sortOrder: number;
+  alt?: string;
+  durationSec?: number;
+  mimeType?: string;
+  sizeBytes?: number;
+  width?: number;
+  height?: number;
+  originalSizeBytes?: number;
+  compressionProfile?: string;
+  isPublic?: boolean;
+}
+
 export interface PartRecord {
   id: string;
   storeSlug: string;
@@ -316,6 +333,10 @@ export interface PartRecord {
   warrantyEn: string;
   schematic: SchematicKind;
   customImageUrl?: string;
+  mediaGallery?: PartMediaItem[];
+  shortVideoUrl?: string;
+  videoPosterUrl?: string;
+  videoDurationSec?: number;
   fitments: FitmentSpec[];
   kvaMin?: number;
   kvaMax?: number;
@@ -350,6 +371,11 @@ export interface BulkPartImportRow {
   binLocation?: string;
   schematic: SchematicKind;
   customImageUrl?: string;
+  mediaGallery?: PartMediaItem[];
+  shortVideoUrl?: string;
+  videoPosterUrl?: string;
+  videoDurationSec?: number;
+  galleryUrlsRaw?: string;
   make?: string;
   model?: string;
   yearFrom?: number;

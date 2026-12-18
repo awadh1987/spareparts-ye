@@ -128,6 +128,10 @@ interface AddPartInput {
   warrantyEn: string;
   schematic: SchematicKind;
   customImageUrl?: string;
+  mediaGallery?: PartRecord["mediaGallery"];
+  shortVideoUrl?: string;
+  videoPosterUrl?: string;
+  videoDurationSec?: number;
   make?: string;
   model?: string;
   yearFrom?: number;
@@ -1921,6 +1925,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           warrantyEn: input.warrantyEn.trim() || "Standard fitment warranty",
           schematic: input.schematic,
           customImageUrl: input.customImageUrl,
+          mediaGallery: input.mediaGallery,
+          shortVideoUrl: input.shortVideoUrl,
+          videoPosterUrl: input.videoPosterUrl,
+          videoDurationSec: input.videoDurationSec,
           fitments,
           kvaMin: input.kvaRating,
           kvaMax: input.kvaRating,
@@ -1992,6 +2000,11 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
       vertical: input.vertical, condition_grade: input.condition,
       unit_label: input.unitLabelEn.trim() || "piece", currency: input.currency,
       unit_price: input.unitPrice, warranty_notes: input.warrantyEn.trim(), is_published: true,
+      image_url: input.customImageUrl && !input.customImageUrl.startsWith("data:") ? input.customImageUrl : undefined,
+      media_gallery: input.mediaGallery?.filter((m) => !m.url.startsWith("data:") && !m.url.startsWith("blob:")),
+      short_video_url: input.shortVideoUrl && !input.shortVideoUrl.startsWith("blob:") ? input.shortVideoUrl : undefined,
+      video_poster_url: input.videoPosterUrl,
+      video_duration_sec: input.videoDurationSec,
       publish_in_platform_marketplace: Boolean(input.publishInPlatformMarketplace),
     }, input.storeSlug).then(async (remote) => {
       if (!remote?.id) return;
@@ -5444,6 +5457,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
         warrantyEn: "Verified OEM & technical specification warranty",
         schematic: row.schematic || "gear",
         customImageUrl: row.customImageUrl,
+        mediaGallery: row.mediaGallery,
+        shortVideoUrl: row.shortVideoUrl,
+        videoPosterUrl: row.videoPosterUrl,
+        videoDurationSec: row.videoDurationSec,
         fitments,
         kvaMin: row.kvaRating,
         kvaMax: row.kvaRating,
@@ -5500,6 +5517,10 @@ export const SpmpProvider: React.FC<{ children: React.ReactNode }> = ({ children
           unitPrice: retail,
           wholesalePrice: wholesale,
           customImageUrl: upd.customImageUrl || p.customImageUrl,
+          mediaGallery: upd.mediaGallery && upd.mediaGallery.length > 0 ? upd.mediaGallery : p.mediaGallery,
+          shortVideoUrl: upd.shortVideoUrl || p.shortVideoUrl,
+          videoPosterUrl: upd.videoPosterUrl || p.videoPosterUrl,
+          videoDurationSec: upd.videoDurationSec ?? p.videoDurationSec,
           schematic: upd.schematic || p.schematic,
           binLocation: upd.binLocation?.trim() || p.binLocation,
           publishInClientPortal: Boolean(ch.clientPortal),
