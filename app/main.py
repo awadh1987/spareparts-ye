@@ -1321,4 +1321,6 @@ app.include_router(store_backups.router)
 app.include_router(store_self_registration.router)
 app.include_router(brand_assets.router)
 from app.routers import ai_concierge as ai_concierge_router
+from app.routers import workspace_webhooks_domains as workspace_webhooks_domains_router
 app.include_router(ai_concierge_router.router)
+app.include_router(workspace_webhooks_domains_router.router)

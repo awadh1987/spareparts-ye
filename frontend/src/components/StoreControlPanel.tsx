@@ -8,6 +8,7 @@ import { refreshStoreBranding, WhatsAppBrandPreviewCard } from "../utils/storeBr
 import { buildStorePublicOrigin } from "../utils/whatsappShare.ts";
 import { ActiveSessionsPanel, ChangePasswordForm } from "./AuthSignInCard.tsx";
 import { StoreLogo, UserAvatar } from "./BrandImages.tsx";
+import { WorkspaceWebhooksDomainsPanel } from "./WorkspaceWebhooksDomainsPanel.tsx";
 
 type Headers = () => Record<string, string>;
 type Notify = (kind: "success" | "error", title: string, message?: string) => void;
@@ -213,6 +214,7 @@ export const StoreBrandingStudio: React.FC<{
   );
 
   return (
+    <div className="space-y-4">
     <form onSubmit={save} className="space-y-4" aria-busy={busy !== ""}>
       {error && <p role="alert" className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/25 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">{error}</p>}
 
@@ -401,6 +403,8 @@ export const StoreBrandingStudio: React.FC<{
         </button>
       </div>
     </form>
+    <WorkspaceWebhooksDomainsPanel lang={lang} slug={slug} getHeaders={getHeaders} notify={notify} />
+    </div>
   );
 };
 
